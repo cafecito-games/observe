@@ -88,7 +88,7 @@ struct DashboardMetricRegistryTests {
         let registry = DashboardWidgetRendererRegistry.metricWidgets()
         let expected: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
-            .statusGrid, .histogram, .boxPlot, .funnel, .stateTimeline, .treemap, .scatter, .table,
+            .statusGrid, .histogram, .boxPlot, .funnel, .geoMap, .stateTimeline, .treemap, .scatter, .table,
         ]
         #expect(registry.registeredTypes == expected)
 
@@ -248,6 +248,10 @@ extension DashboardMetricRegistryTests {
             ),
             Fixtures.makeWidget(positionIndex: 10, type: .histogram, title: "Dist", metric: "api.latency"),
             Fixtures.makeWidget(positionIndex: 11, type: .boxPlot, title: "Spread", metric: "api.latency"),
+            Fixtures.makeWidget(
+                positionIndex: 12, type: .geoMap, title: "Geo", metric: "api.latency", groupBy: ["country"],
+                aggregation: .p95
+            ),
         ]
         return Fixtures.makeDocument(widgets: widgets)
     }

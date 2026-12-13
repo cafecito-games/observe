@@ -14,6 +14,7 @@ extension DashboardWidgetInspectorView {
         .pieStyle, .showTotal, .pieLabels, .treemapLabels, .treemapColour,
         .orientation, .barMode, .categoryBy, .seriesBy, .stateMap,
         .freshness, .statusSort, .tileValues, .timeZone, .weekStart, .colourScale,
+        .mapScope, .regionDimension,
         .xLabel, .yLabel, .xUnit, .yUnit, .maxPoints,
     ]
 
@@ -181,6 +182,11 @@ extension DashboardWidgetInspectorView {
             allDiagnostics: allDiagnostics
         )
         calendarHeatmapDisplayControls(
+            widget: widget,
+            allowedFields: allowedFields,
+            allDiagnostics: allDiagnostics
+        )
+        geoMapDisplayControls(
             widget: widget,
             allowedFields: allowedFields,
             allDiagnostics: allDiagnostics

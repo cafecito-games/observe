@@ -58,7 +58,8 @@ extension DashboardQueryPlanner {
             return try compileDistributionHeatmapWidget(widget, context: context)
         case .calendarHeatmap:
             return try compileCalendarHeatmapWidget(widget, context: context)
-        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .treemap, .heatmap, .statusGrid, .stateTimeline:
+        case .stat, .meter, .timeseries, .stackedArea, .bar, .pie, .treemap, .heatmap, .statusGrid, .geoMap,
+            .stateTimeline:
             return try compileMetricOrLogWidget(widget, widgetType: widgetType, context: context)
         case .quantileBand:
             return try compileQuantileBandWidget(widget, context: context)
@@ -100,7 +101,8 @@ extension DashboardQueryPlanner {
         }
 
         let source = try resolveMetricOrLogSource(widget, widgetType: widgetType, context: context)
-        let requiresMetrics = widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline
+        let requiresMetrics =
+            widgetType == .heatmap || widgetType == .statusGrid || widgetType == .geoMap || widgetType == .stateTimeline
         if requiresMetrics && source.querySource == .logs {
             throw .invalidDataSource(reason: "\(widgetType.rawValue) widget requires a metric source, not logs")
         }
@@ -378,6 +380,13 @@ extension DashboardQueryPlanner {
                 resolvedGroupBy: resolvedGroupBy
             )
             return (resolvedGroupBy, nil)
+        }
+        if input.widgetType == .geoMap {
+            try validateGeoMapGrouping(
+                widget: input.widget,
+                effectiveGroupBy: resolvedGroupBy,
+                isFormula: false
+            )
         }
         let wireTop = try resolveMetricWireTop(for: input)
         return (resolvedGroupBy, isMultiSeriesBar ? nil : wireTop)

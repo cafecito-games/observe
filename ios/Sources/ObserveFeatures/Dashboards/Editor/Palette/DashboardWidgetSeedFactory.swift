@@ -13,7 +13,7 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
 
     private static let anyDataSourceTypes: Set<DashboardWidgetType> = [
         .stat, .meter, .timeseries, .bar, .pie, .treemap, .heatmap, .calendarHeatmap, .statusGrid, .stackedArea,
-        .stateTimeline,
+        .geoMap, .stateTimeline,
     ]
     private static let metricOnlySourceTypes: Set<DashboardWidgetType> = [
         .quantileBand, .histogram, .boxPlot,
@@ -68,7 +68,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
             let prompt: String
             if widgetType == .calendarHeatmap {
                 prompt = "Select a metric, named query, or log source."
-            } else if widgetType == .heatmap || widgetType == .statusGrid || widgetType == .stateTimeline {
+            } else if widgetType == .heatmap || widgetType == .statusGrid || widgetType == .geoMap
+                || widgetType == .stateTimeline
+            {
                 prompt = "Select a metric, metric query, or formula."
             } else {
                 prompt = "Select a metric, named query, or formula."
@@ -101,6 +103,9 @@ public enum DashboardWidgetConfigurationReadiness: Sendable, Hashable {
         if widgetType == .statusGrid {
             missing.append(
                 contentsOf: missingStatusGridReasons(for: widget, hasQuery: hasQuery, hasFormula: hasFormula))
+        }
+        if widgetType == .geoMap, !hasQuery && !hasFormula && widget.groupBy.count != 1 {
+            missing.append("Set exactly one group_by dimension for region codes.")
         }
         if widgetType == .meter, (widget.of ?? 0) <= 0 {
             missing.append("Set a positive target denominator.")
@@ -235,6 +240,8 @@ public enum DashboardWidgetSeedFactory: Sendable {
             return makeStatusGridSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
         case .calendarHeatmap:
             return makeCalendarHeatmapSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
+        case .geoMap:
+            return makeGeoMapSeed(id: id, title: paletteItem.title, span: span, baseRawObject: rawObject)
         case .note:
             markdown = defaultNoteMarkdown
             rawObject["markdown"] = .string(defaultNoteMarkdown)
@@ -325,6 +332,24 @@ public enum DashboardWidgetSeedFactory: Sendable {
             span: span,
             aggregation: .sum,
             timeZone: DashboardWidget.defaultCalendarHeatmapTimeZone,
+            rawObject: rawObject
+        )
+    }
+
+    private static func makeGeoMapSeed(
+        id: UUID,
+        title: String,
+        span: Int?,
+        baseRawObject: [String: JSONValue]
+    ) -> DashboardWidgetDraft {
+        var rawObject = baseRawObject
+        rawObject["map_scope"] = .string(DashboardGeoMapScope.world.rawValue)
+        return DashboardWidgetDraft(
+            id: id,
+            kind: .known(.geoMap),
+            title: title,
+            span: span,
+            mapScope: .world,
             rawObject: rawObject
         )
     }

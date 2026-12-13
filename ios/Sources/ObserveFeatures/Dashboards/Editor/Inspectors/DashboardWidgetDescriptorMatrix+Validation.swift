@@ -234,6 +234,8 @@ extension DashboardWidgetDescriptorMatrix {
             validateBoxPlotRules(widget, into: &diagnostics)
         case .funnel:
             validateFunnelWidget(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
+        case .geoMap:
+            validateGeoMapWidgetRules(widget, draft: draft, referenceIndex: referenceIndex, into: &diagnostics)
         case .stateTimeline:
             validateStateMapRules(widget, into: &diagnostics)
         case .scatter:
@@ -288,23 +290,21 @@ extension DashboardWidgetDescriptorMatrix {
         if widget.aggregationOrder != nil {
             validateAggregationOrder(widget, descriptor: descriptor, into: &diagnostics)
         }
-        if widget.stackMode != nil {
-            validateStackMode(widget, descriptor: descriptor, into: &diagnostics)
-        }
+        if widget.stackMode != nil { validateStackMode(widget, descriptor: descriptor, into: &diagnostics) }
         validatePieOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateTreemapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateHistogramMode(widget, descriptor: descriptor, into: &diagnostics)
         if !widget.stateMap.isEmpty && descriptor.widgetType != .stateTimeline {
-            let diagnostic = DashboardInspectorDiagnostic(
-                field: "state_map",
-                message: "state_map is only supported on state_timeline widgets."
+            diagnostics.append(
+                DashboardInspectorDiagnostic(
+                    field: "state_map", message: "state_map is only supported on state_timeline widgets.")
             )
-            diagnostics.append(diagnostic)
         }
         validateStatusGridOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateScatterOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateCalendarHeatmapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         validateFunnelOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
+        validateGeoMapOptionConstraints(widget, descriptor: descriptor, into: &diagnostics)
         if widget.compare != nil {
             validateCompare(widget, descriptor: descriptor, into: &diagnostics)
         }
@@ -316,8 +316,10 @@ extension DashboardWidgetDescriptorMatrix {
         into diagnostics: inout [DashboardInspectorDiagnostic]
     ) {
         if widget.histogramMode != nil, descriptor.widgetType != .histogram {
-            let message = "histogram_mode is only supported on histogram widgets."
-            diagnostics.append(DashboardInspectorDiagnostic(field: "histogram_mode", message: message))
+            diagnostics.append(
+                DashboardInspectorDiagnostic(
+                    field: "histogram_mode", message: "histogram_mode is only supported on histogram widgets.")
+            )
         }
     }
 

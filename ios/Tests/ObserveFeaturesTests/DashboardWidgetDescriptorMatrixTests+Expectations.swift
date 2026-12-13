@@ -134,6 +134,19 @@ extension DashboardWidgetDescriptorMatrixTests {
             ]
         ),
         MatrixExpectation(
+            type: .geoMap, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
+            supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
+            mustAllowInDefaultMode: [
+                .title, .span, .query, .aggregation, .mapScope, .regionDimension, .unit, .colourBy,
+            ],
+            mustForbidEverywhere: [
+                .levels, .search, .of, .style, .aggregationOrder, .aggregations, .stackMode, .histogramMode,
+                .compare, .sparkline, .threshold, .pieStyle, .showTotal, .pieLabels, .orientation, .barMode,
+                .categoryBy, .seriesBy, .freshness, .statusSort, .tileValues, .stateMap, .mermaid, .bindings,
+                .markdown,
+            ]
+        ),
+        MatrixExpectation(
             type: .stateTimeline, requiresDataSource: true, supportsFormula: true, supportsInlineLogs: false,
             supportsAggOrder: false, expectedAggregationPolicy: .anyCanonical, expectedNamedQueryFilter: .metricsOnly,
             mustAllowInDefaultMode: [.title, .span, .query, .aggregation, .stateMap, .unit],
@@ -248,7 +261,7 @@ extension DashboardWidgetDescriptorMatrixTests {
             mustAllowInDefaultMode: [.title, .span, .project, .range, .mermaid, .bindings, .whereFilters, .step],
             mustForbidEverywhere: [
                 .query, .formula, .metric, .source, .unit, .colourBy, .stateMap, .freshness, .statusSort,
-                .tileValues, .markdown, .of,
+                .tileValues, .mapScope, .regionDimension, .markdown, .of,
             ]
         ),
         MatrixExpectation(

@@ -55,7 +55,7 @@ public enum DashboardDecoder: Sendable {
         "colour_by", "threshold", "annotations", "of", "style", "pie_style", "show_total", "pie_labels",
         "treemap_labels", "treemap_colour",
         "orientation", "bar_mode", "category_by", "series_by", "state_map", "steps", "funnel_layout",
-        "freshness", "status_sort", "tile_values",
+        "freshness", "status_sort", "tile_values", "map_scope", "region_dimension",
         "x_query", "y_query", "x_label", "y_label", "x_unit", "y_unit", "max_points",
         "ruleset", "states", "levels", "q", "status", "level", "order_by",
         "service", "op", "name", "min_ms", "release", "env", "limit",

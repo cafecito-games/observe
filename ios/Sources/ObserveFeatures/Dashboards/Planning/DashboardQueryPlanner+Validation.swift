@@ -49,6 +49,7 @@ extension DashboardQueryPlanner {
         if widget.funnelLayout != nil && widgetType != .funnel {
             throw .invalidWidgetConfiguration(reason: "funnel_layout is only supported on funnel widgets")
         }
+        try validateGeoMapOptions(widget, widgetType: widgetType)
         try validateCompareOption(widget, widgetType: widgetType)
         if let colourBy = widget.colourBy {
             try validateColourThresholds(colourBy)

@@ -180,6 +180,9 @@ extension DashboardWidget {
         (self.freshness, self.statusSort, self.tileValues) = (
             visualization.freshness, visualization.statusSort, visualization.tileValues
         )
+        (self.mapScope, self.regionDimension) = (
+            visualization.mapScope, visualization.regionDimension
+        )
         (self.ruleset, self.states, self.levels, self.search) = (
             filters.ruleset, filters.states, filters.levels, filters.search
         )

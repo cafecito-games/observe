@@ -177,6 +177,16 @@ func TestDashboardHumaSchemaGeneration(t *testing.T) {
 		assert.Equal(t, []any{"sum", "count", "rate"}, aggProp.Enum)
 	}
 
+	if dashboard.IsValidWidgetType("geo_map") {
+		mapScopeProp := widgetSchema.Properties["map_scope"]
+		require.NotNil(t, mapScopeProp, "map_scope must reach the contract")
+		assert.Equal(t, []any{"world", "us_states", "europe"}, mapScopeProp.Enum)
+
+		regionDimensionProp := widgetSchema.Properties["region_dimension"]
+		require.NotNil(t, regionDimensionProp, "region_dimension must reach the contract")
+		assert.Equal(t, "string", regionDimensionProp.Type)
+	}
+
 	rowSchema := schemas["Row"]
 	require.NotNil(t, rowSchema)
 	heightProp := rowSchema.Properties["height"]

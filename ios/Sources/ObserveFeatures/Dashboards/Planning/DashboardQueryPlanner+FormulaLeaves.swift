@@ -120,6 +120,11 @@ extension DashboardQueryPlanner {
                 widgetType: context.widgetType
             )
         case .logs:
+            if context.widgetType == .geoMap {
+                throw .invalidFormula(
+                    reason: "geo_map formula references log query '\(descriptor.name)'; geo_map requires metric queries"
+                )
+            }
             return try buildLogFormulaLeaf(descriptor, boardContext: context.boardContext)
         }
     }

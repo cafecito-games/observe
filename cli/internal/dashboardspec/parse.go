@@ -209,6 +209,10 @@ func ParseYAMLUnvalidated(file string, data []byte) (dashboard.Dashboard, error)
 		return dashboard.Dashboard{}, invalidFunnelErrs
 	}
 
+	if invalidGeoMapErrs := findInvalidWidgetGeoMapFields(file, rootMapping); len(invalidGeoMapErrs) > 0 {
+		return dashboard.Dashboard{}, invalidGeoMapErrs
+	}
+
 	var board dashboard.Dashboard
 	structDecoder := yaml.NewDecoder(bytes.NewReader(data))
 	structDecoder.KnownFields(true)
@@ -1500,6 +1504,82 @@ func findInvalidWidgetFunnelFields(file string, rootMapping *yaml.Node) ParseErr
 								Message: fmt.Sprintf("%s (%s.%s): funnel step %s must not be empty", widgetPrefix, stepField, fieldKey, fieldKey),
 							})
 						}
+					}
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func findInvalidWidgetGeoMapFields(file string, rootMapping *yaml.Node) ParseErrors {
+	_, sectionsNode, found := resolveMappingEntry(rootMapping, "sections", make(map[*yaml.Node]bool))
+	if !found || sectionsNode == nil || sectionsNode.Kind != yaml.SequenceNode {
+		return nil
+	}
+
+	var errs ParseErrors
+	for sectionIndex, sectionNode := range sectionsNode.Content {
+		sectionMapping := resolveYAMLAlias(sectionNode)
+		if sectionMapping == nil || sectionMapping.Kind != yaml.MappingNode {
+			continue
+		}
+		sectionID := fmt.Sprintf("#%d", sectionIndex)
+		if _, idNode, hasID := resolveMappingEntry(sectionMapping, "id", make(map[*yaml.Node]bool)); hasID && idNode != nil && idNode.Kind == yaml.ScalarNode && strings.TrimSpace(idNode.Value) != "" {
+			sectionID = idNode.Value
+		}
+
+		_, rowsNode, hasRows := resolveMappingEntry(sectionMapping, "rows", make(map[*yaml.Node]bool))
+		if !hasRows || rowsNode == nil || rowsNode.Kind != yaml.SequenceNode {
+			continue
+		}
+		for rowIndex, rowNode := range rowsNode.Content {
+			_, widgetsNode, hasWidgets := resolveMappingEntry(resolveYAMLAlias(rowNode), "widgets", make(map[*yaml.Node]bool))
+			if !hasWidgets || widgetsNode == nil || widgetsNode.Kind != yaml.SequenceNode {
+				continue
+			}
+			for widgetIndex, widgetNode := range widgetsNode.Content {
+				widgetMapping := resolveYAMLAlias(widgetNode)
+				if widgetMapping == nil || widgetMapping.Kind != yaml.MappingNode {
+					continue
+				}
+				pathPrefix := fmt.Sprintf("section %q row %d widget %d", sectionID, rowIndex, widgetIndex)
+
+				if keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, "map_scope", make(map[*yaml.Node]bool)); exists && valueNode != nil && valueNode.Kind == yaml.ScalarNode {
+					switch {
+					case valueNode.ShortTag() == "!!null":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + ` (map_scope): map_scope must be a non-empty string ("world", "us_states", or "europe"), not null`,
+						})
+					case valueNode.Value == "":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + ` (map_scope): map_scope must not be empty (must be "world", "us_states", or "europe")`,
+						})
+					}
+				}
+
+				if keyNode, valueNode, exists := resolveMappingEntry(widgetMapping, "region_dimension", make(map[*yaml.Node]bool)); exists && valueNode != nil && valueNode.Kind == yaml.ScalarNode {
+					switch {
+					case valueNode.ShortTag() == "!!null":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + " (region_dimension): region_dimension must be a non-empty string, not null",
+						})
+					case valueNode.Value == "":
+						errs = append(errs, ParseError{
+							File:    file,
+							Line:    max(valueNode.Line, max(keyNode.Line, 1)),
+							Column:  max(valueNode.Column, max(keyNode.Column, 1)),
+							Message: pathPrefix + " (region_dimension): region_dimension must not be empty",
+						})
 					}
 				}
 			}

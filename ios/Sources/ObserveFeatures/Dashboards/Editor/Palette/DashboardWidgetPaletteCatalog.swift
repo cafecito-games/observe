@@ -256,6 +256,16 @@ public enum DashboardWidgetPaletteCatalog: Sendable {
             isFeatured: false
         ),
         DashboardWidgetPaletteItem(
+            widgetType: .geoMap,
+            title: "Geographic map",
+            subtitle: "Choropleth map of grouped metrics by ISO region code",
+            systemImage: "globe.americas",
+            group: .chartsAndDistributions,
+            keywords: ["geo", "map", "choropleth", "world", "country", "region", "states", "europe", "geography"],
+            requiresQueryConfiguration: true,
+            isFeatured: false
+        ),
+        DashboardWidgetPaletteItem(
             widgetType: .stateTimeline,
             title: "State timeline",
             subtitle: "Discrete operational states and outages across time",

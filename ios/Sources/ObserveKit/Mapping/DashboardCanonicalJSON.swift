@@ -271,6 +271,8 @@ extension DashboardCanonicalJSON {
         setInt("max_points", widget.maxPoints, in: &object)
         setArray("steps", widget.steps.map(jsonValue(for:)), in: &object)
         setString("funnel_layout", widget.funnelLayout?.rawValue, in: &object)
+        setString("map_scope", widget.mapScope?.rawValue, in: &object)
+        setString("region_dimension", widget.regionDimension, in: &object)
     }
 
     private static func encodeWidgetFilterFields(

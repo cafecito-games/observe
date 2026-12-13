@@ -271,6 +271,12 @@ internal enum DashboardWidgetFieldCodec: Sendable {
             isPopulated: { $0.funnelLayout != nil },
             clear: { $0.setFunnelLayout(nil) }
         ),
+        FieldBinding(field: .mapScope, isPopulated: { $0.mapScope != nil }, clear: { $0.setMapScope(nil) }),
+        FieldBinding(
+            field: .regionDimension,
+            isPopulated: { $0.regionDimension != nil },
+            clear: { $0.setRegionDimension(nil) }
+        ),
     ]
 }
 

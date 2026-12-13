@@ -4198,6 +4198,13 @@ components:
           format: int64
           minimum: 0
           type: integer
+        map_scope:
+          description: Bundled offline boundary catalog for geo_map widgets (world by default, us_states, or europe).
+          enum:
+            - world
+            - us_states
+            - europe
+          type: string
         markdown:
           description: Static Markdown content for note widgets.
           type: string
@@ -4262,6 +4269,9 @@ components:
           description: Optional time window override as a positive duration string; inherits dashboard range when omitted.
           examples:
             - 1h
+          type: string
+        region_dimension:
+          description: Optional explicit group_by dimension name providing region codes for geo_map widgets; must match the sole group_by dimension when set.
           type: string
         release:
           description: Release version filter for session_health widgets.
@@ -4392,6 +4402,7 @@ components:
             - status_grid
             - histogram
             - box_plot
+            - geo_map
             - state_timeline
             - treemap
             - issue_list

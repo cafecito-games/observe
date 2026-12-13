@@ -43,7 +43,10 @@ let package = Package(
         ),
         .target(
             name: "ObserveUI",
-            dependencies: ["ObserveKit"]
+            dependencies: ["ObserveKit"],
+            resources: [
+                .copy("Resources/GeoMap")
+            ]
         ),
         .target(
             name: "ObserveFeatures",

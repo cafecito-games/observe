@@ -175,6 +175,8 @@ extension DashboardQueryPlanner {
             ("freshness", !(widget.freshness?.isEmpty ?? true)),
             ("status_sort", widget.statusSort != nil),
             ("tile_values", widget.tileValues),
+            ("map_scope", widget.mapScope != nil),
+            ("region_dimension", widget.regionDimension != nil),
             ("compare", widget.compare != nil),
             ("compare_offset", !(widget.compareOffset?.isEmpty ?? true)),
             ("compare_display", widget.compareDisplay != nil),

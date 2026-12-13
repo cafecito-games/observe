@@ -96,6 +96,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
     public internal(set) var colourScale: DashboardColourScale?
     public internal(set) var steps: [DashboardFunnelStepDraft]
     public internal(set) var funnelLayout: DashboardFunnelLayout?
+    public internal(set) var mapScope: DashboardGeoMapScope?
+    public internal(set) var regionDimension: String?
 
     public internal(set) var ruleset: String?
     public internal(set) var states: [AlertStatus]
@@ -178,6 +180,8 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         colourScale: DashboardColourScale? = nil,
         steps: [DashboardFunnelStepDraft] = [],
         funnelLayout: DashboardFunnelLayout? = nil,
+        mapScope: DashboardGeoMapScope? = nil,
+        regionDimension: String? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -220,6 +224,7 @@ public struct DashboardWidgetDraft: Sendable, Hashable, Identifiable {
         (self.xQuery, self.yQuery, self.xLabel, self.yLabel) = (xQuery, yQuery, xLabel, yLabel)
         (self.xUnit, self.yUnit, self.maxPoints) = (xUnit, yUnit, maxPoints)
         (self.timeZone, self.weekStart, self.colourScale) = (timeZone, weekStart, colourScale)
+        (self.mapScope, self.regionDimension) = (mapScope, regionDimension)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)
@@ -281,6 +286,10 @@ extension DashboardWidgetDraft {
 
     public var effectiveColourScale: DashboardColourScale {
         colourScale ?? .sequential
+    }
+
+    public var effectiveMapScope: DashboardGeoMapScope {
+        mapScope ?? .world
     }
 
     public var effectiveHeatmapMode: DashboardHeatmapMode {
@@ -401,6 +410,7 @@ extension DashboardWidgetDraft {
         (xUnit, yUnit, maxPoints) = (source.xUnit, source.yUnit, source.maxPoints)
         (timeZone, weekStart, colourScale) = (source.timeZone, source.weekStart, source.colourScale)
         (steps, funnelLayout) = (source.steps, source.funnelLayout)
+        (mapScope, regionDimension) = (source.mapScope, source.regionDimension)
     }
 
     private mutating func copyFilterFields(from source: DashboardWidgetDraft) {

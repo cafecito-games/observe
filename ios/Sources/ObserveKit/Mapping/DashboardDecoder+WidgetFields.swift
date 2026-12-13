@@ -54,6 +54,8 @@ extension DashboardDecoder {
         let tileValues: Bool
         let steps: [DashboardFunnelStep]
         let funnelLayout: DashboardFunnelLayout?
+        let mapScope: DashboardGeoMapScope?
+        let regionDimension: String?
     }
 
     internal struct DecodedWidgetFilters {
@@ -142,6 +144,11 @@ extension DashboardDecoder {
         let colourScale: DashboardColourScale?
     }
 
+    private struct DecodedGeoMapVisualization {
+        let mapScope: DashboardGeoMapScope?
+        let regionDimension: String?
+    }
+
     internal static func decodeWidgetVisualization(
         _ object: [String: JSONValue],
         path: String
@@ -157,6 +164,7 @@ extension DashboardDecoder {
         let scatter = try decodeScatterVisualization(object, path: path)
         let calendarHeatmap = try decodeCalendarHeatmapVisualization(object, path: path)
         let funnel = try decodeFunnelVisualization(object, path: path)
+        let geoMap = try decodeGeoMapVisualization(object, path: path)
         return DecodedWidgetVisualization(
             heatmapMode: try optionalStrictEnum(in: object, key: "heatmap_mode", path: joinPath(path, "heatmap_mode")),
             timeZone: calendarHeatmap.timeZone,
@@ -195,7 +203,27 @@ extension DashboardDecoder {
             scatter: scatter,
             freshness: statusGrid.freshness, statusSort: statusGrid.statusSort, tileValues: statusGrid.tileValues,
             steps: funnel.steps,
-            funnelLayout: funnel.layout
+            funnelLayout: funnel.layout,
+            mapScope: geoMap.mapScope,
+            regionDimension: geoMap.regionDimension
+        )
+    }
+
+    private static func decodeGeoMapVisualization(
+        _ object: [String: JSONValue],
+        path: String
+    ) throws -> DecodedGeoMapVisualization {
+        DecodedGeoMapVisualization(
+            mapScope: try optionalStrictEnum(
+                in: object,
+                key: "map_scope",
+                path: joinPath(path, "map_scope")
+            ),
+            regionDimension: try decodeStrictOptionalNonEmptyString(
+                in: object,
+                key: "region_dimension",
+                path: joinPath(path, "region_dimension")
+            )
         )
     }
 

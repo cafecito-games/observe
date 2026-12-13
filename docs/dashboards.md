@@ -539,7 +539,7 @@ every bucket, so there is no order to choose.
 
 ## Widget types
 
-Observe supports the following 27 widget types. Any `type` outside this list is rejected fail-closed rather
+Observe supports the following 28 widget types. Any `type` outside this list is rejected fail-closed rather
 than ignored.
 
 ### Summary table
@@ -562,6 +562,7 @@ than ignored.
 | `histogram` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | DDSketch distribution buckets; `histogram_mode`: `bars` (default) or `cdf` (rejects `formula` and `logs`) |
 | `box_plot` | `GET /v1/metrics/distribution` | metric `query` or inline `metric` | Approximate quartiles with observed min/max whiskers per group |
 | `funnel` | `POST /v1/metrics/batch` | `steps` (2 to 20 ordered stages) | Ordered conversion stages showing counts, step-to-step conversion/drop-off, and overall conversion from stage 1 (`funnel_layout`: `vertical` default or `horizontal`) |
+| `geo_map` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; single `group_by` | Offline choropleth map over bundled ISO 3166-1 alpha-2 (`world`, `europe`) or ISO 3166-2:US (`us_states`) boundaries |
 | `state_timeline` | `queryMetrics` (or Stage 2 `POST /v1/metrics/batch`) | metric `query`, `formula`, or inline `metric`; `state_map` | Discrete labeled state bands across time with merged transitions, gap preservation, and exact/range mapping |
 | `treemap` | `queryMetrics` (or `queryLogs` / Stage 2 batch) | `query`, `formula`, or inline `metric`/`source`; `group_by`; additive `agg` for metrics | Hierarchical squarified treemap ordered by `group_by` with per-parent `top` + `Other` (`treemap_labels`, `treemap_colour`) |
 | `scatter` | `queryMetrics` (paired X/Y queries) | `x_query` and `y_query` (named metric queries) | Paired `(timestamp, group)` X/Y scatter plot with independent axis units and `max_points` cap (`1–5000`, default `500`) |
@@ -1279,10 +1280,11 @@ accept `project` and `range` (inheriting the board's `project` and `range` when 
       `agg`, `agg_order`, `aggs`, `group_by`, `top`, `compare`, `sparkline`, `threshold`, `of`,
       `style`, `stack_mode`, `orientation`, `bar_mode`, `category_by`, `series_by`, `histogram_mode`,
       `pie_style`, `show_total`, `pie_labels`, `treemap_labels`, `treemap_colour`, `state_map`,
-      `x_query`, `y_query`, `x_label`, `y_label`, `x_unit`, `y_unit`, `max_points`, `heatmap_mode`,
-      `time_zone`, `week_start`, `colour_scale`, `freshness`, `status_sort`, `tile_values`,
-      `markdown`, `ruleset`, `states`, `levels`, `q`, `status`, `level`, `order_by`, `service`,
-      `op`, `name`, `min_ms`, `release`, `env`, `limit`.
+      `steps`, `funnel_layout`, `map_scope`, `region_dimension`, `x_query`, `y_query`, `x_label`,
+      `y_label`, `x_unit`, `y_unit`, `max_points`, `heatmap_mode`, `time_zone`, `week_start`,
+      `colour_scale`, `freshness`, `status_sort`, `tile_values`, `markdown`, `ruleset`, `states`,
+      `levels`, `q`, `status`, `level`, `order_by`, `service`, `op`, `name`, `min_ms`, `release`,
+      `env`, `limit`.
     - **Supported syntaxes:**
       - `flowchart` / `graph` (`LR`, `RL`, `TD`, `TB`, `BT`): nodes with all standard Mermaid shapes,
         subgraphs, and explicit edge IDs (`orders@-->`) for binding edges.
@@ -1471,6 +1473,90 @@ ranked `type: bar` widget or query the same grouped totals directly from the CLI
 
 ```sh
 observe metrics --name http.requests --agg sum --group-by status_class
+```
+
+### Geographic maps (`geo_map`)
+
+A `geo_map` widget joins single-dimension grouped metric (or metric-formula) series carrying
+explicit ISO region codes onto versioned, locally bundled offline vector boundaries — rendering a
+choropleth map with a unit legend, scoped region selection and metric drill-down, an accessible
+ranked region list, and an explicit unmapped-codes summary with zero network requests and zero
+external geocoding or IP lookups.
+
+- **Required:** one of a metric `query`, metric `formula`, or inline `metric`; and **exactly one**
+  effective `group_by` dimension (declared on the widget, inherited from the named query, or shared
+  by the grouped leaf queries of a `formula`) so non-additive aggregations (`avg`, `p50`, `p90`,
+  `p95`, `p99`, `min`, `max`, `last`) are never mis-aggregated across secondary dimensions.
+- **Accepted:** `title`, `span`, `project`, `range`, `where`, `group_by` (single dimension),
+  `map_scope` (`world` default, `us_states`, or `europe`), `region_dimension` (optional explicit
+  dimension name; when set, must match the sole `group_by` dimension), `top` (client-side cap on
+  visible ranked list rows; never sent on the wire query so map shading and unmapped counts stay
+  complete), `agg` (defaults to `avg` when omitted), `step`, `unit`, and `colour_by`.
+- **Rejected:** `source: logs`, a log named `query`, a `formula` referencing any log query, a
+  referenced named `query` setting `top > 0` (set `top` on the widget instead), `len(group_by) != 1`,
+  unsupported `map_scope`, blank or mismatched `region_dimension`, `map_scope`/`region_dimension` on
+  non-`geo_map` widgets, and incompatible fields (`compare`, `sparkline`, `of`, `threshold`, `aggs`,
+  `agg_order`, `q`, `levels`, `markdown`, and list/diagram/bar/pie/status/state options).
+- **Code-joining semantics:**
+  - Labels are trimmed of leading/trailing ASCII whitespace and uppercased; under `us_states`, `_`
+    is normalized to `-` (`"us_ca"` → `"US-CA"`).
+  - `world` joins strictly against bundled ISO 3166-1 alpha-2 country codes (`US`, `DE`, `JP`, `GB`,
+    etc.).
+  - `us_states` joins strictly against bundled ISO 3166-2:US subdivision codes (`US-AL`..`US-WY`,
+    `US-DC`). Bare 2-letter USPS codes (`"CA"`, `"DE"`) are never accepted as US states because they
+    collide with ISO 3166-1 country codes (`CA` = Canada, `DE` = Germany).
+  - `europe` joins strictly against the bundled European ISO 3166-1 alpha-2 subset; valid
+    non-European country codes (such as `US` or `JP`) are surfaced as unmapped with reason
+    `outside_scope`.
+  - Free-text names (`"Georgia"`, `"Washington"`, `"Korea"`, `"Congo"`, `"United States"`), aliases
+    (`"UK"`, `"USA"`), cloud regions (`"us-east-1"`), IP addresses, and empty labels remain unmapped
+    and are reported in the unmapped count and expandable breakdown.
+  - Two distinct series normalizing to the same canonical code (e.g. `"us"` and `"US"`) fail closed
+    with a data error rather than silently dropping or averaging values.
+  - Regions with finite value `0` are shaded and ranked as mapped data, visually and accessibly
+    distinct from missing/no-data regions.
+- **Offline boundary data & licensing:** The bundled boundary catalog
+  (`ios/Sources/ObserveUI/Resources/GeoMap/boundaries_v1.json`) is derived from **Natural Earth**
+  1:110m Admin 0 Countries (`world`, `europe`) and Admin 1 States & Provinces (`us_states`, with
+  scaled Alaska and Hawaii inset frames), which are in the **Public Domain** (see
+  `ios/Sources/ObserveUI/Resources/GeoMap/BOUNDARY_DATA_LICENSE.md`). Rendering is 100% offline with
+  no MapKit tiles or network calls.
+
+```yaml
+version: 1
+dashboard: global-edge-health
+title: Global edge health
+project: edge-gateway
+range: 1h
+queries:
+  us_requests:
+    metric: http.server.requests
+    agg: rate
+    group_by: [state_code]
+sections:
+  - id: geo
+    title: Geographic distribution
+    rows:
+      - height: tall
+        widgets:
+          - type: geo_map
+            title: Global p95 latency
+            metric: http.server.duration
+            group_by: [country]
+            agg: p95
+            map_scope: world
+            region_dimension: country
+            unit: ms
+            top: 8
+            colour_by:
+              warn_above: 200
+              critical_above: 500
+          - type: geo_map
+            title: US request rate
+            query: us_requests
+            map_scope: us_states
+            region_dimension: state_code
+            unit: req/s
 ```
 
 ### Box plots by release

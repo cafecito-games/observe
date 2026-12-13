@@ -16,6 +16,8 @@ extension DashboardWidgetInspectorView {
                 + "Other tile without altering parent totals."
         case .statusGrid:
             return "Optional client-side cap on displayed tiles; displays a partial-coverage banner when capped."
+        case .geoMap:
+            return "Caps visible rows in the ranked region list without truncating map shading."
         default:
             return nil
         }

@@ -24,6 +24,7 @@ extension ObserveContractFixtures {
         "record_state_timeline_v1",
         "record_status_grid_v1",
         "record_table",
+        "record_geo_map_v1",
         "record_unknown_fields",
         "record_unknown_widget",
         "valid_diagram_sequence_bound.golden",
@@ -180,6 +181,13 @@ extension ObserveContractFixtures {
     public static func funnelDashboardRecord() throws -> DashboardRecord {
         try ObserveWireDecoder.decodeDashboardRecord(
             from: rawDashboardData(named: "record_funnel_v1")
+        )
+    }
+
+    /// Dashboard record exercising `type: geo_map` with `map_scope`, `region_dimension`, `colour_by`, and `top`.
+    public static func geoMapDashboardRecord() throws -> DashboardRecord {
+        try ObserveWireDecoder.decodeDashboardRecord(
+            from: rawDashboardData(named: "record_geo_map_v1")
         )
     }
 }

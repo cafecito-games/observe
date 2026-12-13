@@ -62,6 +62,8 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
     case maxPoints = "max_points"
     case steps
     case funnelLayout = "funnel_layout"
+    case mapScope = "map_scope"
+    case regionDimension = "region_dimension"
     case ruleset
     case states
     case levels
@@ -102,6 +104,7 @@ public enum DashboardWidgetField: String, Sendable, Hashable, CaseIterable {
         .freshness: "Freshness Window", .statusSort: "Tile Sort Order", .tileValues: "Show Tile Values",
         .xQuery: "X Query", .yQuery: "Y Query", .xLabel: "X Axis Label", .yLabel: "Y Axis Label",
         .xUnit: "X Axis Unit", .yUnit: "Y Axis Unit", .maxPoints: "Max Points",
+        .mapScope: "Map Scope", .regionDimension: "Region Dimension",
         .ruleset: "Alert Ruleset", .states: "Alert States", .levels: "Log Levels", .search: "Search Query",
         .status: "Issue Status", .level: "Issue Level", .orderBy: "Sort Order", .service: "Service",
         .operation: "Operation", .name: "Transaction Name", .minimumDurationMilliseconds: "Minimum Duration (ms)",

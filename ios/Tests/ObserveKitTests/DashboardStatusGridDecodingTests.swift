@@ -186,7 +186,10 @@ struct DashboardStatusGridDecodingTests {
                 .compactMap(\.kind.knownType)
         )
         #expect(
-            combinedTypes == Set(DashboardWidgetType.allCases).subtracting([.calendarHeatmap, .treemap, .scatter, .diagram])
+            combinedTypes
+                == Set(DashboardWidgetType.allCases).subtracting([
+                    .calendarHeatmap, .funnel, .geoMap, .treemap, .scatter, .diagram,
+                ])
         )
     }
 }

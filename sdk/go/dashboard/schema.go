@@ -385,6 +385,54 @@ func (o *BarOrientation) UnmarshalJSON(data []byte) error {
 	return o.UnmarshalText([]byte(raw))
 }
 
+// GeoMapScope selects the bundled offline geographic boundary catalog and
+// viewport for a geo_map widget.
+type GeoMapScope string
+
+// Supported geographic boundary scopes for geo_map widgets.
+const (
+	// GeoMapScopeWorld maps ISO 3166-1 alpha-2 country codes onto world boundaries.
+	GeoMapScopeWorld GeoMapScope = "world"
+	// GeoMapScopeUSStates maps ISO 3166-2:US subdivision codes onto US state boundaries.
+	GeoMapScopeUSStates GeoMapScope = "us_states"
+	// GeoMapScopeEurope maps ISO 3166-1 alpha-2 country codes onto a European viewport.
+	GeoMapScopeEurope GeoMapScope = "europe"
+	// DefaultGeoMapScope is assumed when a geo_map widget omits map_scope.
+	DefaultGeoMapScope = GeoMapScopeWorld
+)
+
+// IsValidGeoMapScope reports whether scope is a supported geo_map boundary scope.
+func IsValidGeoMapScope(scope GeoMapScope) bool {
+	return scope == GeoMapScopeWorld || scope == GeoMapScopeUSStates || scope == GeoMapScopeEurope
+}
+
+// UnmarshalJSON decodes a JSON map_scope value while rejecting explicit null or
+// empty string values so only omitted fields fall back to DefaultGeoMapScope.
+func (s *GeoMapScope) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return fmt.Errorf("map_scope must be a non-empty string (%q, %q, or %q), not null", GeoMapScopeWorld, GeoMapScopeUSStates, GeoMapScopeEurope)
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == "" {
+		return fmt.Errorf("map_scope must not be empty (must be %q, %q, or %q)", GeoMapScopeWorld, GeoMapScopeUSStates, GeoMapScopeEurope)
+	}
+	*s = GeoMapScope(raw)
+	return nil
+}
+
+// UnmarshalText decodes a YAML or text map_scope value while rejecting explicit
+// empty values so only omitted fields fall back to DefaultGeoMapScope.
+func (s *GeoMapScope) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return fmt.Errorf("map_scope must not be empty (must be %q, %q, or %q)", GeoMapScopeWorld, GeoMapScopeUSStates, GeoMapScopeEurope)
+	}
+	*s = GeoMapScope(text)
+	return nil
+}
+
 // StatusGridSort selects how tiles in a status_grid widget are ordered.
 type StatusGridSort string
 
@@ -1300,6 +1348,7 @@ const (
 	WidgetTypeHistogram       WidgetType = "histogram"
 	WidgetTypeBoxPlot         WidgetType = "box_plot"
 	WidgetTypeFunnel          WidgetType = "funnel"
+	WidgetTypeGeoMap          WidgetType = "geo_map"
 	WidgetTypeStateTimeline   WidgetType = "state_timeline"
 	WidgetTypeTreemap         WidgetType = "treemap"
 	WidgetTypeScatter         WidgetType = "scatter"
@@ -1330,6 +1379,7 @@ var allWidgetTypes = []WidgetType{
 	WidgetTypeHistogram,
 	WidgetTypeBoxPlot,
 	WidgetTypeFunnel,
+	WidgetTypeGeoMap,
 	WidgetTypeStateTimeline,
 	WidgetTypeTreemap,
 	WidgetTypeScatter,
@@ -1635,7 +1685,7 @@ func rejectInvalidWidgetAnnotationJSONFields(data []byte) error {
 
 // Widget describes a single visualization or informational tile inside a Row.
 type Widget struct {
-	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,calendar_heatmap,status_grid,histogram,box_plot,funnel,state_timeline,treemap,scatter,issue_list,alert_list,log_stream,transactions,service_graph,diagram,table,note" doc:"Widget visualization type."`
+	Type  WidgetType `yaml:"type" json:"type" enum:"stat,meter,alert_status,session_health,timeseries,quantile_band,stacked_area,log_volume,bar,pie,heatmap,calendar_heatmap,status_grid,histogram,box_plot,funnel,geo_map,state_timeline,treemap,scatter,issue_list,alert_list,log_stream,transactions,service_graph,diagram,table,note" doc:"Widget visualization type."`
 	Title string     `yaml:"title,omitempty" json:"title,omitempty" doc:"Optional display title shown in the widget header."`
 	Span  *int       `yaml:"span,omitempty" json:"span,omitempty" minimum:"1" maximum:"12" doc:"Optional column width out of 12; omitted widgets share remaining row columns evenly."`
 
@@ -1655,46 +1705,48 @@ type Widget struct {
 	WeekStart   WeekStart   `yaml:"week_start,omitempty" json:"week_start,omitempty" enum:"monday,sunday" doc:"First day of each week column in calendar_heatmap widgets (monday by default, or sunday)."`
 	ColourScale ColourScale `yaml:"colour_scale,omitempty" json:"colour_scale,omitempty" enum:"sequential,severity" doc:"Perceptually ordered luminance colour scale for calendar_heatmap widgets (sequential by default, or severity)."`
 
-	Agg            string             `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
-	AggOrder       AggOrder           `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
-	Aggs           []string           `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
-	Step           string             `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
-	Unit           string             `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
-	StackMode      StackMode          `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
-	HistogramMode  HistogramMode      `yaml:"histogram_mode,omitempty" json:"histogram_mode,omitempty" enum:"bars,cdf" doc:"Display mode for histogram widgets: frequency bars (bars, default) or cumulative distribution curve (cdf)."`
-	Compare        CompareMode        `yaml:"compare,omitempty" json:"compare,omitempty" example:"previous_window" doc:"Historical comparison period: previous_window for stat or timeseries, or a positive Go duration offset (e.g. 1h, 24h, 168h) for timeseries."`
-	CompareOffset  string             `yaml:"compare_offset,omitempty" json:"compare_offset,omitempty" example:"24h" doc:"Positive Go duration historical offset for stat comparison (mutually exclusive with compare)."`
-	CompareDisplay CompareDisplay     `yaml:"compare_display,omitempty" json:"compare_display,omitempty" enum:"both,absolute,relative" doc:"Change display format for stat comparisons: both (default), absolute, or relative."`
-	TrendPolarity  TrendPolarity      `yaml:"trend_polarity,omitempty" json:"trend_polarity,omitempty" enum:"higher_is_better,lower_is_better" doc:"Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity)."`
-	Target         *float64           `yaml:"target,omitempty" json:"target,omitempty" doc:"Optional positive finite goal value for stat target progress display."`
-	Sparkline      bool               `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
-	ColourBy       *ColourThresholds  `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
-	Threshold      *ThresholdRule     `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
-	Annotations    []WidgetAnnotation `yaml:"annotations,omitempty" json:"annotations,omitempty" doc:"Optional bounded event annotation overlays sourced from named log queries on timeseries widgets."`
-	Of             *float64           `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
-	Style          MeterStyle         `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
-	Orientation    BarOrientation     `yaml:"orientation,omitempty" json:"orientation,omitempty" enum:"horizontal,vertical" doc:"Bar direction for bar widgets: horizontal (default) or vertical."`
-	BarMode        BarMode            `yaml:"bar_mode,omitempty" json:"bar_mode,omitempty" enum:"ranked,grouped,stacked,stacked_percent" doc:"Layout mode for bar widgets: ranked (default), grouped, stacked, or stacked_percent."`
-	CategoryBy     string             `yaml:"category_by,omitempty" json:"category_by,omitempty" doc:"Dimension key defining categories along the category axis for grouped, stacked, or stacked_percent bar widgets."`
-	SeriesBy       string             `yaml:"series_by,omitempty" json:"series_by,omitempty" doc:"Dimension key defining series (legend entries and grouped bars or stack segments) for grouped, stacked, or stacked_percent bar widgets."`
-	PieStyle       PieStyle           `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
-	ShowTotal      bool               `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
-	PieLabels      PieLabels          `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
-	TreemapLabels  TreemapLabels      `yaml:"treemap_labels,omitempty" json:"treemap_labels,omitempty" enum:"both,value,percent,name,none" doc:"Tile label display mode for treemap widgets (both by default, value, percent, name, or none)."`
-	TreemapColour  TreemapColourMode  `yaml:"treemap_colour,omitempty" json:"treemap_colour,omitempty" enum:"parent,leaf" doc:"Categorical colouring mode for treemap widgets: parent hue family (parent, default) or per-leaf label (leaf)."`
-	StateMap       []StateMapping     `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
-	Steps          []FunnelStep       `yaml:"steps,omitempty" json:"steps,omitempty" doc:"Ordered conversion stages for funnel widgets (2 to 20 steps)."`
-	FunnelLayout   FunnelLayout       `yaml:"funnel_layout,omitempty" json:"funnel_layout,omitempty" enum:"vertical,horizontal" doc:"Stage arrangement for funnel widgets on regular-width cards (vertical by default, or horizontal)."`
-	Freshness      string             `yaml:"freshness,omitempty" json:"freshness,omitempty" example:"5m" doc:"Maximum sample age for a status_grid group to be evaluated as fresh (positive duration >= 10s and <= effective range; defaults to 5m). Older or missing samples classify as unknown."`
-	StatusSort     StatusGridSort     `yaml:"status_sort,omitempty" json:"status_sort,omitempty" enum:"name,severity" doc:"Tile ordering for status_grid widgets: name (stable alphabetical default) or severity (failed, degraded, unknown, healthy)."`
-	TileValues     bool               `yaml:"tile_values,omitempty" json:"tile_values,omitempty" doc:"Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false)."`
-	XQuery         string             `yaml:"x_query,omitempty" json:"x_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the X axis of a scatter widget."`
-	YQuery         string             `yaml:"y_query,omitempty" json:"y_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the Y axis of a scatter widget."`
-	XLabel         string             `yaml:"x_label,omitempty" json:"x_label,omitempty" doc:"Optional X-axis title override for scatter widgets (defaults to the X query metric name)."`
-	YLabel         string             `yaml:"y_label,omitempty" json:"y_label,omitempty" doc:"Optional Y-axis title override for scatter widgets (defaults to the Y query metric name)."`
-	XUnit          string             `yaml:"x_unit,omitempty" json:"x_unit,omitempty" doc:"Optional X-axis display unit override for scatter widgets (e.g. bytes, KB, req/s)."`
-	YUnit          string             `yaml:"y_unit,omitempty" json:"y_unit,omitempty" doc:"Optional Y-axis display unit override for scatter widgets (e.g. ms, %)."`
-	MaxPoints      *int               `yaml:"max_points,omitempty" json:"max_points,omitempty" minimum:"1" maximum:"5000" doc:"Optional deterministic cap on plotted paired points for scatter widgets (1-5000, defaults to 500)."`
+	Agg             string             `yaml:"agg,omitempty" json:"agg,omitempty" enum:"avg,sum,min,max,last,count,rate,p50,p90,p95,p99" doc:"Metric aggregation function."`
+	AggOrder        AggOrder           `yaml:"agg_order,omitempty" json:"agg_order,omitempty" enum:"before,after" doc:"For a stat or meter widget with a formula, whether agg runs on each operand before the formula (default) or on the formula result after it."`
+	Aggs            []string           `yaml:"aggs,omitempty" json:"aggs,omitempty" doc:"Multiple quantile aggregations for quantile_band widgets (defaults to p50, p90, p99)."`
+	Step            string             `yaml:"step,omitempty" json:"step,omitempty" example:"1m" doc:"Bucket aggregation step as a positive duration string."`
+	Unit            string             `yaml:"unit,omitempty" json:"unit,omitempty" doc:"Display unit label (e.g. ms, %, req/s)."`
+	StackMode       StackMode          `yaml:"stack_mode,omitempty" json:"stack_mode,omitempty" enum:"absolute,percent" doc:"Stacking mode for stacked_area widgets: absolute (default) or percent (100% normalized shares)."`
+	HistogramMode   HistogramMode      `yaml:"histogram_mode,omitempty" json:"histogram_mode,omitempty" enum:"bars,cdf" doc:"Display mode for histogram widgets: frequency bars (bars, default) or cumulative distribution curve (cdf)."`
+	Compare         CompareMode        `yaml:"compare,omitempty" json:"compare,omitempty" example:"previous_window" doc:"Historical comparison period: previous_window for stat or timeseries, or a positive Go duration offset (e.g. 1h, 24h, 168h) for timeseries."`
+	CompareOffset   string             `yaml:"compare_offset,omitempty" json:"compare_offset,omitempty" example:"24h" doc:"Positive Go duration historical offset for stat comparison (mutually exclusive with compare)."`
+	CompareDisplay  CompareDisplay     `yaml:"compare_display,omitempty" json:"compare_display,omitempty" enum:"both,absolute,relative" doc:"Change display format for stat comparisons: both (default), absolute, or relative."`
+	TrendPolarity   TrendPolarity      `yaml:"trend_polarity,omitempty" json:"trend_polarity,omitempty" enum:"higher_is_better,lower_is_better" doc:"Whether an increase or decrease is favorable for stat comparisons (omitted is neutral; independent of colour_by severity)."`
+	Target          *float64           `yaml:"target,omitempty" json:"target,omitempty" doc:"Optional positive finite goal value for stat target progress display."`
+	Sparkline       bool               `yaml:"sparkline,omitempty" json:"sparkline,omitempty" doc:"Whether to render a trend sparkline inside a stat widget."`
+	ColourBy        *ColourThresholds  `yaml:"colour_by,omitempty" json:"colour_by,omitempty" doc:"Threshold colouring rules for stat, meter, and bar widgets."`
+	Threshold       *ThresholdRule     `yaml:"threshold,omitempty" json:"threshold,omitempty" doc:"Optional horizontal reference threshold line on charts."`
+	Annotations     []WidgetAnnotation `yaml:"annotations,omitempty" json:"annotations,omitempty" doc:"Optional bounded event annotation overlays sourced from named log queries on timeseries widgets."`
+	Of              *float64           `yaml:"of,omitempty" json:"of,omitempty" doc:"Budget or target denominator for meter widgets (must be positive)."`
+	Style           MeterStyle         `yaml:"style,omitempty" json:"style,omitempty" enum:"linear,radial" doc:"Visual presentation style for meter widgets (linear by default, or radial)."`
+	Orientation     BarOrientation     `yaml:"orientation,omitempty" json:"orientation,omitempty" enum:"horizontal,vertical" doc:"Bar direction for bar widgets: horizontal (default) or vertical."`
+	BarMode         BarMode            `yaml:"bar_mode,omitempty" json:"bar_mode,omitempty" enum:"ranked,grouped,stacked,stacked_percent" doc:"Layout mode for bar widgets: ranked (default), grouped, stacked, or stacked_percent."`
+	CategoryBy      string             `yaml:"category_by,omitempty" json:"category_by,omitempty" doc:"Dimension key defining categories along the category axis for grouped, stacked, or stacked_percent bar widgets."`
+	SeriesBy        string             `yaml:"series_by,omitempty" json:"series_by,omitempty" doc:"Dimension key defining series (legend entries and grouped bars or stack segments) for grouped, stacked, or stacked_percent bar widgets."`
+	PieStyle        PieStyle           `yaml:"pie_style,omitempty" json:"pie_style,omitempty" enum:"pie,donut" doc:"Pie chart variant: solid pie (default) or hollow donut ring."`
+	ShowTotal       bool               `yaml:"show_total,omitempty" json:"show_total,omitempty" doc:"Whether a donut pie widget displays the window total in the center cutout (requires pie_style: donut; defaults to false)."`
+	PieLabels       PieLabels          `yaml:"pie_labels,omitempty" json:"pie_labels,omitempty" enum:"percent,value,both,none" doc:"Slice label display mode for pie widgets (percent by default, value, both, or none)."`
+	TreemapLabels   TreemapLabels      `yaml:"treemap_labels,omitempty" json:"treemap_labels,omitempty" enum:"both,value,percent,name,none" doc:"Tile label display mode for treemap widgets (both by default, value, percent, name, or none)."`
+	TreemapColour   TreemapColourMode  `yaml:"treemap_colour,omitempty" json:"treemap_colour,omitempty" enum:"parent,leaf" doc:"Categorical colouring mode for treemap widgets: parent hue family (parent, default) or per-leaf label (leaf)."`
+	StateMap        []StateMapping     `yaml:"state_map,omitempty" json:"state_map,omitempty" doc:"Disjoint exact-value or half-open [min, max) state mappings for state_timeline widgets."`
+	Steps           []FunnelStep       `yaml:"steps,omitempty" json:"steps,omitempty" doc:"Ordered conversion stages for funnel widgets (2 to 20 steps)."`
+	FunnelLayout    FunnelLayout       `yaml:"funnel_layout,omitempty" json:"funnel_layout,omitempty" enum:"vertical,horizontal" doc:"Stage arrangement for funnel widgets on regular-width cards (vertical by default, or horizontal)."`
+	Freshness       string             `yaml:"freshness,omitempty" json:"freshness,omitempty" example:"5m" doc:"Maximum sample age for a status_grid group to be evaluated as fresh (positive duration >= 10s and <= effective range; defaults to 5m). Older or missing samples classify as unknown."`
+	StatusSort      StatusGridSort     `yaml:"status_sort,omitempty" json:"status_sort,omitempty" enum:"name,severity" doc:"Tile ordering for status_grid widgets: name (stable alphabetical default) or severity (failed, degraded, unknown, healthy)."`
+	TileValues      bool               `yaml:"tile_values,omitempty" json:"tile_values,omitempty" doc:"Whether each status_grid tile displays the formatted latest sample value alongside status text and icon (defaults to false)."`
+	MapScope        GeoMapScope        `yaml:"map_scope,omitempty" json:"map_scope,omitempty" enum:"world,us_states,europe" doc:"Bundled offline boundary catalog for geo_map widgets (world by default, us_states, or europe)."`
+	RegionDimension string             `yaml:"region_dimension,omitempty" json:"region_dimension,omitempty" doc:"Optional explicit group_by dimension name providing region codes for geo_map widgets; must match the sole group_by dimension when set."`
+	XQuery          string             `yaml:"x_query,omitempty" json:"x_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the X axis of a scatter widget."`
+	YQuery          string             `yaml:"y_query,omitempty" json:"y_query,omitempty" doc:"Name of a declared metric query in dashboard queries plotted on the Y axis of a scatter widget."`
+	XLabel          string             `yaml:"x_label,omitempty" json:"x_label,omitempty" doc:"Optional X-axis title override for scatter widgets (defaults to the X query metric name)."`
+	YLabel          string             `yaml:"y_label,omitempty" json:"y_label,omitempty" doc:"Optional Y-axis title override for scatter widgets (defaults to the Y query metric name)."`
+	XUnit           string             `yaml:"x_unit,omitempty" json:"x_unit,omitempty" doc:"Optional X-axis display unit override for scatter widgets (e.g. bytes, KB, req/s)."`
+	YUnit           string             `yaml:"y_unit,omitempty" json:"y_unit,omitempty" doc:"Optional Y-axis display unit override for scatter widgets (e.g. ms, %)."`
+	MaxPoints       *int               `yaml:"max_points,omitempty" json:"max_points,omitempty" minimum:"1" maximum:"5000" doc:"Optional deterministic cap on plotted paired points for scatter widgets (1-5000, defaults to 500)."`
 
 	RuleSet string   `yaml:"ruleset,omitempty" json:"ruleset,omitempty" doc:"Optional alert rule set filter for alert_status and alert_list widgets."`
 	States  []string `yaml:"states,omitempty" json:"states,omitempty" doc:"Alert states to include in alert_list widgets (firing, pending, ok)."`
@@ -1811,6 +1863,15 @@ func rejectInvalidWidgetJSONFields(data []byte) error {
 			var rawString string
 			if err := json.Unmarshal(trimmedValue, &rawString); err == nil && strings.TrimSpace(rawString) == "" {
 				return fmt.Errorf("%s must not be empty", fieldName)
+			}
+		}
+		if strings.EqualFold(key, "region_dimension") {
+			if isNull {
+				return errors.New("region_dimension must be a non-empty string, not null")
+			}
+			var rawString string
+			if err := json.Unmarshal(trimmedValue, &rawString); err == nil && rawString == "" {
+				return errors.New("region_dimension must not be empty")
 			}
 		}
 		if strings.EqualFold(key, "state_map") && isNull {
@@ -1988,6 +2049,15 @@ func (w Widget) EffectiveFunnelLayout() FunnelLayout {
 		return DefaultFunnelLayout
 	}
 	return w.FunnelLayout
+}
+
+// EffectiveMapScope returns the widget's map_scope, defaulting to
+// DefaultGeoMapScope when omitted.
+func (w Widget) EffectiveMapScope() GeoMapScope {
+	if w.MapScope == "" {
+		return DefaultGeoMapScope
+	}
+	return w.MapScope
 }
 
 // EffectiveRange returns the parsed dashboard range duration, defaulting to DefaultRange when omitted.

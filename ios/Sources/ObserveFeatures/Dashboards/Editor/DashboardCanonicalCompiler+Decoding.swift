@@ -266,6 +266,7 @@ extension DashboardCanonicalCompiler {
         (draft.timeZone, draft.weekStart, draft.colourScale) = (widget.timeZone, widget.weekStart, widget.colourScale)
         draft.steps = buildFunnelSteps(widget.steps, rawWidget: rawWidget)
         draft.funnelLayout = widget.funnelLayout
+        (draft.mapScope, draft.regionDimension) = (widget.mapScope, widget.regionDimension)
     }
 
     private static func populateFilterFields(

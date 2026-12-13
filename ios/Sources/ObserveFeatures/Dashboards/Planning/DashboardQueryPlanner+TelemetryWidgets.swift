@@ -35,7 +35,7 @@ extension DashboardQueryPlanner {
         case .note:
             return try compileNoteWidget(widget)
         case .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
-            .statusGrid, .histogram, .boxPlot, .funnel, .stateTimeline, .treemap, .scatter, .diagram, .table:
+            .statusGrid, .histogram, .boxPlot, .funnel, .geoMap, .stateTimeline, .treemap, .scatter, .diagram, .table:
             throw .invalidWidgetConfiguration(reason: "unexpected metric widget dispatch")
         }
     }

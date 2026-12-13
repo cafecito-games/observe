@@ -9,7 +9,7 @@ import ObserveUI
 public enum DashboardWidgetDisplayTitle: Sendable {
     private static let metricBackedTypes: Set<DashboardWidgetType> = [
         .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap, .statusGrid,
-        .histogram, .boxPlot, .stateTimeline, .treemap, .scatter,
+        .histogram, .boxPlot, .geoMap, .stateTimeline, .treemap, .scatter,
     ]
 
     private static let defaultTitles: [DashboardWidgetType: String] = [
@@ -29,6 +29,7 @@ public enum DashboardWidgetDisplayTitle: Sendable {
         .histogram: "Distribution",
         .boxPlot: "Box plot",
         .funnel: "Conversion funnel",
+        .geoMap: "Geographic map",
         .stateTimeline: "State timeline",
         .treemap: "Treemap",
         .scatter: "Scatter plot",

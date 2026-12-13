@@ -327,6 +327,22 @@ func validateWidgetCommonOptions(widget Widget, addWidgetError func(field, messa
 			addWidgetError("funnel_layout", "funnel_layout is only supported on funnel widgets")
 		}
 	}
+	if widget.MapScope != "" {
+		switch {
+		case !IsValidGeoMapScope(widget.MapScope):
+			addWidgetError("map_scope", fmt.Sprintf("unsupported map_scope %q (must be world, us_states, or europe)", widget.MapScope))
+		case widget.Type != WidgetTypeGeoMap:
+			addWidgetError("map_scope", "map_scope is only supported on geo_map widgets")
+		}
+	}
+	if widget.RegionDimension != "" {
+		switch {
+		case widget.Type != WidgetTypeGeoMap:
+			addWidgetError("region_dimension", "region_dimension is only supported on geo_map widgets")
+		case strings.TrimSpace(widget.RegionDimension) == "":
+			addWidgetError("region_dimension", "region_dimension must not be blank")
+		}
+	}
 }
 
 func validateColourBy(colour ColourThresholds, addWidgetError func(field, message string)) {
@@ -627,6 +643,20 @@ func validateWidgetByType(
 				addWidgetError("levels", "box_plot does not support log levels")
 			}
 		}
+
+	case WidgetTypeGeoMap:
+		validateGeoMapWidget(
+			widget,
+			hasAnyDataSource,
+			hasQuery,
+			hasFormula,
+			hasInlineSource,
+			referencedQuery,
+			referencedQueryDeclared,
+			formulaQueryRefs,
+			queryMeta,
+			addWidgetError,
+		)
 
 	case WidgetTypeStateTimeline:
 		if !hasAnyDataSource {
@@ -968,8 +998,10 @@ func validateDiagramWidget(
 	// histogram_mode, stack_mode, compare, compare_offset, compare_display,
 	// trend_polarity, target, orientation, bar_mode, category_by, series_by,
 	// pie_style, show_total, pie_labels, treemap_labels, treemap_colour,
-	// state_map, freshness, status_sort, tile_values, columns, sort,
-	// annotations, and style are already rejected by common validators.
+	// state_map, steps, funnel_layout, freshness, status_sort, tile_values,
+	// time_zone, week_start, colour_scale, map_scope, region_dimension,
+	// scatter options, columns, sort, annotations, and style are already
+	// rejected by validateWidgetCommonOptions).
 	if widget.Unit != "" {
 		addWidgetError("unit", "diagram widget does not accept top-level unit; set unit on bindings[i].unit instead")
 	}

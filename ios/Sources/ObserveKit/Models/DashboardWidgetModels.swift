@@ -44,6 +44,7 @@ public enum DashboardWidgetType: String, Sendable, Hashable, CaseIterable, Codab
     case histogram
     case boxPlot = "box_plot"
     case funnel
+    case geoMap = "geo_map"
     case stateTimeline = "state_timeline"
     case treemap
     case scatter
@@ -160,6 +161,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
     public let maxPoints: Int?
     public let steps: [DashboardFunnelStep]
     public let funnelLayout: DashboardFunnelLayout?
+    public let mapScope: DashboardGeoMapScope?
+    public let regionDimension: String?
 
     public let ruleset: String?
     public let states: [AlertStatus]
@@ -246,6 +249,8 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         colourScale: DashboardColourScale? = nil,
         steps: [DashboardFunnelStep] = [],
         funnelLayout: DashboardFunnelLayout? = nil,
+        mapScope: DashboardGeoMapScope? = nil,
+        regionDimension: String? = nil,
         ruleset: String? = nil,
         states: [AlertStatus] = [],
         levels: [LogLevel] = [],
@@ -288,6 +293,7 @@ public struct DashboardWidget: Sendable, Hashable, Identifiable {
         (self.freshness, self.statusSort, self.tileValues) = (freshness, statusSort, tileValues)
         (self.xQuery, self.yQuery, self.xLabel, self.yLabel) = (xQuery, yQuery, xLabel, yLabel)
         (self.xUnit, self.yUnit, self.maxPoints) = (xUnit, yUnit, maxPoints)
+        (self.mapScope, self.regionDimension) = (mapScope, regionDimension)
         (self.ruleset, self.states, self.levels, self.search) = (ruleset, states, levels, search)
         (self.status, self.level, self.orderBy) = (status, level, orderBy)
         (self.service, self.operation, self.name) = (service, operation, name)

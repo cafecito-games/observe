@@ -14,7 +14,7 @@ struct DashboardPaletteAndSeedTests {
     func catalogCoversAllWidgetTypesMatchingViewerVocabulary() {
         let items = DashboardWidgetPaletteCatalog.allItems
         #expect(items.count == DashboardWidgetType.allCases.count)
-        #expect(DashboardWidgetType.allCases.count == 22)
+        #expect(DashboardWidgetType.allCases.count == 28)
         #expect(Set(items.map(\.widgetType)) == Set(DashboardWidgetType.allCases))
 
         for item in items {
@@ -79,6 +79,10 @@ struct DashboardPaletteAndSeedTests {
             .flatMap(\.items)
         #expect(calendarHeatmapResults.map(\.widgetType) == [.calendarHeatmap])
 
+        let geoMapResults = DashboardWidgetPaletteCatalog.groupedSections(matching: "choropleth")
+            .flatMap(\.items)
+        #expect(geoMapResults.map(\.widgetType) == [.geoMap])
+
         let noMatches = DashboardWidgetPaletteCatalog.groupedSections(matching: "nonexistent-xyz")
         #expect(noMatches.isEmpty)
     }
@@ -88,7 +92,8 @@ struct DashboardPaletteAndSeedTests {
         let session = try DashboardEditSession.makeNewBoard(name: "seed-check", title: "Seed Check")
         let expectedNeedsConfig: Set<DashboardWidgetType> = [
             .stat, .meter, .timeseries, .quantileBand, .stackedArea, .bar, .pie, .heatmap, .calendarHeatmap,
-            .statusGrid, .histogram, .boxPlot, .funnel, .stateTimeline, .treemap, .scatter, .serviceGraph, .table,
+            .statusGrid, .histogram, .boxPlot, .funnel, .geoMap, .stateTimeline, .treemap, .scatter, .serviceGraph,
+            .table,
         ]
 
         for widgetType in DashboardWidgetType.allCases {
@@ -142,6 +147,8 @@ struct DashboardPaletteAndSeedTests {
             #expect(widget.statusSort == .name)
             #expect(widget.colourBy?.warnAbove == 80)
             #expect(widget.colourBy?.criticalAbove == 95)
+        case .geoMap:
+            #expect(widget.mapScope == .world)
         case .stateTimeline:
             #expect(widget.aggregation == .last)
             #expect(widget.stateMap.count == 2)
