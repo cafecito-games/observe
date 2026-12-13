@@ -289,6 +289,33 @@ struct DashboardNoteSecurityAndBoundsTests {
         #expect(inspection.links.map(\.absoluteString) == ["https://docs.example.com/runbook"])
     }
 
+    @Test("Reference definition lines preserve multiline container suppression transitions")
+    func referenceDefinitionLinePreservesMultilineContainerSuppression() {
+        let singleLineCommentPrefix = """
+            <!-- note -->[docs]: https://docs.example.com <embed>
+            [hidden](https://evil.example/hidden)
+            </embed>
+            See [docs][docs].
+            """
+        let doc1 = DashboardNoteMarkdownParser.parse(singleLineCommentPrefix)
+        #expect(doc1.validatedLinks.map(\.absoluteString) == ["https://docs.example.com"])
+        #expect(!doc1.sanitizedMarkdown.contains("hidden"))
+        #expect(!doc1.accessibilitySummary.contains("hidden"))
+
+        let multiLineCommentPrefix = """
+            <!--
+            comment
+            -->[docs]: https://docs.example.com <embed>
+            [hidden](https://evil.example/hidden)
+            </embed>
+            See [docs][docs].
+            """
+        let doc2 = DashboardNoteMarkdownParser.parse(multiLineCommentPrefix)
+        #expect(doc2.validatedLinks.map(\.absoluteString) == ["https://docs.example.com"])
+        #expect(!doc2.sanitizedMarkdown.contains("hidden"))
+        #expect(!doc2.accessibilitySummary.contains("hidden"))
+    }
+
     @Test("Paired embed containers strip their body and yield empty state")
     func pairedEmbedContainersStripBodyToEmptyState() {
         for input in [
@@ -314,6 +341,10 @@ struct DashboardNoteSecurityAndBoundsTests {
             "~~![ref-pixel][img]~~\n\n[img]: https://evil.example/ref.png",
             "**![ref-pixel][img]**\n\n[img]: https://evil.example/ref.png",
             "*![ref-pixel][img]*\n\n[img]: https://evil.example/ref.png",
+            "~~**![pixel](https://evil.example/pixel.png)**~~",
+            "**~~![pixel](https://evil.example/pixel.png)~~**",
+            "**~~*![ref-pixel][img]*~~**\n\n[img]: https://evil.example/ref.png",
+            "[**![pixel](https://evil.example/pixel.png)**](https://docs.example.com)",
         ]
         for input in suppressedOnlyInputs {
             let document = DashboardNoteMarkdownParser.parse(input)
@@ -323,11 +354,13 @@ struct DashboardNoteSecurityAndBoundsTests {
         }
 
         let mixed =
-            "~~Old ![pixel](https://evil.example/p.png) note~~ and **Keep ![pixel](https://evil.example/p.png) safe**"
+            "~~**Old ![pixel](https://evil.example/p.png) note**~~ "
+            + "and **Keep ![pixel](https://evil.example/p.png) safe**"
         let mixedDoc = DashboardNoteMarkdownParser.parse(mixed)
         #expect(!mixedDoc.isEmpty)
         #expect(!mixedDoc.sanitizedMarkdown.contains("evil.example"))
         #expect(!mixedDoc.accessibilitySummary.contains("evil.example"))
+        #expect(!mixedDoc.accessibilitySummary.contains("**"))
         #expect(mixedDoc.accessibilitySummary.contains("Old") && mixedDoc.accessibilitySummary.contains("safe"))
     }
 }

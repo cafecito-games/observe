@@ -18,6 +18,13 @@ private struct NoteDelimitedSpanSpec {
     let delimiter: String
     let requireWordBoundary: Bool
     let referenceLinks: [String: NoteReferenceLinkTarget]
+    let depth: Int
+}
+
+private struct NoteEmphasisCandidate {
+    let delimiter: String
+    let requireWordBoundary: Bool
+    let wrap: (String) -> DashboardNoteInline
 }
 
 extension DashboardNoteMarkdownParser {
@@ -47,13 +54,6 @@ extension DashboardNoteMarkdownParser {
 
         flushPlainBuffer(&plainBuffer, into: &result)
         return trimBoundaryWhitespace(result)
-    }
-
-    internal static func normalizedReferenceLabel(_ rawLabel: String) -> String {
-        rawLabel
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
-            .lowercased()
     }
 
     private static func flushPlainBuffer(_ buffer: inout String, into result: inout [DashboardNoteInline]) {
@@ -157,12 +157,22 @@ extension DashboardNoteMarkdownParser {
         return nil
     }
 
-    private static func parseEmphasisStep(
+    internal static let maxInlineNestingDepth = 8
+
+    internal static func parseEmphasisStep(
         in text: String,
         at index: String.Index,
-        referenceLinks: [String: NoteReferenceLinkTarget]
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
     ) -> NoteInlineStepResult? {
-        guard let formatted = parseEmphasisSpan(in: text, from: index, referenceLinks: referenceLinks) else {
+        guard depth < maxInlineNestingDepth,
+            let formatted = parseEmphasisSpan(
+                in: text,
+                from: index,
+                referenceLinks: referenceLinks,
+                depth: depth
+            )
+        else {
             return nil
         }
         return NoteInlineStepResult(
@@ -172,15 +182,20 @@ extension DashboardNoteMarkdownParser {
         )
     }
 
-    private static func parseStrikethroughStep(
+    internal static func parseStrikethroughStep(
         in text: String,
         at index: String.Index,
-        referenceLinks: [String: NoteReferenceLinkTarget]
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
     ) -> NoteInlineStepResult? {
+        guard depth < maxInlineNestingDepth else {
+            return nil
+        }
         let spec = NoteDelimitedSpanSpec(
             delimiter: "~~",
             requireWordBoundary: false,
-            referenceLinks: referenceLinks
+            referenceLinks: referenceLinks,
+            depth: depth
         )
         guard text[index...].hasPrefix("~~"),
             let span = extractDelimitedSpan(in: text, from: index, spec: spec)
@@ -194,51 +209,28 @@ extension DashboardNoteMarkdownParser {
         )
     }
 
-    private static func parseEmphasisSpan(
+    internal static func parseEmphasisSpan(
         in text: String,
         from start: String.Index,
-        referenceLinks: [String: NoteReferenceLinkTarget]
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
     ) -> (inline: DashboardNoteInline?, nextIndex: String.Index)? {
+        let candidates = [
+            NoteEmphasisCandidate(delimiter: "***", requireWordBoundary: false) { .strongEmphasis($0) },
+            NoteEmphasisCandidate(delimiter: "**", requireWordBoundary: false) { .strong($0) },
+            NoteEmphasisCandidate(delimiter: "__", requireWordBoundary: true) { .strong($0) },
+            NoteEmphasisCandidate(delimiter: "*", requireWordBoundary: false) { .emphasis($0) },
+            NoteEmphasisCandidate(delimiter: "_", requireWordBoundary: true) { .emphasis($0) },
+        ]
         let slice = text[start...]
-        if slice.hasPrefix("***") {
+        for candidate in candidates where slice.hasPrefix(candidate.delimiter) {
             let spec = NoteDelimitedSpanSpec(
-                delimiter: "***",
-                requireWordBoundary: false,
-                referenceLinks: referenceLinks
+                delimiter: candidate.delimiter,
+                requireWordBoundary: candidate.requireWordBoundary,
+                referenceLinks: referenceLinks,
+                depth: depth
             )
-            return matchEmphasis(in: text, from: start, spec: spec) { .strongEmphasis($0) }
-        }
-        if slice.hasPrefix("**") {
-            let spec = NoteDelimitedSpanSpec(
-                delimiter: "**",
-                requireWordBoundary: false,
-                referenceLinks: referenceLinks
-            )
-            return matchEmphasis(in: text, from: start, spec: spec) { .strong($0) }
-        }
-        if slice.hasPrefix("__") {
-            let spec = NoteDelimitedSpanSpec(
-                delimiter: "__",
-                requireWordBoundary: true,
-                referenceLinks: referenceLinks
-            )
-            return matchEmphasis(in: text, from: start, spec: spec) { .strong($0) }
-        }
-        if slice.hasPrefix("*") {
-            let spec = NoteDelimitedSpanSpec(
-                delimiter: "*",
-                requireWordBoundary: false,
-                referenceLinks: referenceLinks
-            )
-            return matchEmphasis(in: text, from: start, spec: spec) { .emphasis($0) }
-        }
-        if slice.hasPrefix("_") {
-            let spec = NoteDelimitedSpanSpec(
-                delimiter: "_",
-                requireWordBoundary: true,
-                referenceLinks: referenceLinks
-            )
-            return matchEmphasis(in: text, from: start, spec: spec) { .emphasis($0) }
+            return matchEmphasis(in: text, from: start, spec: spec, wrap: candidate.wrap)
         }
         return nil
     }
@@ -274,7 +266,11 @@ extension DashboardNoteMarkdownParser {
         guard !rawContent.isEmpty, let lastCharacter = rawContent.last, !lastCharacter.isWhitespace else {
             return nil
         }
-        let cleanContent = stripInlineMarkupToPlainText(rawContent, referenceLinks: spec.referenceLinks)
+        let cleanContent = stripInlineMarkupToPlainText(
+            rawContent,
+            referenceLinks: spec.referenceLinks,
+            depth: spec.depth + 1
+        )
         return (cleanContent.isEmpty ? nil : cleanContent, closingRange.upperBound)
     }
 
@@ -347,5 +343,56 @@ extension DashboardNoteMarkdownParser {
             }
         }
         return items
+    }
+
+    internal static func stripInlineMarkupToPlainText(
+        _ raw: String,
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int = 0
+    ) -> String {
+        var result = ""
+        var index = raw.startIndex
+        while index < raw.endIndex {
+            if let step = stripInlineMarkupStep(in: raw, at: index, referenceLinks: referenceLinks, depth: depth) {
+                if let plain = step.plainAppend {
+                    result.append(plain)
+                } else if let inline = step.emittedInline {
+                    result.append(inline.plainText)
+                }
+                index = step.nextIndex
+                continue
+            }
+            result.append(raw[index])
+            index = raw.index(after: index)
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func stripInlineMarkupStep(
+        in raw: String,
+        at index: String.Index,
+        referenceLinks: [String: NoteReferenceLinkTarget],
+        depth: Int
+    ) -> NoteInlineStepResult? {
+        switch raw[index] {
+        case "\\":
+            let next = raw.index(after: index)
+            guard next < raw.endIndex else { return nil }
+            return NoteInlineStepResult(
+                emittedInline: nil,
+                plainAppend: String(raw[next]),
+                nextIndex: raw.index(after: next)
+            )
+        case "!":
+            return skipEmbeddedImage(in: raw, at: index, referenceLinks: referenceLinks)
+        case "<":
+            return parseAutolinkOrSkipHTML(in: raw, at: index)
+        case "*", "_":
+            return parseEmphasisStep(in: raw, at: index, referenceLinks: referenceLinks, depth: depth)
+        case "~":
+            return parseStrikethroughStep(in: raw, at: index, referenceLinks: referenceLinks, depth: depth)
+        default:
+            return nil
+        }
     }
 }

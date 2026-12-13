@@ -15,6 +15,13 @@ private struct NoteParsedLink: Sendable {
 }
 
 extension DashboardNoteMarkdownParser {
+    internal static func normalizedReferenceLabel(_ rawLabel: String) -> String {
+        rawLabel
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+            .lowercased()
+    }
+
     internal static func scanReferenceDefinitions(in lines: [String]) -> NoteReferenceScanResult {
         var referenceLinks: [String: NoteReferenceLinkTarget] = [:]
         var definitionLineIndices: Set<Int> = []
@@ -360,36 +367,5 @@ extension DashboardNoteMarkdownParser {
             cursor = text.index(after: cursor)
         }
         return nil
-    }
-
-    internal static func stripInlineMarkupToPlainText(
-        _ raw: String,
-        referenceLinks: [String: NoteReferenceLinkTarget]
-    ) -> String {
-        var result = ""
-        var index = raw.startIndex
-        while index < raw.endIndex {
-            let character = raw[index]
-            if character == "!" {
-                if let step = skipEmbeddedImage(in: raw, at: index, referenceLinks: referenceLinks) {
-                    index = step.nextIndex
-                    continue
-                }
-            }
-            if character == "<" {
-                if let step = parseAutolinkOrSkipHTML(in: raw, at: index) {
-                    if let plain = step.plainAppend {
-                        result.append(plain)
-                    } else if let inline = step.emittedInline {
-                        result.append(inline.plainText)
-                    }
-                    index = step.nextIndex
-                    continue
-                }
-            }
-            result.append(character)
-            index = raw.index(after: index)
-        }
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

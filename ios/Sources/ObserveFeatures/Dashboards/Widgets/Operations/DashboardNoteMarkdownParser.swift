@@ -126,6 +126,10 @@ public enum DashboardNoteMarkdownParser: Sendable {
         }
 
         if state.definitionLineIndices.contains(state.lineIndex) {
+            _ = stripDangerousContainerTags(
+                from: line,
+                enteringSuppressedTag: &state.activeSuppressedTag
+            )
             state.lineIndex += 1
             return
         }
@@ -174,7 +178,7 @@ public enum DashboardNoteMarkdownParser: Sendable {
                 from: String(line[closingEnd...]),
                 enteringSuppressedTag: &state.activeSuppressedTag
             ).trimmingCharacters(in: .whitespaces)
-            if !cleanRemainder.isEmpty {
+            if !cleanRemainder.isEmpty && !state.definitionLineIndices.contains(state.lineIndex) {
                 parseSingleNonCodeSegment(cleanRemainder, state: &state)
             }
         }
