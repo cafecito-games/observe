@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -712,4 +713,251 @@ func assertTraceProblemResponse(t *testing.T, recorder *httptest.ResponseRecorde
 	if expectedDetailSubstring != "" {
 		assert.Contains(t, problem.Detail, expectedDetailSubstring)
 	}
+}
+
+func TestQueryTracesAndFacetsPartialCoverageHTTP(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
+
+	t.Run("invalid repeated allow_partial and incompatible cursors fail with 400 before calling storage", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+
+		var traceCalls atomic.Int32
+		var facetCalls atomic.Int32
+		srv.queryTraceSummariesFunc = func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error) {
+			traceCalls.Add(1)
+			return &model.TracePage{}, nil
+		}
+		srv.queryTraceFacetsFunc = func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+			facetCalls.Add(1)
+			return &model.TraceFacetsResponse{}, nil
+		}
+		handler := srv.queryHandler()
+
+		badAllowPartial := []struct {
+			name     string
+			rawQuery string
+			contains string
+		}{
+			{name: "maybe", rawQuery: "allow_partial=maybe", contains: "allow_partial"},
+			{name: "numeric 1", rawQuery: "allow_partial=1", contains: "allow_partial"},
+			{name: "numeric 0", rawQuery: "allow_partial=0", contains: "allow_partial"},
+			{name: "uppercase TRUE", rawQuery: "allow_partial=TRUE", contains: "allow_partial"},
+			{name: "empty", rawQuery: "allow_partial=", contains: "allow_partial"},
+			{name: "duplicate true", rawQuery: "allow_partial=true&allow_partial=true", contains: "duplicate"},
+			{name: "duplicate conflict", rawQuery: "allow_partial=true&allow_partial=false", contains: "duplicate"},
+		}
+		for _, tc := range badAllowPartial {
+			for _, endpoint := range []string{"/v1/traces", "/v1/traces/facets"} {
+				rec := getTracesEndpoint(t, handler, endpoint, cfg.Server.QueryToken, tc.rawQuery)
+				assertTraceProblemResponse(t, rec, http.StatusBadRequest, tc.contains)
+				assert.NotContains(t, rec.Body.String(), `"coverage":`)
+			}
+		}
+
+		v1Token, err := model.EncodeTraceCursor(model.TraceCursor{
+			Version:        model.TraceCursorVersionCurrent,
+			LastActivityNS: base.UnixNano(),
+			TraceID:        "trace-1",
+		})
+		require.NoError(t, err)
+		v2Token, err := model.EncodeTraceCursor(model.TraceCursor{
+			Version:         model.TraceCursorVersionCoverage,
+			LastActivityNS:  base.UnixNano(),
+			TraceID:         "trace-1",
+			RequestedFromNS: base.Add(-time.Hour).UnixNano(),
+			RequestedToNS:   base.UnixNano(),
+			EffectiveFromNS: base.Add(-time.Hour).UnixNano(),
+			FilterHash:      strings.Repeat("a", 64),
+		})
+		require.NoError(t, err)
+
+		for _, tc := range []struct {
+			name     string
+			rawQuery string
+		}{
+			{name: "v1 cursor with allow_partial=true", rawQuery: "allow_partial=true&cursor=" + url.QueryEscape(v1Token)},
+			{name: "v2 cursor without allow_partial", rawQuery: "cursor=" + url.QueryEscape(v2Token)},
+			{name: "v2 cursor with allow_partial=false", rawQuery: "allow_partial=false&cursor=" + url.QueryEscape(v2Token)},
+		} {
+			rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, tc.rawQuery)
+			assertTraceProblemResponse(t, rec, http.StatusBadRequest, "cursor")
+			assert.NotContains(t, rec.Body.String(), `"coverage":`)
+		}
+
+		assert.Equal(t, int32(0), traceCalls.Load())
+		assert.Equal(t, int32(0), facetCalls.Load())
+	})
+
+	t.Run("strict wire shape opt-in complete partial pagination changed query and facet truncation", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		cfg.Storage.MaxTraceMaterializedTraces = 2
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		t1 := base.Add(1 * time.Second)
+		t2 := base.Add(2 * time.Second)
+		t3 := base.Add(3 * time.Second)
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			Transactions: []model.TransactionRecord{
+				makeTraceTestTransaction(
+					"11111111111111111111111111111101", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01", "0000000000000001",
+					t1, 100, "1", "GET /old", "http.server", "ok", "svc-old", "node-1", "prod", "1.0",
+					map[string]string{"tier": "old"}, nil,
+				),
+				makeTraceTestTransaction(
+					"11111111111111111111111111111102", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02", "0000000000000002",
+					t2, 120, "1", "GET /mid", "http.server", "ok", "svc-mid", "node-1", "prod", "1.0",
+					map[string]string{"tier": "mid", "k1": "v1"}, nil,
+				),
+				makeTraceTestTransaction(
+					"11111111111111111111111111111103", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03", "0000000000000003",
+					t3, 150, "1", "GET /new", "http.server", "internal_error", "svc-new", "node-2", "staging", "2.0",
+					map[string]string{"tier": "new", "k2": "v2"}, nil,
+				),
+			},
+		}))
+		require.NoError(t, store.Flush(ctx))
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+		handler := srv.queryHandler()
+
+		winFrom := url.QueryEscape(base.Add(-time.Minute).Format(time.RFC3339Nano))
+		winTo := url.QueryEscape(base.Add(time.Minute).Format(time.RFC3339Nano))
+		narrowFrom := url.QueryEscape(t2.Add(-time.Millisecond).Format(time.RFC3339Nano))
+
+		// 1. Strict mode (absent and allow_partial=false) fails closed on cap hit and omits coverage on complete responses.
+		for _, suffix := range []string{"", "&allow_partial=false"} {
+			rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+suffix)
+			assertTraceProblemResponse(t, rec, http.StatusBadRequest, "narrow the time window")
+			assert.NotContains(t, rec.Body.String(), `"coverage":`)
+
+			facetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+suffix)
+			assertTraceProblemResponse(t, facetRec, http.StatusBadRequest, "narrow the time window")
+			assert.NotContains(t, facetRec.Body.String(), `"coverage":`)
+
+			// Narrow complete query in strict mode has NO coverage key in raw JSON.
+			okRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+narrowFrom+"&to="+winTo+suffix)
+			require.Equal(t, http.StatusOK, okRec.Code, okRec.Body.String())
+			var rawMap map[string]any
+			require.NoError(t, json.Unmarshal(okRec.Body.Bytes(), &rawMap))
+			_, hasCoverage := rawMap["coverage"]
+			assert.False(t, hasCoverage, "strict response must omit coverage key")
+
+			okFacetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "project=game-server&from="+narrowFrom+"&to="+winTo+suffix)
+			require.Equal(t, http.StatusOK, okFacetRec.Code, okFacetRec.Body.String())
+			var rawFacetMap map[string]any
+			require.NoError(t, json.Unmarshal(okFacetRec.Body.Bytes(), &rawFacetMap))
+			_, hasFacetCoverage := rawFacetMap["coverage"]
+			assert.False(t, hasFacetCoverage, "strict facet response must omit coverage key")
+		}
+
+		// 2. Opt-in complete response includes coverage with partial=false and NO reason key.
+		completeRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+narrowFrom+"&to="+winTo+"&allow_partial=true")
+		require.Equal(t, http.StatusOK, completeRec.Code, completeRec.Body.String())
+		var completeRaw map[string]any
+		require.NoError(t, json.Unmarshal(completeRec.Body.Bytes(), &completeRaw))
+		covObj, ok := completeRaw["coverage"].(map[string]any)
+		require.True(t, ok, "allow_partial=true must include coverage object")
+		assert.Equal(t, false, covObj["partial"])
+		_, hasReason := covObj["reason"]
+		assert.False(t, hasReason, "complete coverage must omit reason")
+		assert.Equal(t, covObj["requested_from"], covObj["effective_from"])
+		assert.Equal(t, covObj["requested_to"], covObj["effective_to"])
+		assert.InDelta(t, 2, covObj["candidates_examined"], 0)
+		assert.InDelta(t, 2, covObj["candidate_limit"], 0)
+
+		// 3. Opt-in partial pagination across pages (page 1 -> page 2), plus changed-query 400.
+		page1Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&allow_partial=true")
+		require.Equal(t, http.StatusOK, page1Rec.Code, page1Rec.Body.String())
+		var page1 model.TracePage
+		require.NoError(t, json.Unmarshal(page1Rec.Body.Bytes(), &page1))
+		require.NotNil(t, page1.Coverage)
+		assert.True(t, page1.Coverage.Partial)
+		assert.Equal(t, model.TraceCoverageReasonMaterializedTraceLimit, page1.Coverage.Reason)
+		assert.Equal(t, t1.Add(time.Nanosecond), page1.Coverage.EffectiveFrom)
+		assert.True(t, page1.HasMore)
+		assert.NotEmpty(t, page1.NextCursor)
+		require.Len(t, page1.Traces, 1)
+		assert.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03", page1.Traces[0].TraceID)
+
+		// Changed explicit filter with v2 cursor returns 400.
+		changedRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&errors_only=true&limit=1&allow_partial=true&cursor="+url.QueryEscape(page1.NextCursor))
+		assertTraceProblemResponse(t, changedRec, http.StatusBadRequest, "cursor")
+
+		// Valid page 2 returns remaining trace, preserves coverage floor, and clears next_cursor.
+		page2Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&allow_partial=true&cursor="+url.QueryEscape(page1.NextCursor))
+		require.Equal(t, http.StatusOK, page2Rec.Code, page2Rec.Body.String())
+		var page2 model.TracePage
+		require.NoError(t, json.Unmarshal(page2Rec.Body.Bytes(), &page2))
+		require.NotNil(t, page2.Coverage)
+		assert.True(t, page2.Coverage.Partial)
+		assert.Equal(t, page1.Coverage.EffectiveFrom, page2.Coverage.EffectiveFrom)
+		assert.False(t, page2.HasMore)
+		assert.Empty(t, page2.NextCursor)
+		require.Len(t, page2.Traces, 1)
+		assert.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02", page2.Traces[0].TraceID)
+
+		// 4. Opt-in partial facets with independent field/value truncation.
+		facetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&field_limit=2&value_limit=1&allow_partial=true")
+		require.Equal(t, http.StatusOK, facetRec.Code, facetRec.Body.String())
+		var facets model.TraceFacetsResponse
+		require.NoError(t, json.Unmarshal(facetRec.Body.Bytes(), &facets))
+		require.NotNil(t, facets.Coverage)
+		assert.True(t, facets.Coverage.Partial)
+		assert.Equal(t, model.TraceCoverageReasonMaterializedTraceLimit, facets.Coverage.Reason)
+		assert.Equal(t, t1.Add(time.Nanosecond), facets.Coverage.EffectiveFrom)
+		assert.Equal(t, int64(2), facets.MatchingTraces)
+		assert.True(t, facets.FieldsTruncated)
+		require.Len(t, facets.Fields, 2)
+		assert.True(t, facets.Fields[0].ValuesTruncated)
+
+		// 5. Unauthorized request with allow_partial=true preserves 401 and never synthesizes coverage.
+		unauthRec := getTracesEndpoint(t, handler, "/v1/traces", "", "allow_partial=true")
+		assert.Equal(t, http.StatusUnauthorized, unauthRec.Code)
+		assert.NotContains(t, unauthRec.Body.String(), `"coverage":`)
+	})
+
+	t.Run("cancellation and internal failures under allow_partial never synthesize coverage", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := newTestConfig(t)
+		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		srv, err := New(cfg, store)
+		require.NoError(t, err)
+
+		srv.queryTraceSummariesFunc = func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error) {
+			return nil, context.Canceled
+		}
+		srv.queryTraceFacetsFunc = func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error) {
+			return nil, errors.New("corrupt partition read")
+		}
+		handler := srv.queryHandler()
+
+		cancelRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "allow_partial=true")
+		assert.Equal(t, http.StatusInternalServerError, cancelRec.Code)
+		assert.NotContains(t, cancelRec.Body.String(), `"coverage":`)
+
+		corruptRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "allow_partial=true")
+		assert.Equal(t, http.StatusInternalServerError, corruptRec.Code)
+		assert.NotContains(t, corruptRec.Body.String(), `"coverage":`)
+	})
 }

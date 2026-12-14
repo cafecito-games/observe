@@ -335,6 +335,10 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 		return fmt.Errorf("ensure event trace index for %q: %w", day, err)
 	}
 
+	if err := ensureTransactionTimeIndex(ctx, db); err != nil {
+		return fmt.Errorf("ensure transaction time index for %q: %w", day, err)
+	}
+
 	if _, err := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
 		return fmt.Errorf("wal_checkpoint: %w", err)
 	}

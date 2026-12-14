@@ -272,22 +272,23 @@ type transactionListOutput struct {
 
 type queryTracesInput struct {
 	rawURLQuery
-	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
-	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'. A trace enters the candidate set when at least one retained transaction ends inside [from, to]."`
-	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
-	Q           string                   `query:"q" doc:"Case-insensitive substring match against transaction names in the trace. Use GET /v1/traces/{trace_id} for direct trace ID lookup."`
-	Service     []string                 `query:"service,explode" doc:"Repeated service filter (ORed across values; matches if any transaction or child span in the trace belongs to a listed service). Empty values return 400."`
-	Env         string                   `query:"env" doc:"Exact environment filter (returns 400 if both env and environment are supplied with different values)."`
-	Environment string                   `query:"environment" doc:"Alias for env (returns 400 if both env and environment are supplied with different values)."`
-	Release     string                   `query:"release" doc:"Exact release version filter."`
-	Op          []string                 `query:"op,explode" doc:"Repeated operation filter (ORed across values; matches if any transaction in the trace has a listed operation). Empty values return 400."`
-	ServerID    string                   `query:"server_id" doc:"Exact server identifier filter."`
-	ErrorsOnly  rawQueryParam[bool]      `query:"errors_only" doc:"When true, returns only traces where any retained transaction or child span has a non-empty, non-ok, non-unknown, non-unset status."`
-	MinMs       rawQueryParam[float64]   `query:"min_ms" minimum:"0" doc:"Minimum whole-trace duration in milliseconds (>= 0; must not exceed max_ms)."`
-	MaxMs       rawQueryParam[float64]   `query:"max_ms" minimum:"0" doc:"Maximum whole-trace duration in milliseconds (>= 0; must be >= min_ms)."`
-	Tag         []string                 `query:"tag,explode" doc:"Repeated key=value transaction tag filter (ANDed across distinct keys; empty keys/values or duplicate conflicting keys return 400)."`
-	Limit       rawQueryParam[int]       `query:"limit" minimum:"0" maximum:"200" doc:"Maximum trace summaries per page (0 or omitted defaults to 50; maximum 200)."`
-	Cursor      string                   `query:"cursor" doc:"Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing."`
+	Project      string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From         rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'. A trace enters the candidate set when at least one retained transaction ends inside [from, to]."`
+	To           rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
+	Q            string                   `query:"q" doc:"Case-insensitive substring match against transaction names in the trace. Use GET /v1/traces/{trace_id} for direct trace ID lookup."`
+	Service      []string                 `query:"service,explode" doc:"Repeated service filter (ORed across values; matches if any transaction or child span in the trace belongs to a listed service). Empty values return 400."`
+	Env          string                   `query:"env" doc:"Exact environment filter (returns 400 if both env and environment are supplied with different values)."`
+	Environment  string                   `query:"environment" doc:"Alias for env (returns 400 if both env and environment are supplied with different values)."`
+	Release      string                   `query:"release" doc:"Exact release version filter."`
+	Op           []string                 `query:"op,explode" doc:"Repeated operation filter (ORed across values; matches if any transaction in the trace has a listed operation). Empty values return 400."`
+	ServerID     string                   `query:"server_id" doc:"Exact server identifier filter."`
+	ErrorsOnly   rawQueryParam[bool]      `query:"errors_only" doc:"When true, returns only traces where any retained transaction or child span has a non-empty, non-ok, non-unknown, non-unset status."`
+	MinMs        rawQueryParam[float64]   `query:"min_ms" minimum:"0" doc:"Minimum whole-trace duration in milliseconds (>= 0; must not exceed max_ms)."`
+	MaxMs        rawQueryParam[float64]   `query:"max_ms" minimum:"0" doc:"Maximum whole-trace duration in milliseconds (>= 0; must be >= min_ms)."`
+	Tag          []string                 `query:"tag,explode" doc:"Repeated key=value transaction tag filter (ANDed across distinct keys; empty keys/values or duplicate conflicting keys return 400)."`
+	Limit        rawQueryParam[int]       `query:"limit" minimum:"0" maximum:"200" doc:"Maximum trace summaries per page (0 or omitted defaults to 50; maximum 200)."`
+	Cursor       string                   `query:"cursor" doc:"Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Opted-in allow_partial=true pagination uses version 2 cursors pinned to the resolved window, coverage floor, project, and normalized filters."`
+	AllowPartial rawQueryParam[bool]      `query:"allow_partial" doc:"Optional boolean ('true' or 'false'). Absent or 'false' preserves strict mode (omits coverage and fails closed when the distinct trace candidate cap is exceeded). 'true' returns a coverage object on both complete and partial 200 responses, covering the largest provable recent sub-interval when the candidate cap is hit; unsearched history strictly before coverage.effective_from may still contain matches. Narrow the time window or select a project to search further back."`
 }
 
 type queryTracesOutput struct {
@@ -308,22 +309,23 @@ type queryServiceGraphOutput struct {
 
 type queryTraceFacetsInput struct {
 	rawURLQuery
-	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
-	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'."`
-	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
-	Q           string                   `query:"q" doc:"Case-insensitive substring match against transaction names in the trace."`
-	Service     []string                 `query:"service,explode" doc:"Repeated service filter (ORed across values; matches if any transaction or child span in the trace belongs to a listed service). Empty values return 400."`
-	Env         string                   `query:"env" doc:"Exact environment filter (returns 400 if both env and environment are supplied with different values)."`
-	Environment string                   `query:"environment" doc:"Alias for env (returns 400 if both env and environment are supplied with different values)."`
-	Release     string                   `query:"release" doc:"Exact release version filter."`
-	Op          []string                 `query:"op,explode" doc:"Repeated operation filter (ORed across values; matches if any transaction in the trace has a listed operation). Empty values return 400."`
-	ServerID    string                   `query:"server_id" doc:"Exact server identifier filter."`
-	ErrorsOnly  rawQueryParam[bool]      `query:"errors_only" doc:"When true, narrows facets to traces where any retained transaction or child span has an error status."`
-	MinMs       rawQueryParam[float64]   `query:"min_ms" minimum:"0" doc:"Minimum whole-trace duration in milliseconds (>= 0; must not exceed max_ms)."`
-	MaxMs       rawQueryParam[float64]   `query:"max_ms" minimum:"0" doc:"Maximum whole-trace duration in milliseconds (>= 0; must be >= min_ms)."`
-	Tag         []string                 `query:"tag,explode" doc:"Repeated key=value transaction tag filter (ANDed across distinct keys; empty keys/values or duplicate conflicting keys return 400)."`
-	FieldLimit  rawQueryParam[int]       `query:"field_limit" minimum:"0" maximum:"100" doc:"Maximum facet fields to return (0 or omitted defaults to 32; maximum 100)."`
-	ValueLimit  rawQueryParam[int]       `query:"value_limit" minimum:"0" maximum:"100" doc:"Maximum values per facet field to return (0 or omitted defaults to 20; maximum 100)."`
+	Project      string                   `query:"project" doc:"Project ID or slug to filter by."`
+	From         rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to 1 hour before 'to'."`
+	To           rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (RFC 3339 with optional nanoseconds, or Unix epoch seconds). Defaults to now."`
+	Q            string                   `query:"q" doc:"Case-insensitive substring match against transaction names in the trace."`
+	Service      []string                 `query:"service,explode" doc:"Repeated service filter (ORed across values; matches if any transaction or child span in the trace belongs to a listed service). Empty values return 400."`
+	Env          string                   `query:"env" doc:"Exact environment filter (returns 400 if both env and environment are supplied with different values)."`
+	Environment  string                   `query:"environment" doc:"Alias for env (returns 400 if both env and environment are supplied with different values)."`
+	Release      string                   `query:"release" doc:"Exact release version filter."`
+	Op           []string                 `query:"op,explode" doc:"Repeated operation filter (ORed across values; matches if any transaction in the trace has a listed operation). Empty values return 400."`
+	ServerID     string                   `query:"server_id" doc:"Exact server identifier filter."`
+	ErrorsOnly   rawQueryParam[bool]      `query:"errors_only" doc:"When true, narrows facets to traces where any retained transaction or child span has an error status."`
+	MinMs        rawQueryParam[float64]   `query:"min_ms" minimum:"0" doc:"Minimum whole-trace duration in milliseconds (>= 0; must not exceed max_ms)."`
+	MaxMs        rawQueryParam[float64]   `query:"max_ms" minimum:"0" doc:"Maximum whole-trace duration in milliseconds (>= 0; must be >= min_ms)."`
+	Tag          []string                 `query:"tag,explode" doc:"Repeated key=value transaction tag filter (ANDed across distinct keys; empty keys/values or duplicate conflicting keys return 400)."`
+	FieldLimit   rawQueryParam[int]       `query:"field_limit" minimum:"0" maximum:"100" doc:"Maximum facet fields to return (0 or omitted defaults to 32; maximum 100)."`
+	ValueLimit   rawQueryParam[int]       `query:"value_limit" minimum:"0" maximum:"100" doc:"Maximum values per facet field to return (0 or omitted defaults to 20; maximum 100)."`
+	AllowPartial rawQueryParam[bool]      `query:"allow_partial" doc:"Optional boolean ('true' or 'false'). Absent or 'false' preserves strict mode (omits coverage and fails closed when the distinct trace candidate cap is exceeded). 'true' returns a coverage object on both complete and partial 200 responses, counting matching traces inside the largest provable recent sub-interval; unsearched history strictly before coverage.effective_from may still contain matches. Narrow the time window or select a project to search further back."`
 }
 
 type queryTraceFacetsOutput struct {
@@ -604,7 +606,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/traces",
 		Summary:            "Query aggregated trace summaries",
-		Description:        "Returns one deterministic summary per distributed trace_id across daily partitions, ordered by newest trace activity descending with opaque keyset pagination (next_cursor, has_more). Unlike GET /v1/transactions, which lists individual transaction events, GET /v1/traces groups all retained transactions for each matching trace_id across partitions, computes whole-trace duration (max(end) - min(start)), span/transaction/error counts, and sorted services. Repeated service and op filters are ORed within each field and match if any transaction (or child span for service) in the trace matches; different filter fields and repeated tag=key=value transaction tag clauses are ANDed.",
+		Description:        "Returns one deterministic summary per distributed trace_id across daily partitions, ordered by newest trace activity descending with opaque keyset pagination (next_cursor, has_more). Unlike GET /v1/transactions, which lists individual transaction events, GET /v1/traces groups all retained transactions for each matching trace_id across partitions, computes whole-trace duration (max(end) - min(start)), span/transaction/error counts, and sorted services. Repeated service and op filters are ORed within each field and match if any transaction (or child span for service) in the trace matches; different filter fields and repeated tag=key=value transaction tag clauses are ANDed. Strict mode (default or allow_partial=false) fails closed when candidate discovery exceeds the configured materialized trace limit and omits coverage. Passing allow_partial=true returns a coverage object on both complete and partial 200 responses; when partial is true (reason=materialized_trace_limit), unsearched history strictly before coverage.effective_from may still contain matching traces — narrow the time window or select a project to search further back. Opted-in pagination pins resolved bounds, coverage floor, project, and normalized filters in a version 2 cursor and fails closed on changed parameters or if the pinned interval no longer fits the candidate limit.",
 		Tags:               []string{"Traces"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
@@ -628,7 +630,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/traces/facets",
 		Summary:            "Discover contextual trace facets",
-		Description:        "Returns bounded, deterministically ordered promoted trace fields (service, environment, operation, release, server_id, outcome) and discovered transaction tags (trace_id is never discoverable) with contextual per-trace value counts and explicit truncation flags for traces matching the active filters and time window. Each matching trace contributes at most once per facet value.",
+		Description:        "Returns bounded, deterministically ordered promoted trace fields (service, environment, operation, release, server_id, outcome) and discovered transaction tags (trace_id is never discoverable) with contextual per-trace value counts and explicit truncation flags for traces matching the active filters and time window. Each matching trace contributes at most once per facet value. Strict mode (default or allow_partial=false) fails closed when candidate discovery exceeds the configured materialized trace limit and omits coverage. Passing allow_partial=true returns a coverage object on both complete and partial 200 responses, counting matching traces within [coverage.effective_from, coverage.effective_to] while preserving fields_truncated and values_truncated independently. When coverage.partial is true (reason=materialized_trace_limit), unsearched history strictly before coverage.effective_from may still contain matching traces — narrow the time window or select a project to search further back.",
 		Tags:               []string{"Traces"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,

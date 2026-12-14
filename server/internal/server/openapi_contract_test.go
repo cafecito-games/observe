@@ -1779,7 +1779,16 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(emptyBody, &emptyPage))
 		assert.NotNil(t, emptyPage.Traces)
 		assert.Empty(t, emptyPage.Traces)
+		assert.Nil(t, emptyPage.Coverage)
 
+		optInBody := assertJSONContract(t, "allow-partial-complete", http.MethodGet, "/v1/traces", populated.queryBaseURL, tracesQuery+"&allow_partial=true", populated.queryToken, nil, http.StatusOK)
+		var optInPage model.TracePage
+		require.NoError(t, json.Unmarshal(optInBody, &optInPage))
+		require.NotNil(t, optInPage.Coverage)
+		assert.False(t, optInPage.Coverage.Partial)
+		assert.Empty(t, optInPage.Coverage.Reason)
+
+		assertJSONContract(t, "error-400-bad-allow-partial", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?allow_partial=maybe", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-bad-cursor", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?cursor=not-a-cursor", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-conflicting-env", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?env=production&environment=staging", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-over-limit", http.MethodGet, "/v1/traces", populated.queryBaseURL, "/v1/traces?limit=201", populated.queryToken, nil, http.StatusBadRequest)
@@ -1824,7 +1833,16 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assert.Equal(t, int64(0), emptyFacets.MatchingTraces)
 		assert.NotNil(t, emptyFacets.Fields)
 		assert.Empty(t, emptyFacets.Fields)
+		assert.Nil(t, emptyFacets.Coverage)
 
+		optInFacetBody := assertJSONContract(t, "allow-partial-complete", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, facetsQuery+"&allow_partial=true", populated.queryToken, nil, http.StatusOK)
+		var optInFacets model.TraceFacetsResponse
+		require.NoError(t, json.Unmarshal(optInFacetBody, &optInFacets))
+		require.NotNil(t, optInFacets.Coverage)
+		assert.False(t, optInFacets.Coverage.Partial)
+		assert.Empty(t, optInFacets.Coverage.Reason)
+
+		assertJSONContract(t, "error-400-bad-allow-partial", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets?allow_partial=maybe", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-bad-field-limit", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets?field_limit=101", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-400-bad-tag", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets?tag=invalid", populated.queryToken, nil, http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodGet, "/v1/traces/facets", populated.queryBaseURL, "/v1/traces/facets", "", nil, http.StatusUnauthorized)

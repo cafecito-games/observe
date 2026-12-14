@@ -832,3 +832,185 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 		}, tagField.Values)
 	})
 }
+
+func TestQueryTraceFacetsPartialCoverage(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+
+	t.Run("cap 2 with three timestamps returns partial facets matching strict reference over effective bounds", func(t *testing.T) {
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 2
+			cfg.MaxTraceFacetDistinctValues = 100
+		})
+		t1 := base.Add(1 * time.Second)
+		t2 := base.Add(2 * time.Second)
+		t3 := base.Add(3 * time.Second)
+		winFrom := base.Add(-time.Minute)
+		winTo := base.Add(time.Minute)
+
+		ingestTransactions(t, store,
+			makeTraceTransaction("f1", "trace-1", "proj-1", "GET /1", "http.server", "ok", t1.Add(-10*time.Millisecond), t1, "old-svc", "s1", "prod", "1.0", map[string]string{"tier": "old"}, nil),
+			makeTraceTransaction("f2", "trace-2", "proj-1", "GET /2", "http.server", "ok", t2.Add(-10*time.Millisecond), t2, "mid-svc", "s1", "prod", "1.0", map[string]string{"tier": "new", "k1": "v1"}, nil),
+			makeTraceTransaction("f3", "trace-3", "proj-1", "GET /3", "http.server", "internal_error", t3.Add(-10*time.Millisecond), t3, "new-svc", "s2", "staging", "2.0", map[string]string{"tier": "new", "k2": "v2"}, nil),
+		)
+
+		// Strict fails closed.
+		strictResp, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project: "proj-1",
+			From:    winFrom,
+			To:      winTo,
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, strictResp)
+		assert.Contains(t, err.Error(), "narrow the time window")
+		assert.Contains(t, err.Error(), "select a project")
+
+		// Opt-in returns partial coverage and honest counts over [t1+1ns, winTo].
+		partialResp, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project:      "proj-1",
+			From:         winFrom,
+			To:           winTo,
+			AllowPartial: true,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, partialResp.Coverage)
+		assert.True(t, partialResp.Coverage.Partial)
+		assert.Equal(t, model.TraceCoverageReasonMaterializedTraceLimit, partialResp.Coverage.Reason)
+		assert.Equal(t, winFrom, partialResp.Coverage.RequestedFrom)
+		assert.Equal(t, winTo, partialResp.Coverage.RequestedTo)
+		assert.Equal(t, t1.Add(time.Nanosecond), partialResp.Coverage.EffectiveFrom)
+		assert.Equal(t, winTo, partialResp.Coverage.EffectiveTo)
+		assert.Equal(t, 2, partialResp.Coverage.CandidatesExamined)
+		assert.Equal(t, 2, partialResp.Coverage.CandidateLimit)
+		assert.Equal(t, int64(2), partialResp.MatchingTraces)
+		assert.False(t, partialResp.FieldsTruncated)
+
+		// Strict reference over effective bounds produces identical counts and fields.
+		refResp, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project: "proj-1",
+			From:    partialResp.Coverage.EffectiveFrom,
+			To:      partialResp.Coverage.EffectiveTo,
+		})
+		require.NoError(t, err)
+		assert.Nil(t, refResp.Coverage)
+		assert.Equal(t, refResp.MatchingTraces, partialResp.MatchingTraces)
+		assert.Equal(t, refResp.Fields, partialResp.Fields)
+		assert.Equal(t, refResp.FieldsTruncated, partialResp.FieldsTruncated)
+
+		// Independent field/value truncation with partial=true.
+		truncatedPartial, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project:      "proj-1",
+			From:         winFrom,
+			To:           winTo,
+			FieldLimit:   2,
+			ValueLimit:   1,
+			AllowPartial: true,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, truncatedPartial.Coverage)
+		assert.True(t, truncatedPartial.Coverage.Partial)
+		assert.True(t, truncatedPartial.FieldsTruncated)
+		require.Len(t, truncatedPartial.Fields, 2)
+		assert.True(t, truncatedPartial.Fields[0].ValuesTruncated)
+		require.Len(t, truncatedPartial.Fields[0].Values, 1)
+
+		// Zero matching traces inside partial covered interval.
+		zeroMatched, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project:      "proj-1",
+			From:         winFrom,
+			To:           winTo,
+			Services:     []string{"old-svc"},
+			AllowPartial: true,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, zeroMatched.Coverage)
+		assert.True(t, zeroMatched.Coverage.Partial)
+		assert.Equal(t, 2, zeroMatched.Coverage.CandidatesExamined)
+		assert.Equal(t, int64(0), zeroMatched.MatchingTraces)
+		assert.Empty(t, zeroMatched.Fields)
+		assert.False(t, zeroMatched.FieldsTruncated)
+	})
+
+	t.Run("complete opt-in returns coverage with partial false and independent facet truncation", func(t *testing.T) {
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 5
+		})
+		winFrom := base.Add(-time.Minute)
+		winTo := base.Add(time.Minute)
+
+		// Empty data returns complete coverage.
+		emptyResp, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project:      "proj-1",
+			From:         winFrom,
+			To:           winTo,
+			AllowPartial: true,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, emptyResp.Coverage)
+		assert.False(t, emptyResp.Coverage.Partial)
+		assert.Empty(t, emptyResp.Coverage.Reason)
+		assert.Equal(t, winFrom, emptyResp.Coverage.EffectiveFrom)
+		assert.Equal(t, winTo, emptyResp.Coverage.EffectiveTo)
+		assert.Equal(t, 0, emptyResp.Coverage.CandidatesExamined)
+		assert.Equal(t, 5, emptyResp.Coverage.CandidateLimit)
+
+		ingestTransactions(t, store,
+			makeTraceTransaction("fc1", "trace-1", "proj-1", "GET /1", "http.server", "ok", base, base.Add(time.Second), "svc-a", "s1", "prod", "1.0", nil, nil),
+			makeTraceTransaction("fc2", "trace-2", "proj-1", "GET /2", "http.server", "ok", base, base.Add(2*time.Second), "svc-b", "s2", "prod", "1.0", nil, nil),
+		)
+
+		resp, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project:      "proj-1",
+			From:         winFrom,
+			To:           winTo,
+			FieldLimit:   1,
+			ValueLimit:   1,
+			AllowPartial: true,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, resp.Coverage)
+		assert.False(t, resp.Coverage.Partial)
+		assert.Empty(t, resp.Coverage.Reason)
+		assert.Equal(t, 2, resp.Coverage.CandidatesExamined)
+		assert.True(t, resp.FieldsTruncated)
+		require.Len(t, resp.Fields, 1)
+		assert.True(t, resp.Fields[0].ValuesTruncated)
+	})
+
+	t.Run("facet distinct value scan and newest-tie budgets still fail closed under allow_partial", func(t *testing.T) {
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 2
+			cfg.MaxTraceScanRows = 100
+			cfg.MaxTraceFacetDistinctValues = 4
+		})
+		tieTS := base.Add(5 * time.Second)
+		ingestTransactions(t, store,
+			makeTraceTransaction("ft1", "trace-1", "proj-1", "op", "http", "ok", tieTS.Add(-10*time.Millisecond), tieTS, "s1", "n1", "prod", "1.0", map[string]string{"a": "1"}, nil),
+			makeTraceTransaction("ft2", "trace-2", "proj-1", "op", "http", "ok", tieTS.Add(-10*time.Millisecond), tieTS, "s2", "n2", "prod", "2.0", map[string]string{"b": "2"}, nil),
+			makeTraceTransaction("ft3", "trace-3", "proj-1", "op", "http", "ok", tieTS.Add(-10*time.Millisecond), tieTS, "s3", "n3", "prod", "3.0", map[string]string{"c": "3"}, nil),
+		)
+
+		// Newest tie exceeds cap=2 -> budget error.
+		resp, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project:      "proj-1",
+			From:         base.Add(-time.Minute),
+			To:           base.Add(time.Minute),
+			AllowPartial: true,
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, resp)
+
+		// Distinct facet value budget exceeded even when materialized cap allows all 3.
+		store.cfg.MaxTraceMaterializedTraces = 10
+		resp, err = store.QueryTraceFacets(ctx, model.TraceFacetQuery{
+			Project:      "proj-1",
+			From:         base.Add(-time.Minute),
+			To:           base.Add(time.Minute),
+			AllowPartial: true,
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, resp)
+	})
+}
