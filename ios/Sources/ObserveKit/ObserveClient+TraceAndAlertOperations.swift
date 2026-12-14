@@ -171,10 +171,10 @@ extension ObserveClient {
         }
         let capturedData = captureBox.withLock { $0 }
         do {
-            let rawCoverage = try capturedData.flatMap(DomainMapper.decodeRawTraceCoverage(from:))
+            let rawEnvelope = try capturedData.map(DomainMapper.decodeRawTraceFacetsCoverage(from:))
             return try DomainMapper.mapTraceFacets(
                 dto,
-                rawCoverage: rawCoverage,
+                rawEnvelope: rawEnvelope,
                 allowPartial: query.allowPartial
             )
         } catch {

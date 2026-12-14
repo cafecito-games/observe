@@ -18,9 +18,16 @@ struct TraceCoverageValidationTests {
             + #""effective_from":"2026-12-14T10:00:00Z","effective_to":"2026-12-14T11:00:00Z","candidate_limit":100}"#
 
         let invalidPayloads: [String] = [
+            "null",
             #"{}"#,
             missingLimit,
             missingExamined,
+            #"{"partial":false,"reason":null,"requested_from":"2026-12-14T10:00:00Z","#
+                + #""requested_to":"2026-12-14T11:00:00Z","effective_from":"2026-12-14T10:00:00Z","#
+                + #""effective_to":"2026-12-14T11:00:00Z","candidates_examined":5,"candidate_limit":100}"#,
+            #"{"partial":true,"reason":null,"requested_from":"2026-12-14T10:00:00Z","#
+                + #""requested_to":"2026-12-14T11:00:00Z","effective_from":"2026-12-14T10:30:00Z","#
+                + #""effective_to":"2026-12-14T11:00:00Z","candidates_examined":5,"candidate_limit":100}"#,
             TraceCoverageJSONSpec(partial: false, requestedFrom: "not-a-timestamp").render(),
             TraceCoverageJSONSpec(partial: false, requestedFrom: "1765706400").render(),
             TraceCoverageJSONSpec(
@@ -188,6 +195,90 @@ struct TraceCoverageValidationTests {
             candidatesExamined: examined,
             candidateLimit: 10_000
         ).render()
+    }
+}
+
+extension TraceCoverageValidationTests {
+    @Test("Facet coverage fails closed when requested bounds contradict response from or to")
+    func facetCoverageRequestedBoundsMustMatchResponseWindow() async throws {
+        let mismatchedFrom = TraceCoverageJSONSpec(
+            partial: true,
+            reason: "materialized_trace_limit",
+            requestedFrom: "2026-12-14T09:00:00Z",
+            requestedTo: "2026-12-14T11:00:00Z",
+            effectiveFrom: "2026-12-14T09:30:00Z",
+            effectiveTo: "2026-12-14T11:00:00Z"
+        ).render()
+        let driftedFromBy1ns = TraceCoverageJSONSpec(
+            partial: false,
+            requestedFrom: "2026-12-14T10:00:00.000000001Z",
+            requestedTo: "2026-12-14T11:00:00.000000000Z",
+            effectiveFrom: "2026-12-14T10:00:00.000000001Z",
+            effectiveTo: "2026-12-14T11:00:00.000000000Z"
+        ).render()
+        let driftedToBy1ns = TraceCoverageJSONSpec(
+            partial: false,
+            requestedFrom: "2026-12-14T10:00:00.000000000Z",
+            requestedTo: "2026-12-14T11:00:00.000000001Z",
+            effectiveFrom: "2026-12-14T10:00:00.000000000Z",
+            effectiveTo: "2026-12-14T11:00:00.000000001Z"
+        ).render()
+
+        for coverage in [mismatchedFrom, driftedFromBy1ns, driftedToBy1ns] {
+            let body = TraceCoverageTestFixtures.facetsJSON(coverage: coverage)
+            #expect(throws: ObserveError.self) {
+                _ = try ObserveWireDecoder.decodeTraceFacets(from: Data(body.utf8))
+            }
+            let client = TraceCoverageTestFixtures.makeClient(
+                transport: StubClientTransport { _, _, _ in jsonResponse(status: 200, json: body) }
+            )
+            await #expect(throws: ObserveError.self) {
+                _ = try await client.fetchTraceFacets(
+                    TraceFacetQuery(allowPartial: true),
+                    now: TraceCoverageTestFixtures.fixedNow
+                )
+            }
+        }
+
+        // Equivalent instant with timezone offset matches top-level UTC window cleanly.
+        let equivalentOffset = TraceCoverageJSONSpec(
+            partial: true,
+            reason: "materialized_trace_limit",
+            requestedFrom: "2026-12-14T12:00:00+02:00",
+            requestedTo: "2026-12-14T13:00:00+02:00",
+            effectiveFrom: "2026-12-14T12:30:00+02:00",
+            effectiveTo: "2026-12-14T13:00:00+02:00"
+        ).render()
+        let decoded = try ObserveWireDecoder.decodeTraceFacets(
+            from: Data(TraceCoverageTestFixtures.facetsJSON(coverage: equivalentOffset).utf8)
+        )
+        #expect(decoded.coverage?.isPartial == true)
+    }
+
+    @Test("Explicit null coverage is rejected through ObserveClient for both traces and facets")
+    func clientRejectsExplicitNullCoverage() async {
+        let transport = StubClientTransport { _, _, operationID in
+            if operationID == "queryTraceFacets" {
+                return jsonResponse(status: 200, json: TraceCoverageTestFixtures.facetsJSON(coverage: "null"))
+            }
+            return jsonResponse(
+                status: 200,
+                json: TraceCoverageTestFixtures.pageJSON(hasMore: false, coverage: "null")
+            )
+        }
+        let client = TraceCoverageTestFixtures.makeClient(transport: transport)
+        await #expect(throws: ObserveError.self) {
+            _ = try await client.fetchTraces(
+                TraceSummaryQuery(allowPartial: true),
+                now: TraceCoverageTestFixtures.fixedNow
+            )
+        }
+        await #expect(throws: ObserveError.self) {
+            _ = try await client.fetchTraceFacets(
+                TraceFacetQuery(allowPartial: true),
+                now: TraceCoverageTestFixtures.fixedNow
+            )
+        }
     }
 
     private func assertAllRejected(_ coveragePayloads: [String]) {

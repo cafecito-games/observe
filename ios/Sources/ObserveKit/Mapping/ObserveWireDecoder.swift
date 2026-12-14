@@ -298,10 +298,10 @@ extension ObserveWireDecoder {
         allowPartial: Bool = true
     ) throws -> TraceFacetsResult {
         try decodeAndMap(data, as: Components.Schemas.TraceFacetsResponse.self) { dto in
-            let rawCoverage = try DomainMapper.decodeRawTraceCoverage(from: data)
+            let rawEnvelope = try DomainMapper.decodeRawTraceFacetsCoverage(from: data)
             return try DomainMapper.mapTraceFacets(
                 dto,
-                rawCoverage: rawCoverage,
+                rawEnvelope: rawEnvelope,
                 allowPartial: allowPartial
             )
         }
