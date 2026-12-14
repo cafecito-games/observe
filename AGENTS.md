@@ -34,7 +34,7 @@ Observe is a polyglot monorepo with seven Go modules wired together via `go.work
   - `server/internal/server/` wires the split Ingest (`:8080`) and Query (`:8081`) HTTP servers, rate limiting, CORS, and graceful shutdown.
   - `server/internal/sdkintegration/`, `server/internal/scoutintegration/`, and `server/internal/alertsintegration/` hold black-box end-to-end integration suites against a live server (`task sdk:integration`, `task scout:integration`, `task alerts:integration`).
 - `cli/` (`github.com/cafecito-games/observe/cli`) contains the thin `observe` CLI and interactive Bubble Tea TUI (`observe tui` / `observe top`), talking to `observe-server` strictly over HTTP/SSE via `sdk/go/client` (no SQLite or Huma dependencies):
-  - `cli/cmd/observe/` contains the Cobra CLI (`configure`, `tui`, `top`, `describe`, `stats`, `projects`, `metrics`, `logs`, `issues`, `events`, `difs`, `feedback`, `traces`, `sessions`, `alerts`, `github`, `send`, `enroll`, `devices`, `version`) with universal `--json` output and strict stdout/stderr separation.
+  - `cli/cmd/observe/` contains the Cobra CLI (`configure`, `tui`, `top`, `describe`, `stats`, `projects`, `metrics`, `logs`, `issues`, `events`, `difs`, `feedback`, `traces`, `sessions`, `alerts`, `dashboards`, `github`, `send`, `enroll`, `devices`, `version`) with universal `--json` output and strict stdout/stderr separation.
   - `cli/internal/tui/` implements the Bubble Tea interactive TUI.
   - `cli/internal/charts/` renders pure-Go Unicode Braille line charts, sparklines, and horizontal bar charts.
   - `cli/internal/qr/` renders pure-Go terminal QR codes for device enrollment.
