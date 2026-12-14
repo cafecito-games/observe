@@ -434,14 +434,26 @@ observe:
 
 	proc := exec.Command(binPath, "run", "--config", cfgPath, "--shutdown-timeout", "2s")
 	proc.Env = append(os.Environ(), "OBSERVE_SCOUT_PROJECT_KEY="+testSecretKey)
-	var procOut, procErr bytes.Buffer
+	var procOut bytes.Buffer
+	// SIGTERM delivered before main's signal.NotifyContext registers it kills
+	// the child by default disposition, which would read as a shutdown-handling
+	// regression rather than a race. Wait for run's startup line instead of
+	// sleeping: it is written after the handler is installed, so observing it
+	// proves the child is ready to be signalled.
+	procErr := newOutputWatcher("observe-scout running:")
 	proc.Stdout = &procOut
-	proc.Stderr = &procErr
+	proc.Stderr = procErr
 
 	require.NoError(t, proc.Start())
 
-	// Give the process a moment to install its signal handler and start running.
-	time.Sleep(150 * time.Millisecond)
+	select {
+	case <-procErr.Matched():
+	case <-time.After(30 * time.Second):
+		_ = proc.Process.Kill()
+		require.FailNow(t, "observe-scout never reported that it was running",
+			"stderr=%q", procErr.String())
+	}
+
 	require.NoError(t, proc.Process.Signal(syscall.SIGTERM))
 
 	waitCh := make(chan error, 1)
@@ -454,6 +466,45 @@ observe:
 		_ = proc.Process.Kill()
 		require.Fail(t, "observe-scout did not exit within timeout after SIGTERM")
 	}
+}
+
+// outputWatcher is a concurrency-safe io.Writer for an exec.Cmd output stream
+// that records everything written and closes Matched once a substring appears.
+// exec.Cmd writes to a non-*os.File stream from its own goroutine, so the
+// buffer cannot be read directly while the child runs.
+type outputWatcher struct {
+	substring string
+	matched   chan struct{}
+
+	mu       sync.Mutex
+	buffer   bytes.Buffer
+	reported bool
+}
+
+func newOutputWatcher(substring string) *outputWatcher {
+	return &outputWatcher{substring: substring, matched: make(chan struct{})}
+}
+
+func (w *outputWatcher) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.buffer.Write(p)
+	if !w.reported && strings.Contains(w.buffer.String(), w.substring) {
+		w.reported = true
+		close(w.matched)
+	}
+	return n, err
+}
+
+// Matched is closed once the watched substring has been written.
+func (w *outputWatcher) Matched() <-chan struct{} {
+	return w.matched
+}
+
+func (w *outputWatcher) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buffer.String()
 }
 
 type countingClient struct {

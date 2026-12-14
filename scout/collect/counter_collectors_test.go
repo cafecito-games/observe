@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,6 +166,13 @@ func TestCounterCollectorsConstructorValidation(t *testing.T) {
 }
 
 func TestDiskCollectorHostProcFixturesDeltaResetAndIdle(t *testing.T) {
+	// The fixtures below are /proc-format and reach gopsutil through HOST_PROC,
+	// which only has a /proc implementation on Linux. Elsewhere gopsutil reads
+	// platform APIs and never sees them.
+	if runtime.GOOS != "linux" {
+		t.Skip("HOST_PROC fixture collection is exercised on Linux hosts only")
+	}
+
 	procDir := t.TempDir()
 	mountDir := t.TempDir()
 	t.Setenv("HOST_PROC", procDir)
@@ -286,6 +294,13 @@ func TestDiskCollectorHostProcFixturesDeltaResetAndIdle(t *testing.T) {
 }
 
 func TestNetworkCollectorHostProcFixturesDeltaResetAndIdle(t *testing.T) {
+	// The fixtures below are /proc-format and reach gopsutil through HOST_PROC,
+	// which only has a /proc implementation on Linux. Elsewhere gopsutil reads
+	// platform APIs and never sees them.
+	if runtime.GOOS != "linux" {
+		t.Skip("HOST_PROC fixture collection is exercised on Linux hosts only")
+	}
+
 	procDir := t.TempDir()
 	t.Setenv("HOST_PROC", procDir)
 
@@ -709,6 +724,13 @@ func TestCounterCollectorsInt64OverflowDoesNotPublish(t *testing.T) {
 }
 
 func TestCounterCollectorsUnreadableAndTruncatedProcSources(t *testing.T) {
+	// HOST_PROC redirects gopsutil's /proc parsing, which only has a /proc
+	// implementation on Linux. Elsewhere the disk and network readers consult
+	// platform APIs instead and never surface a /proc source in their errors.
+	if runtime.GOOS != "linux" {
+		t.Skip("/proc source error reporting is exercised on Linux hosts only")
+	}
+
 	t.Run("missing proc files return errors naming source and runner survives", func(t *testing.T) {
 		emptyProc := t.TempDir()
 		t.Setenv("HOST_PROC", emptyProc)

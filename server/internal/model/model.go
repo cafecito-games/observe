@@ -833,3 +833,32 @@ type QuarantineSample struct {
 	SizeBytes     int64           `json:"size_bytes"`
 	Payload       json.RawMessage `json:"payload"`
 }
+
+// ProjectUsageWarmupState enumerates the lifecycle of the background
+// per-project retained storage accounting rebuild that runs after startup.
+type ProjectUsageWarmupState string
+
+const (
+	// ProjectUsageWarmupPending means the rebuild has not started scanning yet.
+	ProjectUsageWarmupPending ProjectUsageWarmupState = "pending"
+	// ProjectUsageWarmupReconciling means partitions are still being scanned.
+	// Per-project storage quotas fail closed in this state.
+	ProjectUsageWarmupReconciling ProjectUsageWarmupState = "reconciling"
+	// ProjectUsageWarmupReady means every partition has an exact baseline.
+	ProjectUsageWarmupReady ProjectUsageWarmupState = "ready"
+	// ProjectUsageWarmupUnavailable means the rebuild failed or was cancelled.
+	// Per-project storage quotas fail closed in this state.
+	ProjectUsageWarmupUnavailable ProjectUsageWarmupState = "unavailable"
+)
+
+// ProjectUsageWarmup reports the progress of the background per-project
+// retained storage accounting rebuild. The server binds and serves queries
+// while this is in progress; only per-project storage quota enforcement waits
+// for it, failing closed until the state is ready.
+type ProjectUsageWarmup struct {
+	State              ProjectUsageWarmupState `json:"state" enum:"pending,reconciling,ready,unavailable" doc:"Lifecycle state of the background per-project retained storage accounting rebuild."`
+	PartitionsTotal    int                     `json:"partitions_total" doc:"Daily partitions the rebuild must scan."`
+	PartitionsComplete int                     `json:"partitions_complete" doc:"Daily partitions the rebuild has finished scanning."`
+	ElapsedSeconds     int64                   `json:"elapsed_seconds" doc:"Seconds the rebuild has been running, or took to finish."`
+	Error              string                  `json:"error,omitempty" doc:"Why the rebuild failed, when the state is unavailable."`
+}

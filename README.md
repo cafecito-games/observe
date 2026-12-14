@@ -691,6 +691,7 @@ runtime.
 - [docs/public-ingress.md](docs/public-ingress.md) — protected public ingress, trusted telemetry separation, budget sizing, validated anonymous deployment config, and incident shedding/recovery guide.
 - [docs/ingest-auth.md](docs/ingest-auth.md) — per-project `public`, `signed` (Ed25519 JWS), and `private` ingest authentication policies and wire contract.
 - [docs/application-attestation-adr.md](docs/application-attestation-adr.md) — ADR evaluating optional issuer-boundary application attestation (Apple App Attest, Google Play Integrity, portable fallback) for signed telemetry issuers.
+- [docs/runbooks/server-startup.md](docs/runbooks/server-startup.md) — `observe-server serve` startup phases and their logs, why startup is bounded by `meta.db` rather than retained telemetry, the post-bind per-project usage reconciliation and its fail-closed window, `/v1/readyz` warmup reporting, and how to size deploy readiness timeouts.
 - [docs/storage-benchmarks.md](docs/storage-benchmarks.md) — deterministic storage and ingestion benchmark suite, fixtures, repeatability baselines, and `storage-bench compare` CLI.
 - [docs/ci-performance-and-contracts.md](docs/ci-performance-and-contracts.md) — CI workflow triggers, bounded cross-module contract checks, failure reproduction reporting, scheduled benchmark runs, variance policy, and artifact locations.
 - [sdk/go/README.md](sdk/go/README.md) — first-party Go producer SDK documentation.

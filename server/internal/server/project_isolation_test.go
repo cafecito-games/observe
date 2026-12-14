@@ -371,6 +371,11 @@ func TestProjectIsolationRestartRebuildsQuotaAndRemainsShedding(t *testing.T) {
 	require.NoError(t, srv2.Start(ctx))
 	t.Cleanup(func() { _ = srv2.Shutdown(context.Background()) })
 
+	// Open rebuilds retained byte totals in the background and fails accounting
+	// closed until it finishes, so quota enforcement reports exact bytes only
+	// once the rebuild has published them.
+	require.NoError(t, store2.WaitForProjectUsageWarmup(ctx))
+
 	postRestartBytes, err := store2.ProjectRetainedBytes("1")
 	require.NoError(t, err)
 	assert.Equal(t, preRestartBytes, postRestartBytes)
@@ -666,6 +671,7 @@ func TestProjectIsolationAccountingUnavailableFailsClosedAndRecovers(t *testing.
 	store, err := storage.Open(cfg.Storage, cfg.Projects)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
+	require.ErrorIs(t, store.WaitForProjectUsageWarmup(ctx), storage.ErrProjectUsageUnavailable)
 	require.True(t, store.IsProjectUsageUnavailable())
 
 	srv, err := New(cfg, store)
@@ -985,6 +991,11 @@ func TestProjectIsolationRestartPreservesHysteresisInBand(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, srv2.Start(ctx))
 	t.Cleanup(func() { _ = srv2.Shutdown(context.Background()) })
+
+	// Usage is rebuilt in the background after Open, so hysteresis state is
+	// restored from exact totals once the rebuild publishes them. Until then the
+	// project fails closed because accounting is unavailable.
+	require.NoError(t, store2.WaitForProjectUsageWarmup(ctx))
 
 	snap, ok := srv2.projectIsolation.snapshot("1")
 	require.True(t, ok)

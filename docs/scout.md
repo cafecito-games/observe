@@ -505,6 +505,20 @@ Test any rule without waiting for it to fire using `observe alerts test <rule_id
 
 ## Troubleshooting
 
+### 0. Confirm startup finished
+
+Once configuration is loaded, collectors are built and clients are connected, `observe-scout run`
+writes one line to stderr (the journal, under systemd) and is otherwise quiet while healthy:
+
+```
+observe-scout running: endpoint=https://observe.internal:8080 project=2 collectors=6 interval=10s
+```
+
+Its absence means startup has not finished: the agent is still loading configuration, building
+collectors, or constructing clients, or it failed before reaching that point. Check for an earlier
+`warning:` or error line, and `systemctl status observe-scout`. The project key is read from the
+environment and is never printed.
+
 ### 1. Scout is running, but I see no data
 
 Work through this checklist in order:

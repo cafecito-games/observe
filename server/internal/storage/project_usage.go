@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"time"
 
 	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
@@ -34,6 +35,14 @@ const (
 // succeeds.
 var ErrProjectUsageUnavailable = errors.New("per-project retained storage accounting is unavailable")
 
+// errProjectUsageWarmupSkipped explains accounting being unavailable in a store
+// opened with WithoutProjectUsageWarmup.
+var errProjectUsageWarmupSkipped = errors.New("per-project retained storage accounting rebuild was skipped at open")
+
+// errProjectUsageWarmupPending explains accounting being unavailable while the
+// background rebuild started at Open is still establishing partition baselines.
+var errProjectUsageWarmupPending = errors.New("per-project retained storage accounting rebuild is still in progress")
+
 // ProjectUsageObserver receives updated committed retained byte totals for a
 // project whenever storage commits, seals, prunes, deletes, or reconciles data.
 type ProjectUsageObserver func(projectID string, retainedBytes int64)
@@ -51,9 +60,14 @@ type projectUsageUpdate struct {
 // mu is a leaf lock: it is never held across SQLite queries, filesystem I/O,
 // other Store locks, or observer callbacks.
 type projectUsageTracker struct {
-	mu             sync.RWMutex
-	byDay          map[string]map[string]int64
-	totals         map[string]int64
+	mu     sync.RWMutex
+	byDay  map[string]map[string]int64
+	totals map[string]int64
+	// dayGeneration counts mutations per partition day. Entries are never
+	// removed, because resetting a pruned day's counter would let a rebuild
+	// that sampled it before the prune install a stale snapshot afterwards. One
+	// small entry per day ever seen is a bounded cost.
+	dayGeneration  map[string]uint64
 	unavailable    bool
 	unavailableErr error
 	observer       ProjectUsageObserver
@@ -61,8 +75,9 @@ type projectUsageTracker struct {
 
 func newProjectUsageTracker() *projectUsageTracker {
 	return &projectUsageTracker{
-		byDay:  make(map[string]map[string]int64),
-		totals: make(map[string]int64),
+		byDay:         make(map[string]map[string]int64),
+		totals:        make(map[string]int64),
+		dayGeneration: make(map[string]uint64),
 	}
 }
 
@@ -118,6 +133,34 @@ func (t *projectUsageTracker) markUnavailable(err error) {
 	t.mu.Unlock()
 }
 
+// markAvailable clears the unavailable flag after an incremental rebuild has
+// established a baseline for every partition day, and replays current totals to
+// the observer so quota enforcement resumes from exact values.
+func (t *projectUsageTracker) markAvailable() (ProjectUsageObserver, []projectUsageUpdate) {
+	t.mu.Lock()
+	t.unavailable = false
+	t.unavailableErr = nil
+	observer := t.observer
+	var updates []projectUsageUpdate
+	if observer != nil {
+		updates = make([]projectUsageUpdate, 0, len(t.totals))
+		for projectID, total := range t.totals {
+			updates = append(updates, projectUsageUpdate{projectID: projectID, retainedBytes: total})
+		}
+	}
+	t.mu.Unlock()
+	return observer, updates
+}
+
+// generationForDay returns the mutation counter for one partition day. An
+// incremental rebuild samples it before scanning a partition and refuses to
+// install a stale snapshot if it has moved since.
+func (t *projectUsageTracker) generationForDay(day string) uint64 {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.dayGeneration[day]
+}
+
 func (t *projectUsageTracker) replaceAll(byDay map[string]map[string]int64) (ProjectUsageObserver, []projectUsageUpdate) {
 	t.mu.Lock()
 	affected := make(map[string]struct{}, len(t.totals))
@@ -143,6 +186,12 @@ func (t *projectUsageTracker) replaceAll(byDay map[string]map[string]int64) (Pro
 			copiedByDay[day] = dayCopy
 		}
 	}
+	for day := range t.byDay {
+		t.dayGeneration[day]++
+	}
+	for day := range copiedByDay {
+		t.dayGeneration[day]++
+	}
 	t.byDay = copiedByDay
 	t.totals = newTotals
 	t.unavailable = false
@@ -163,7 +212,21 @@ func (t *projectUsageTracker) replaceAll(byDay map[string]map[string]int64) (Pro
 }
 
 func (t *projectUsageTracker) replaceDay(day string, dayUsage map[string]int64) (ProjectUsageObserver, []projectUsageUpdate) {
+	observer, updates, _ := t.replaceDayIfUnchanged(day, dayUsage, nil)
+	return observer, updates
+}
+
+// replaceDayIfUnchanged installs a recomputed snapshot for one partition day.
+// When expectedGeneration is non-nil and the day has been mutated since that
+// counter was sampled, the snapshot is discarded and applied reports false so
+// the caller can rescan; the live delta-tracked totals are left untouched.
+func (t *projectUsageTracker) replaceDayIfUnchanged(day string, dayUsage map[string]int64, expectedGeneration *uint64) (ProjectUsageObserver, []projectUsageUpdate, bool) {
 	t.mu.Lock()
+	if expectedGeneration != nil && t.dayGeneration[day] != *expectedGeneration {
+		t.mu.Unlock()
+		return nil, nil, false
+	}
+	t.dayGeneration[day]++
 	affected := make(map[string]struct{})
 	if oldDay, ok := t.byDay[day]; ok {
 		for projectID, oldBytes := range oldDay {
@@ -201,7 +264,7 @@ func (t *projectUsageTracker) replaceDay(day string, dayUsage map[string]int64) 
 		}
 	}
 	t.mu.Unlock()
-	return observer, updates
+	return observer, updates, true
 }
 
 func (t *projectUsageTracker) applyDayDelta(day string, deltas map[string]int64) (ProjectUsageObserver, []projectUsageUpdate) {
@@ -209,6 +272,7 @@ func (t *projectUsageTracker) applyDayDelta(day string, deltas map[string]int64)
 		return nil, nil
 	}
 	t.mu.Lock()
+	t.dayGeneration[day]++
 	dayUsage := t.byDay[day]
 	if dayUsage == nil {
 		dayUsage = make(map[string]int64, len(deltas))
@@ -490,19 +554,114 @@ func (s *Store) reconcileProjectUsageLocked(ctx context.Context) error {
 	return err
 }
 
-// initProjectUsage populates per-project retained usage at Store.Open before
-// writerLoop starts. Failures mark accounting unavailable rather than aborting
-// store startup so queries and unquota'd projects continue operating while
-// quota-enforced projects fail closed until reconciled.
-func (s *Store) initProjectUsage(ctx context.Context) error {
+// projectUsageRebuildAttempts bounds how many times one partition day is
+// rescanned when concurrent ingest mutates its accounting mid-scan, before
+// falling back to a writer-barrier rescan that cannot race.
+const projectUsageRebuildAttempts = 3
+
+// warmProjectUsage rebuilds per-project retained usage one partition day at a
+// time in the background, after Store.Open has returned and the HTTP listeners
+// have bound.
+//
+// Accounting stays unavailable (so quota-enforced projects fail closed, which
+// is the designed behaviour) until every day has a baseline. Each day is
+// scanned without holding the writer barrier, so ingest is never stalled by a
+// multi-minute scan; the day's mutation counter is sampled before the scan and
+// rechecked when the snapshot is installed, and a snapshot invalidated by
+// concurrent ingest is rescanned rather than applied. A day that keeps losing
+// that race falls back to a writer-barrier rescan, which cannot be invalidated.
+func (s *Store) warmProjectUsage(ctx context.Context) error {
 	if s == nil || s.projectUsage == nil {
 		return nil
 	}
-	if err := s.rebuildProjectUsageDirect(ctx); err != nil {
+
+	days, err := s.listPartitionDays()
+	if err != nil {
 		s.projectUsage.markUnavailable(err)
-		return err
+		s.usageWarmup.fail(err)
+		return fmt.Errorf("list partition days for project usage reconcile: %w", err)
 	}
+
+	// A partition created after this listing (a day rollover, or the first write
+	// of a new day) needs no baseline: it holds no data from a previous process
+	// lifetime, so its live delta accounting is already exact.
+	s.usageWarmup.begin(len(days))
+	s.logger().Info("reconciling project usage across every daily partition; quota accounting is unavailable until it completes and may take several minutes on a large store",
+		"partitions", len(days),
+	)
+
+	for index, day := range days {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			s.projectUsage.markUnavailable(ctxErr)
+			s.usageWarmup.fail(ctxErr)
+			s.logger().Warn("project usage reconcile cancelled",
+				"partition", day,
+				"completed_partitions", index,
+				"partitions", len(days),
+				"elapsed", s.usageWarmup.elapsed().String(),
+			)
+			return ctxErr
+		}
+
+		dayStartedAt := time.Now()
+		if dayErr := s.warmProjectUsageDay(ctx, day); dayErr != nil {
+			s.projectUsage.markUnavailable(dayErr)
+			s.usageWarmup.fail(dayErr)
+			s.logger().Error("project usage reconcile failed",
+				"partition", day,
+				"completed_partitions", index,
+				"partitions", len(days),
+				"elapsed", s.usageWarmup.elapsed().String(),
+				"error", dayErr,
+			)
+			return dayErr
+		}
+
+		s.usageWarmup.completePartition()
+		s.logger().Info("reconciled project usage partition",
+			"partition", day,
+			"progress", fmt.Sprintf("%d/%d", index+1, len(days)),
+			"partition_duration", time.Since(dayStartedAt).String(),
+			"elapsed", s.usageWarmup.elapsed().String(),
+		)
+	}
+
+	observer, updates := s.projectUsage.markAvailable()
+	notifyProjectUsageObserver(observer, updates)
+	elapsed := s.usageWarmup.finish()
+	s.logger().Info("project usage reconcile complete",
+		"partitions", len(days),
+		"elapsed", elapsed.String(),
+	)
 	return nil
+}
+
+func (s *Store) warmProjectUsageDay(ctx context.Context, day string) error {
+	for attempt := 1; attempt <= projectUsageRebuildAttempts; attempt++ {
+		generation := s.projectUsage.generationForDay(day)
+		dayUsage, err := s.computePartitionDayUsage(ctx, day)
+		if err != nil {
+			return fmt.Errorf("reconcile project usage for partition %q: %w", day, err)
+		}
+		observer, updates, applied := s.projectUsage.replaceDayIfUnchanged(day, dayUsage, &generation)
+		if applied {
+			notifyProjectUsageObserver(observer, updates)
+			return nil
+		}
+		s.logger().Debug("project usage partition snapshot invalidated by concurrent writes, rescanning",
+			"partition", day,
+			"attempt", attempt,
+		)
+	}
+
+	// Concurrent ingest kept invalidating the snapshot. Rescan behind the
+	// writer barrier, which no write can race, accepting that this one
+	// partition's scan stalls the writer goroutine.
+	s.logger().Warn("rescanning project usage partition behind the writer barrier after repeated invalidation",
+		"partition", day,
+		"attempts", projectUsageRebuildAttempts,
+	)
+	return s.reconcilePartitionDayWithBarrier(ctx, day)
 }
 
 func (s *Store) rebuildProjectUsageDirect(ctx context.Context) error {

@@ -489,6 +489,14 @@ func (app *cliApp) newRunCommand() *cobra.Command {
 			}
 			runners = append(runners, hostRunner)
 
+			// Announce that startup finished and collection has begun. Until
+			// this line, observe-scout emits nothing, so a misconfigured or
+			// slow start is indistinguishable from a healthy quiet one; it also
+			// gives supervisors and tests a readiness signal to wait on. The
+			// project key is read from the environment and never printed.
+			logErr("observe-scout running: endpoint=%s project=%s collectors=%d interval=%s",
+				cfg.Observe.Endpoint, cfg.Observe.ProjectID, len(collectors), cfg.Metrics.Interval)
+
 			var wg sync.WaitGroup
 			for _, runner := range runners {
 				r := runner

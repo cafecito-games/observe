@@ -22,6 +22,16 @@ import (
 
 func openTestUsageStore(t *testing.T, dataDir string, retentionDays int) *Store {
 	t.Helper()
+	store := openTestUsageStoreWithoutWarmupWait(t, dataDir, retentionDays)
+	// Open rebuilds per-project usage in the background; these tests assert on
+	// the rebuilt totals, so wait for it. A rebuild that fails leaves
+	// accounting unavailable, which some tests assert on directly.
+	_ = store.WaitForProjectUsageWarmup(t.Context())
+	return store
+}
+
+func openTestUsageStoreWithoutWarmupWait(t *testing.T, dataDir string, retentionDays int) *Store {
+	t.Helper()
 	cfg := config.StorageConfig{
 		DataDir:             dataDir,
 		RetentionDays:       retentionDays,

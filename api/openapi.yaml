@@ -3093,6 +3093,37 @@ components:
         - strip_ip
         - github_configured
       type: object
+    ProjectUsageWarmup:
+      properties:
+        elapsed_seconds:
+          description: Seconds the rebuild has been running, or took to finish.
+          format: int64
+          type: integer
+        error:
+          description: Why the rebuild failed, when the state is unavailable.
+          type: string
+        partitions_complete:
+          description: Daily partitions the rebuild has finished scanning.
+          format: int64
+          type: integer
+        partitions_total:
+          description: Daily partitions the rebuild must scan.
+          format: int64
+          type: integer
+        state:
+          description: Lifecycle state of the background per-project retained storage accounting rebuild.
+          enum:
+            - pending
+            - reconciling
+            - ready
+            - unavailable
+          type: string
+      required:
+        - state
+        - partitions_total
+        - partitions_complete
+        - elapsed_seconds
+      type: object
     PutAlertRuleSetRequest:
       additionalProperties: false
       properties:
@@ -3187,6 +3218,9 @@ components:
       type: object
     ReadyResponse:
       properties:
+        project_usage:
+          $ref: "#/components/schemas/ProjectUsageWarmup"
+          description: Progress of the background per-project retained storage accounting rebuild. The server is ready to serve queries and ingest while this is reconciling; only per-project storage quota enforcement waits for it, failing closed until the state is ready.
         status:
           description: Readiness probe status.
           enum:
@@ -3194,6 +3228,7 @@ components:
           type: string
       required:
         - status
+        - project_usage
       type: object
     RegisterDevicePushRequest:
       additionalProperties: false
