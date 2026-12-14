@@ -22,7 +22,7 @@ jobs:
     # organization secrets, which GitHub scopes to private repositories only.
     environment: ios-release
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
       # Minting an Apple App Store Connect token and filing a canary failure issue
@@ -117,6 +117,13 @@ jobs:
             echo "${gem_bin}"
             echo "${ruby_bin}"
           } >> "${GITHUB_PATH}"
+
+      - name: Restore SwiftPM package cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: ios/.build/DerivedData/SourcePackages
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}
 
       - name: Prepare Apple signing credentials
         env:

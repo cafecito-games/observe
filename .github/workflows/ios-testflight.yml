@@ -43,7 +43,7 @@ jobs:
     # and private-only organization secrets are not exposed to this public repo.
     environment: ios-release
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
@@ -180,6 +180,13 @@ jobs:
           ruby -c ios/fastlane/release_helpers.rb
           ruby -c ios/fastlane/release_helpers_test.rb
           ruby ios/fastlane/release_helpers_test.rb
+
+      - name: Restore SwiftPM package cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        continue-on-error: true
+        with:
+          path: ios/.build/DerivedData/SourcePackages
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}
 
       # Loads signing material from Infisical (/client/ios, env=prod) when
       # vars.INFISICAL_PROJECT_ID is configured (via OIDC or Universal Auth),
