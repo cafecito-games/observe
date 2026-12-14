@@ -1123,7 +1123,6 @@ func (s *Store) tryQueryRecentTraceSummaries(
 	targetCount := normalized.limit + 1
 	seenCandidates := make(map[string]struct{}, targetCount)
 	eligible := make([]rankedTrace, 0, targetCount)
-	batchScale := 1
 	batchIndex := 0
 
 	for len(eligible) < targetCount && stream.dayIndex < len(stream.windowDays) {
@@ -1132,15 +1131,13 @@ func (s *Store) tryQueryRecentTraceSummaries(
 		}
 
 		remaining := targetCount - len(eligible)
-		batchGoal := remaining
-		if batchIndex > 0 && batchScale > batchGoal {
-			batchGoal = batchScale
-		}
-		if batchGoal > traceBatchLoadChunkSize {
-			batchGoal = traceBatchLoadChunkSize
-		}
-		if maxUntilCapOverflow := (candidateCap - len(seenCandidates)) + 1; batchGoal > maxUntilCapOverflow {
-			batchGoal = maxUntilCapOverflow
+		batchGoal := min(remaining, traceBatchLoadChunkSize)
+		if capRoom := candidateCap - len(seenCandidates); capRoom > 0 {
+			batchGoal = min(batchGoal, capRoom)
+		} else {
+			// Already at candidateCap: scan for stream exhaustion (already-seen IDs
+			// or EOF) without collecting past the cap, failing closed if a new ID appears.
+			batchGoal = 1
 		}
 
 		batch, batchErr := s.collectRecentTraceCandidateBatch(
@@ -1189,7 +1186,6 @@ func (s *Store) tryQueryRecentTraceSummaries(
 			return nil, false, loadErr
 		}
 
-		acceptedInBatch := 0
 		for _, candidate := range batch {
 			aggregate := aggregates[candidate.traceID]
 			if aggregate == nil {
@@ -1216,19 +1212,11 @@ func (s *Store) tryQueryRecentTraceSummaries(
 				return nil, false, nil
 			}
 			eligible = append(eligible, ranked)
-			acceptedInBatch++
 			if len(eligible) >= targetCount {
 				break
 			}
 		}
 
-		if acceptedInBatch == 0 {
-			if batchScale < targetCount {
-				batchScale = targetCount
-			} else if batchScale < traceBatchLoadChunkSize {
-				batchScale = min(batchScale*2, traceBatchLoadChunkSize)
-			}
-		}
 		batchIndex++
 	}
 

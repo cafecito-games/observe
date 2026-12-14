@@ -1975,6 +1975,128 @@ func TestQueryTraceSummariesRecentEdgeCases(t *testing.T) {
 			assert.Equal(t, 1, st.probeRows)
 		}
 	})
+
+	t.Run("prior-page resurrections right before candidate cap do not overshoot needed candidates", func(t *testing.T) {
+		winFrom := base.Add(-time.Minute)
+		winTo := base.Add(time.Minute)
+
+		// Newest-first stream: A(t9), B(t8), C(t7), A(t6), B(t5), C(t4), D(t3), E(t2), F(t1).
+		// With cursor at C(t7), limit=1 (needs D and E), cap=5:
+		// A, B, C, D, E are exactly 5 distinct candidates; must succeed without reading F.
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 5
+		})
+		ts := func(sec int) time.Time { return base.Add(time.Duration(sec) * time.Second) }
+		ingestTransactions(t, store,
+			makeTraceTransaction("rc-a-new", "trace-A", "1", "op", "http", "ok", ts(9).Add(-time.Millisecond), ts(9), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-b-new", "trace-B", "1", "op", "http", "ok", ts(8).Add(-time.Millisecond), ts(8), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-c-new", "trace-C", "1", "op", "http", "ok", ts(7).Add(-time.Millisecond), ts(7), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-a-old", "trace-A", "1", "op", "http", "ok", ts(6).Add(-time.Millisecond), ts(6), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-b-old", "trace-B", "1", "op", "http", "ok", ts(5).Add(-time.Millisecond), ts(5), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-c-old", "trace-C", "1", "op", "http", "ok", ts(4).Add(-time.Millisecond), ts(4), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-d", "trace-D", "1", "op", "http", "ok", ts(3).Add(-time.Millisecond), ts(3), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-e", "trace-E", "1", "op", "http", "ok", ts(2).Add(-time.Millisecond), ts(2), "api", "", "", "", nil, nil),
+			makeTraceTransaction("rc-f", "trace-F", "1", "op", "http", "ok", ts(1).Add(-time.Millisecond), ts(1), "api", "", "", "", nil, nil),
+		)
+
+		defaultOpts := store.defaultTraceQueryOptions()
+		for _, allowPartial := range []bool{false, true} {
+			// Advance pages 1..3 (A, B, C) to obtain a real cursor at C(t7).
+			cursor := ""
+			for expectedIdx, expectedID := range []string{"trace-A", "trace-B", "trace-C"} {
+				p, st, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+					Project:      "1",
+					From:         winFrom,
+					To:           winTo,
+					Limit:        1,
+					Cursor:       cursor,
+					AllowPartial: allowPartial,
+				}, defaultOpts)
+				require.NoError(t, err, "allowPartial=%t step=%d", allowPartial, expectedIdx)
+				assert.True(t, st.usedRecentFastPath)
+				require.Len(t, p.Traces, 1)
+				assert.Equal(t, expectedID, p.Traces[0].TraceID)
+				require.True(t, p.HasMore)
+				cursor = p.NextCursor
+			}
+
+			// Page 4 from C(t7): A, B, C resurrect, then D and E fit exactly in cap=5.
+			page4, stats4, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+				Project:      "1",
+				From:         winFrom,
+				To:           winTo,
+				Limit:        1,
+				Cursor:       cursor,
+				AllowPartial: allowPartial,
+			}, defaultOpts)
+			require.NoError(t, err, "allowPartial=%t", allowPartial)
+			assert.True(t, stats4.usedRecentFastPath)
+			assert.Equal(t, 5, stats4.candidatesExamined)
+			require.Len(t, page4.Traces, 1)
+			assert.Equal(t, "trace-D", page4.Traces[0].TraceID)
+			assert.True(t, page4.HasMore)
+			assert.NotEmpty(t, page4.NextCursor)
+			if allowPartial {
+				require.NotNil(t, page4.Coverage)
+				assert.False(t, page4.Coverage.Partial)
+				assert.Equal(t, 5, page4.Coverage.CandidatesExamined)
+				assert.Equal(t, winFrom, page4.Coverage.EffectiveFrom)
+			}
+
+			// With limit=2 from C(t7), proving has_more requires D, E, and F (6 > cap 5) -> must fail closed.
+			overPage, _, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+				Project:      "1",
+				From:         winFrom,
+				To:           winTo,
+				Limit:        2,
+				Cursor:       cursor,
+				AllowPartial: allowPartial,
+			}, defaultOpts)
+			require.ErrorIs(t, err, ErrQueryBudgetExceeded, "allowPartial=%t", allowPartial)
+			assert.Nil(t, overPage)
+		}
+
+		// Without F (only D, E + extra older rows of already-seen A, B after E),
+		// limit=2 from C(t7) reaches EOF cleanly with 5 candidates and has_more=false.
+		eofStore := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 5
+		})
+		ingestTransactions(t, eofStore,
+			makeTraceTransaction("eof-a-new", "trace-A", "1", "op", "http", "ok", ts(10).Add(-time.Millisecond), ts(10), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-b-new", "trace-B", "1", "op", "http", "ok", ts(9).Add(-time.Millisecond), ts(9), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-c-new", "trace-C", "1", "op", "http", "ok", ts(8).Add(-time.Millisecond), ts(8), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-a-old1", "trace-A", "1", "op", "http", "ok", ts(7).Add(-time.Millisecond), ts(7), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-b-old1", "trace-B", "1", "op", "http", "ok", ts(6).Add(-time.Millisecond), ts(6), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-c-old1", "trace-C", "1", "op", "http", "ok", ts(5).Add(-time.Millisecond), ts(5), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-d", "trace-D", "1", "op", "http", "ok", ts(4).Add(-time.Millisecond), ts(4), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-e", "trace-E", "1", "op", "http", "ok", ts(3).Add(-time.Millisecond), ts(3), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-a-old2", "trace-A", "1", "op", "http", "ok", ts(2).Add(-time.Millisecond), ts(2), "api", "", "", "", nil, nil),
+			makeTraceTransaction("eof-b-old2", "trace-B", "1", "op", "http", "ok", ts(1).Add(-time.Millisecond), ts(1), "api", "", "", "", nil, nil),
+		)
+		eofOpts := eofStore.defaultTraceQueryOptions()
+		pC, err := eofStore.QueryTraceSummaries(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    winFrom,
+			To:      winTo,
+			Limit:   3,
+		})
+		require.NoError(t, err)
+		require.True(t, pC.HasMore)
+		eofPage, eofStats, err := eofStore.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    winFrom,
+			To:      winTo,
+			Limit:   2,
+			Cursor:  pC.NextCursor,
+		}, eofOpts)
+		require.NoError(t, err)
+		assert.True(t, eofStats.usedRecentFastPath)
+		assert.Equal(t, 5, eofStats.candidatesExamined)
+		assert.False(t, eofPage.HasMore)
+		assert.Empty(t, eofPage.NextCursor)
+		require.Len(t, eofPage.Traces, 2)
+		assert.Equal(t, []string{"trace-D", "trace-E"}, []string{eofPage.Traces[0].TraceID, eofPage.Traces[1].TraceID})
+	})
 }
 
 func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
