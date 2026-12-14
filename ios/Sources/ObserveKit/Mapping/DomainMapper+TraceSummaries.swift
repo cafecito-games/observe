@@ -3,6 +3,32 @@
 
 import Foundation
 
+internal struct RawTraceQueryCoverageEnvelope: Decodable, Sendable {
+    let coverage: RawTraceQueryCoverage?
+}
+
+internal struct RawTraceQueryCoverage: Decodable, Sendable {
+    let partial: Bool
+    let reason: String?
+    let requestedFrom: String
+    let requestedTo: String
+    let effectiveFrom: String
+    let effectiveTo: String
+    let candidatesExamined: Int64
+    let candidateLimit: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case partial
+        case reason
+        case requestedFrom = "requested_from"
+        case requestedTo = "requested_to"
+        case effectiveFrom = "effective_from"
+        case effectiveTo = "effective_to"
+        case candidatesExamined = "candidates_examined"
+        case candidateLimit = "candidate_limit"
+    }
+}
+
 extension DomainMapper {
     // MARK: - Trace Summaries & Facets
 
@@ -53,7 +79,100 @@ extension DomainMapper {
         return duration
     }
 
-    internal static func mapTracePage(_ dto: Components.Schemas.TracePage) throws -> TracePage {
+    internal static func decodeRawTraceCoverage(from data: Data) throws -> RawTraceQueryCoverage? {
+        try JSONDecoder().decode(RawTraceQueryCoverageEnvelope.self, from: data).coverage
+    }
+
+    internal static func mapTraceQueryCoverage(
+        dto: Components.Schemas.TraceQueryCoverage?,
+        raw: RawTraceQueryCoverage?,
+        allowPartial: Bool
+    ) throws -> TraceQueryCoverage? {
+        if let raw {
+            let reason = try parseTraceCoverageReason(raw.reason)
+            let coverage = TraceQueryCoverage(
+                isPartial: raw.partial,
+                reason: reason,
+                requestedFromTimestamp: try requireExactCoverageTimestamp(
+                    raw.requestedFrom,
+                    field: "requested_from"
+                ),
+                requestedToTimestamp: try requireExactCoverageTimestamp(
+                    raw.requestedTo,
+                    field: "requested_to"
+                ),
+                effectiveFromTimestamp: try requireExactCoverageTimestamp(
+                    raw.effectiveFrom,
+                    field: "effective_from"
+                ),
+                effectiveToTimestamp: try requireExactCoverageTimestamp(
+                    raw.effectiveTo,
+                    field: "effective_to"
+                ),
+                candidatesExamined: raw.candidatesExamined,
+                candidateLimit: raw.candidateLimit
+            )
+            try coverage.validate(allowPartial: allowPartial)
+            return coverage
+        }
+
+        guard let dto else {
+            return nil
+        }
+
+        let reason: TraceCoverageReason? = dto.reason.map { wireReason in
+            switch wireReason {
+            case .materialized_trace_limit:
+                return .materializedTraceLimit
+            }
+        }
+        let coverage = TraceQueryCoverage(
+            isPartial: dto.partial,
+            reason: reason,
+            requestedFrom: dto.requested_from,
+            requestedTo: dto.requested_to,
+            effectiveFrom: dto.effective_from,
+            effectiveTo: dto.effective_to,
+            candidatesExamined: dto.candidates_examined,
+            candidateLimit: dto.candidate_limit
+        )
+        try coverage.validate(allowPartial: allowPartial)
+        return coverage
+    }
+
+    private static func parseTraceCoverageReason(_ rawReason: String?) throws -> TraceCoverageReason? {
+        guard let rawReason else {
+            return nil
+        }
+        guard let parsed = TraceCoverageReason(rawValue: rawReason) else {
+            throw MappingError(
+                typeName: "TraceQueryCoverage",
+                field: "reason",
+                reason: "unrecognized coverage reason '\(rawReason)'"
+            )
+        }
+        return parsed
+    }
+
+    private static func requireExactCoverageTimestamp(
+        _ rawTimestamp: String,
+        field: String
+    ) throws -> TraceCoverageTimestamp {
+        guard let parsed = TraceCoverageTimestamp.parseRFC3339(rawTimestamp) else {
+            throw MappingError(
+                typeName: "TraceQueryCoverage",
+                field: field,
+                reason: "invalid RFC 3339 timestamp '\(rawTimestamp)'"
+            )
+        }
+        return parsed
+    }
+
+    internal static func mapTracePage(
+        _ dto: Components.Schemas.TracePage,
+        rawCoverage: RawTraceQueryCoverage? = nil,
+        allowPartial: Bool = true
+    ) throws -> TracePage {
         let summaries = try dto.traces.map(mapTraceSummary)
         var seenTraceIDs: Set<String> = []
         seenTraceIDs.reserveCapacity(summaries.count)
@@ -68,10 +187,16 @@ extension DomainMapper {
         }
 
         let nextCursor = try mapOpaqueCursor(dto.next_cursor, hasMore: dto.has_more)
+        let coverage = try mapTraceQueryCoverage(
+            dto: dto.coverage,
+            raw: rawCoverage,
+            allowPartial: allowPartial
+        )
         return TracePage(
             traces: summaries,
             nextCursor: nextCursor,
-            hasMore: dto.has_more
+            hasMore: dto.has_more,
+            coverage: coverage
         )
     }
 
@@ -131,7 +256,11 @@ extension DomainMapper {
         )
     }
 
-    internal static func mapTraceFacets(_ dto: Components.Schemas.TraceFacetsResponse) throws -> TraceFacetsResult {
+    internal static func mapTraceFacets(
+        _ dto: Components.Schemas.TraceFacetsResponse,
+        rawCoverage: RawTraceQueryCoverage? = nil,
+        allowPartial: Bool = true
+    ) throws -> TraceFacetsResult {
         guard dto.to >= dto.from else {
             throw MappingError(
                 typeName: "TraceFacetsResponse",
@@ -157,12 +286,19 @@ extension DomainMapper {
             }
         }
 
+        let coverage = try mapTraceQueryCoverage(
+            dto: dto.coverage,
+            raw: rawCoverage,
+            allowPartial: allowPartial
+        )
+
         return TraceFacetsResult(
             from: dto.from,
             to: dto.to,
             matchingTraces: matchingTraces,
             fields: mappedFields,
-            fieldsTruncated: dto.fields_truncated
+            fieldsTruncated: dto.fields_truncated,
+            coverage: coverage
         )
     }
 

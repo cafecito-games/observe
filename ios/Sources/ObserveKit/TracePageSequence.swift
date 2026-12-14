@@ -30,6 +30,8 @@ public struct ObserveTracePageSequence: AsyncSequence, Sendable {
         private let fixedNow: Date
         private var nextQuery: TraceSummaryQuery
         private var seenCursors: Set<String>
+        private var hasPreviousPage = false
+        private var baselineCoverage: TraceQueryCoverage?
         private var isFinished = false
 
         internal init(
@@ -58,6 +60,16 @@ public struct ObserveTracePageSequence: AsyncSequence, Sendable {
 
             do {
                 let page = try await client.fetchTraces(nextQuery, now: fixedNow)
+                if hasPreviousPage {
+                    try TraceQueryCoverage.validateContinuation(
+                        previous: baselineCoverage,
+                        next: page.coverage
+                    )
+                } else {
+                    hasPreviousPage = true
+                    baselineCoverage = page.coverage
+                }
+
                 if !page.hasMore {
                     isFinished = true
                     return page

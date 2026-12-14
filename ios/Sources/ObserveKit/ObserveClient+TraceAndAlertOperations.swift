@@ -136,6 +136,52 @@ extension ObserveClient {
         }
     }
 
+    /// Queries aggregated distributed trace summaries (`GET /v1/traces`).
+    public func fetchTraces(
+        _ query: TraceSummaryQuery = TraceSummaryQuery(),
+        now: Date = Date()
+    ) async throws -> TracePage {
+        let wireQuery = try TraceQueryEncoder.makeQueryTracesInput(query, now: now)
+        let captureBox = LockedValue<Data?>(nil)
+        let dto = try await TraceCoverageCaptureContext.$capturedResponseData.withValue(captureBox) {
+            try await self.queryTraces(query: wireQuery)
+        }
+        let capturedData = captureBox.withLock { $0 }
+        do {
+            let rawCoverage = try capturedData.flatMap(DomainMapper.decodeRawTraceCoverage(from:))
+            return try DomainMapper.mapTracePage(
+                dto,
+                rawCoverage: rawCoverage,
+                allowPartial: query.allowPartial
+            )
+        } catch {
+            throw ObserveError.classify(error)
+        }
+    }
+
+    /// Discovers contextual promoted and transaction tag facets (`GET /v1/traces/facets`).
+    public func fetchTraceFacets(
+        _ query: TraceFacetQuery = TraceFacetQuery(),
+        now: Date = Date()
+    ) async throws -> TraceFacetsResult {
+        let wireQuery = try TraceQueryEncoder.makeQueryTraceFacetsInput(query, now: now)
+        let captureBox = LockedValue<Data?>(nil)
+        let dto = try await TraceCoverageCaptureContext.$capturedResponseData.withValue(captureBox) {
+            try await self.queryTraceFacets(query: wireQuery)
+        }
+        let capturedData = captureBox.withLock { $0 }
+        do {
+            let rawCoverage = try capturedData.flatMap(DomainMapper.decodeRawTraceCoverage(from:))
+            return try DomainMapper.mapTraceFacets(
+                dto,
+                rawCoverage: rawCoverage,
+                allowPartial: query.allowPartial
+            )
+        } catch {
+            throw ObserveError.classify(error)
+        }
+    }
+
     internal func queryTraces(
         query: Operations.queryTraces.Input.Query = Operations.queryTraces.Input.Query()
     ) async throws -> Components.Schemas.TracePage {

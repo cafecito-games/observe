@@ -17,7 +17,7 @@ extension TracesTabView {
 
     @ViewBuilder
     internal var statusBanners: some View {
-        if let refreshError = store.refreshError, !store.summaries.isEmpty {
+        if let refreshError = store.refreshError, store.hasPreservableLoadedState {
             inlineErrorBanner(
                 InlineBannerConfiguration(
                     icon: "exclamationmark.triangle",
@@ -91,6 +91,10 @@ extension TracesTabView {
     private var tracesListView: some View {
         ScrollView {
             LazyVStack(spacing: ObserveSpacing.sm) {
+                if let coverage = store.listCoverage, coverage.isPartial {
+                    partialCoverageBanner(for: coverage)
+                }
+
                 ForEach(store.summaries) { summary in
                     TraceSummaryRowView(
                         summary: summary,
@@ -114,6 +118,23 @@ extension TracesTabView {
         .refreshable {
             await store.refresh()
         }
+    }
+
+    private func partialCoverageBanner(for coverage: TraceQueryCoverage) -> some View {
+        let discoveredProjects = Array(Set(store.summaries.compactMap(\.projectID))).sorted()
+        return TracePartialCoverageBanner(
+            coverage: coverage,
+            timeRange: store.timeRange,
+            project: store.filter.project,
+            discoveredProjectIDs: discoveredProjects,
+            system: context.services.system,
+            onSelectTimeRange: { preset in
+                context.setTimeRange(preset)
+            },
+            onSelectProject: { project in
+                Task { await store.selectProject(project) }
+            }
+        )
     }
 
     @ViewBuilder
@@ -157,13 +178,27 @@ extension TracesTabView {
                 .font(ObserveTypography.captionSemibold)
                 .foregroundStyle(ObserveColors.accentText)
                 .frame(maxWidth: .infinity, minHeight: ObserveFilterMetrics.minimumTouchTarget)
+            } else if store.hasPartialListCoverage {
+                Label(
+                    TraceCoveragePresentation.exhaustedPartialFooterText,
+                    systemImage: "clock.badge.exclamationmark"
+                )
+                .font(ObserveTypography.caption)
+                .foregroundStyle(ObserveColors.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, ObserveSpacing.md)
+                .accessibilityIdentifier("traces-partial-coverage-exhausted-footer")
             }
         }
     }
 
     @ViewBuilder
     private var emptyStateView: some View {
-        if store.filter.hasActiveFilters {
+        if let coverage = store.listCoverage, let presentation = partialEmptyPresentation(for: coverage) {
+            partialEmptyStateView(coverage: coverage, presentation: presentation)
+        } else if store.filter.hasActiveFilters {
             ObserveEmptyStateView(
                 systemImage: "magnifyingglass",
                 title: "No matching traces",
@@ -186,6 +221,60 @@ extension TracesTabView {
                 }
             )
         }
+    }
+
+    private func partialEmptyPresentation(for coverage: TraceQueryCoverage) -> TraceCoverageNoticePresentation? {
+        TraceCoveragePresentation.notice(
+            for: coverage,
+            scope: .list,
+            locale: locale,
+            timeZone: timeZone
+        )
+    }
+
+    private func partialEmptyStateView(
+        coverage: TraceQueryCoverage,
+        presentation: TraceCoverageNoticePresentation
+    ) -> some View {
+        ScrollView {
+            VStack(spacing: ObserveSpacing.lg) {
+                partialCoverageBanner(for: coverage)
+
+                ObserveEmptyStateView(
+                    systemImage: store.filter.hasActiveFilters
+                        ? "magnifyingglass"
+                        : ObserveTab.traces.systemImage,
+                    title: TraceCoveragePresentation.emptyPartialTitle,
+                    subtitle: emptyPartialSubtitle(interval: presentation.searchedIntervalDescription),
+                    actionTitle: store.filter.hasActiveFilters ? "Clear all filters" : "Refresh",
+                    onAction: {
+                        Task {
+                            if store.filter.hasActiveFilters {
+                                await store.clearFilters()
+                            } else {
+                                await store.refresh()
+                            }
+                        }
+                    }
+                )
+            }
+            .padding(.horizontal, ObserveSpacing.xl)
+            .padding(.bottom, ObserveSpacing.xxl)
+        }
+        .refreshable {
+            await store.refresh()
+        }
+    }
+
+    private func emptyPartialSubtitle(interval: String) -> String {
+        if store.filter.hasActiveFilters {
+            return
+                "No traces matched your filters in the searched interval (\(interval)). "
+                + "Earlier activity wasn’t searched. Narrow the time window, select a project, or clear filters."
+        }
+        return
+            "No traces were found on \(context.activeServer.displayName) in the searched interval (\(interval)). "
+            + "Earlier activity wasn’t searched. Narrow the time window or select a project."
     }
 
     private func inlineErrorBanner(_ config: InlineBannerConfiguration) -> some View {

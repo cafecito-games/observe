@@ -78,6 +78,21 @@ public struct TraceFacetDiscoveryState: Sendable, Equatable {
         lastResult?.fieldsTruncated ?? false
     }
 
+    /// Search coverage metadata attached to ``lastResult``, if reported by the server.
+    public var coverage: TraceQueryCoverage? {
+        lastResult?.coverage
+    }
+
+    /// Search coverage metadata for the latest non-stale facet snapshot, if available.
+    public var freshCoverage: TraceQueryCoverage? {
+        isStale ? nil : lastResult?.coverage
+    }
+
+    /// `true` when ``lastResult`` represents partial recent-window coverage.
+    public var isPartialCoverage: Bool {
+        lastResult?.coverage?.isPartial == true
+    }
+
     /// Total matching traces reported by the latest non-stale facet snapshot, if available.
     public var matchingTracesCount: Int64? {
         guard !isStale else {

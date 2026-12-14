@@ -146,7 +146,9 @@ public actor ObserveClient {
         self.generatedClient = Client(
             serverURL: baseURL,
             configuration: Configuration(dateTranscoder: ObserveDateTranscoder()),
-            transport: LegacyLogCursorTransport(underlying: pipeline)
+            transport: TraceCoverageCaptureTransport(
+                underlying: LegacyLogCursorTransport(underlying: pipeline)
+            )
         )
     }
 
@@ -189,7 +191,9 @@ public actor ObserveClient {
         self.generatedClient = Client(
             serverURL: baseURL,
             configuration: Configuration(dateTranscoder: ObserveDateTranscoder()),
-            transport: LegacyLogCursorTransport(underlying: pipeline)
+            transport: TraceCoverageCaptureTransport(
+                underlying: LegacyLogCursorTransport(underlying: pipeline)
+            )
         )
     }
 

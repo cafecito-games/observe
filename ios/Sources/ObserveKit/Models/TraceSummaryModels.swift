@@ -186,6 +186,9 @@ public struct TraceSummaryQuery: Sendable, Hashable {
     ///
     /// Clients pass this string verbatim without parsing or synthesizing its contents.
     public let cursor: String?
+    /// Whether the caller opts into partial recent-window coverage when candidate discovery hits
+    /// the server's materialized trace limit. Defaults to `false` (strict mode).
+    public let allowPartial: Bool
 
     public var project: String? { filter.project }
     public var timeRange: TimeRange? { filter.timeRange }
@@ -203,11 +206,13 @@ public struct TraceSummaryQuery: Sendable, Hashable {
     public init(
         filter: TraceSummaryFilter = TraceSummaryFilter(),
         limit: Int? = nil,
-        cursor: String? = nil
+        cursor: String? = nil,
+        allowPartial: Bool = false
     ) {
         self.filter = filter
         self.limit = limit
         self.cursor = cursor
+        self.allowPartial = allowPartial
     }
 
     public init(
@@ -224,7 +229,8 @@ public struct TraceSummaryQuery: Sendable, Hashable {
         maximumDurationMilliseconds: Double? = nil,
         tags: [TraceTagPredicate] = [],
         limit: Int? = nil,
-        cursor: String? = nil
+        cursor: String? = nil,
+        allowPartial: Bool = false
     ) {
         self.filter = TraceSummaryFilter(
             project: project,
@@ -242,11 +248,18 @@ public struct TraceSummaryQuery: Sendable, Hashable {
         )
         self.limit = limit
         self.cursor = cursor
+        self.allowPartial = allowPartial
     }
 
-    /// Returns a copy of this query using `nextCursor` as its opaque continuation token.
+    /// Returns a copy of this query using `nextCursor` as its opaque continuation token while
+    /// preserving ``filter``, ``limit``, and ``allowPartial``.
     public func withCursor(_ nextCursor: String?) -> TraceSummaryQuery {
-        TraceSummaryQuery(filter: filter, limit: limit, cursor: nextCursor)
+        TraceSummaryQuery(
+            filter: filter,
+            limit: limit,
+            cursor: nextCursor,
+            allowPartial: allowPartial
+        )
     }
 }
 
@@ -256,14 +269,19 @@ public struct TracePage: Sendable, Hashable {
     /// Opaque continuation token returned by the server when ``hasMore`` is `true`.
     public let nextCursor: String?
     public let hasMore: Bool
+    /// Exact search coverage metadata returned when opted into `allow_partial=true`, or `nil`
+    /// when omitted by a strict response or legacy server.
+    public let coverage: TraceQueryCoverage?
 
     public init(
         traces: [TraceSummary],
         nextCursor: String? = nil,
-        hasMore: Bool
+        hasMore: Bool,
+        coverage: TraceQueryCoverage? = nil
     ) {
         self.traces = traces
         self.nextCursor = nextCursor
         self.hasMore = hasMore
+        self.coverage = coverage
     }
 }

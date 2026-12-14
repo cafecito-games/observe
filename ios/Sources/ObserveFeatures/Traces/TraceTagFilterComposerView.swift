@@ -129,11 +129,29 @@ internal struct TraceTagFilterComposerView: View {
 }
 
 /// Shared contextual facet status section rendered inside the filter editor and its pickers.
+///
+/// Keeps loading/stale, failed, partial-coverage, and truncated facet states visually and
+/// semantically distinct so none masks another.
 @MainActor
 internal struct TraceFacetInlineStatusSection: View {
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
+
     let facetState: TraceFacetDiscoveryState
     let valuesTruncated: Bool
     let onRetry: () -> Void
+
+    private var partialCoverageNotice: TraceCoverageNoticePresentation? {
+        guard let coverage = facetState.coverage else {
+            return nil
+        }
+        return TraceCoveragePresentation.notice(
+            for: coverage,
+            scope: .facets,
+            locale: locale,
+            timeZone: timeZone
+        )
+    }
 
     internal var body: some View {
         if facetState.isInitialLoading {
@@ -152,28 +170,93 @@ internal struct TraceFacetInlineStatusSection: View {
                     .font(ObserveTypography.caption)
                     .foregroundStyle(ObserveColors.textSecondary)
             }
-        } else if let error = facetState.status.error {
-            Section {
-                VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+        } else {
+            if facetState.isRefreshing {
+                Section {
+                    HStack(spacing: ObserveSpacing.sm) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Refreshing contextual counts… Showing previous snapshot.")
+                            .font(ObserveTypography.caption)
+                            .foregroundStyle(ObserveColors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityIdentifier("trace-facets-stale-refreshing-notice")
+                }
+            } else if let error = facetState.status.error {
+                Section {
+                    let errorMessage =
+                        facetState.isShowingStaleResults
+                        ? "Contextual counts failed to refresh: \(error.localizedDescription). "
+                            + "Showing previous counts."
+                        : "Contextual counts failed to load: \(error.localizedDescription)"
+                    VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle")
+                            .font(ObserveTypography.caption)
+                            .foregroundStyle(ObserveSeverity.warning.color)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Button("Retry facets", action: onRetry)
+                            .font(ObserveTypography.captionSemibold)
+                    }
+                    .accessibilityIdentifier("trace-facets-error-notice")
+                }
+            } else if facetState.isShowingStaleResults {
+                Section {
                     Label(
-                        "Contextual counts failed to refresh: \(error.localizedDescription)",
-                        systemImage: "exclamationmark.triangle"
+                        "Showing previous contextual counts while filters update.",
+                        systemImage: "clock.arrow.circlepath"
                     )
                     .font(ObserveTypography.caption)
-                    .foregroundStyle(ObserveSeverity.warning.color)
-
-                    Button("Retry facets", action: onRetry)
-                        .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("trace-facets-stale-notice")
                 }
             }
-        } else if valuesTruncated {
-            Section {
-                Label(
-                    "Showing top contextual values for this time window. Enter a custom value if yours is not listed.",
-                    systemImage: "line.3.horizontal.decrease.circle"
-                )
-                .font(ObserveTypography.caption)
-                .foregroundStyle(ObserveColors.textSecondary)
+
+            if let notice = partialCoverageNotice {
+                Section {
+                    VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                        Label(notice.headline, systemImage: "clock.badge.exclamationmark")
+                            .font(ObserveTypography.captionSemibold)
+                            .foregroundStyle(ObserveColors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text(notice.message)
+                            .font(ObserveTypography.caption)
+                            .foregroundStyle(ObserveColors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if let intervalDetail = notice.intervalDetail {
+                            Text(intervalDetail)
+                                .font(ObserveTypography.codeCompact)
+                                .foregroundStyle(ObserveColors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(notice.accessibilityLabel)
+                    .accessibilityIdentifier("trace-facets-partial-coverage-notice")
+                }
+            }
+
+            if valuesTruncated {
+                let truncatedMessage =
+                    facetState.isPartialCoverage
+                    ? "Showing top contextual values from the searched interval. "
+                        + "Enter a custom value if yours is not listed."
+                    : "Showing top contextual values for this time window. "
+                        + "Enter a custom value if yours is not listed."
+                Section {
+                    Label(
+                        truncatedMessage,
+                        systemImage: "line.3.horizontal.decrease.circle"
+                    )
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("trace-facets-truncated-notice")
+                }
             }
         }
     }

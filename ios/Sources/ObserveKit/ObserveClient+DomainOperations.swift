@@ -271,26 +271,6 @@ extension ObserveClient {
         return try performMapping { try DomainMapper.mapTransactions(dto) }
     }
 
-    /// Queries aggregated distributed trace summaries (`GET /v1/traces`).
-    public func fetchTraces(
-        _ query: TraceSummaryQuery = TraceSummaryQuery(),
-        now: Date = Date()
-    ) async throws -> TracePage {
-        let wireQuery = try TraceQueryEncoder.makeQueryTracesInput(query, now: now)
-        let dto = try await queryTraces(query: wireQuery)
-        return try performMapping { try DomainMapper.mapTracePage(dto) }
-    }
-
-    /// Discovers contextual promoted and transaction tag facets (`GET /v1/traces/facets`).
-    public func fetchTraceFacets(
-        _ query: TraceFacetQuery = TraceFacetQuery(),
-        now: Date = Date()
-    ) async throws -> TraceFacetsResult {
-        let wireQuery = try TraceQueryEncoder.makeQueryTraceFacetsInput(query, now: now)
-        let dto = try await queryTraceFacets(query: wireQuery)
-        return try performMapping { try DomainMapper.mapTraceFacets(dto) }
-    }
-
     /// Aggregates directed inter-service dependencies from retained trace spans (`GET /v1/traces/service-graph`).
     public func fetchServiceGraph(
         _ query: ServiceGraphQuery,

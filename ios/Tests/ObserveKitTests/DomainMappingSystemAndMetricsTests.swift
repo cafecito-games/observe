@@ -41,8 +41,11 @@ struct DomainMappingSystemAndMetricsTests {
         let health = try ObserveWireDecoder.decodeHealth(from: MappingTestAssertions.jsonData(#"{"status":"ok"}"#))
         #expect(health == .ok)
 
+        let readyJSON =
+            #"{"status":"ready","project_usage":{"state":"ready","#
+            + #""partitions_total":0,"partitions_complete":0,"elapsed_seconds":0}}"#
         let ready = try ObserveWireDecoder.decodeReadiness(
-            from: MappingTestAssertions.jsonData(#"{"status":"ready"}"#),
+            from: MappingTestAssertions.jsonData(readyJSON),
             statusCode: 200
         )
         #expect(ready == .ready)
