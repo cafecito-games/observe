@@ -42,6 +42,51 @@ type TraceSummary struct {
 	Release          string    `json:"release,omitempty"`
 }
 
+// TraceCoverageReason identifies the budget limit that bounded an opted-in
+// partial trace summary or trace facet response.
+type TraceCoverageReason string
+
+// Supported trace coverage reasons returned by QueryTraceSummaries and
+// QueryTraceFacets when Coverage.Partial is true.
+const (
+	// TraceCoverageReasonMaterializedTraceLimit reports that candidate discovery
+	// stopped at the configured distinct trace candidate cap and covered only the
+	// largest provable recent sub-interval.
+	TraceCoverageReasonMaterializedTraceLimit TraceCoverageReason = "materialized_trace_limit"
+)
+
+// TraceQueryCoverage describes the exact inclusive UTC time interval covered by
+// an opted-in trace summary or trace facet response.
+type TraceQueryCoverage struct {
+	// Partial is true when candidate discovery hit the configured distinct trace
+	// candidate limit and covered only the most recent provable sub-interval.
+	// When true, unsearched history strictly before EffectiveFrom may still
+	// contain matching traces even when HasMore is false.
+	Partial bool `json:"partial"`
+	// Reason is populated only when Partial is true and identifies the budget
+	// limit that bounded the covered window.
+	Reason TraceCoverageReason `json:"reason,omitempty"`
+	// RequestedFrom is the resolved inclusive UTC start timestamp of the
+	// requested window.
+	RequestedFrom time.Time `json:"requested_from"`
+	// RequestedTo is the resolved inclusive UTC end timestamp of the requested
+	// window.
+	RequestedTo time.Time `json:"requested_to"`
+	// EffectiveFrom is the exact inclusive UTC start timestamp provably covered
+	// by the response (equals RequestedFrom when Partial is false; strictly after
+	// RequestedFrom when Partial is true).
+	EffectiveFrom time.Time `json:"effective_from"`
+	// EffectiveTo is the exact inclusive UTC end timestamp provably covered by
+	// the response (equals RequestedTo).
+	EffectiveTo time.Time `json:"effective_to"`
+	// CandidatesExamined is the number of distinct candidate trace IDs evaluated
+	// before whole-trace filters on this request; may vary across pages.
+	CandidatesExamined int `json:"candidates_examined"`
+	// CandidateLimit is the configured positive distinct trace candidate limit
+	// enforced on this request.
+	CandidateLimit int `json:"candidate_limit"`
+}
+
 // TraceSummaryQuery filters and paginates aggregated distributed trace summaries
 // via GET /v1/traces.
 //
@@ -66,6 +111,10 @@ type TraceSummaryQuery struct {
 	Tags          []TraceTagFilter `json:"tag,omitempty"`
 	Limit         int              `json:"limit,omitempty"`
 	Cursor        string           `json:"cursor,omitempty"`
+	// AllowPartial opts in to bounded partial trace coverage via
+	// allow_partial=true. When false (the default), allow_partial is omitted and
+	// strict mode is preserved; any partial response is rejected.
+	AllowPartial bool `json:"allow_partial,omitempty"`
 }
 
 // TracePage is a cursor-paginated response of aggregated trace summaries from
@@ -74,6 +123,11 @@ type TracePage struct {
 	Traces     []TraceSummary `json:"traces"`
 	NextCursor string         `json:"next_cursor,omitempty"`
 	HasMore    bool           `json:"has_more"`
+	// Coverage reports the exact inclusive UTC interval covered by this response
+	// when provided by the server (populated for allow_partial=true requests on
+	// current servers; nil for legacy responses without coverage). Inspect
+	// Coverage.Partial independently of HasMore.
+	Coverage *TraceQueryCoverage `json:"coverage,omitempty"`
 }
 
 // TraceFacetFieldKind identifies whether a discovered trace facet field is a
@@ -114,6 +168,10 @@ type TraceFacetQuery struct {
 	Tags          []TraceTagFilter `json:"tag,omitempty"`
 	FieldLimit    int              `json:"field_limit,omitempty"`
 	ValueLimit    int              `json:"value_limit,omitempty"`
+	// AllowPartial opts in to bounded partial trace coverage via
+	// allow_partial=true. When false (the default), allow_partial is omitted and
+	// strict mode is preserved; any partial response is rejected.
+	AllowPartial bool `json:"allow_partial,omitempty"`
 }
 
 // TraceFacetValue is a single concrete value and its matching trace count for a
@@ -141,6 +199,11 @@ type TraceFacetsResponse struct {
 	MatchingTraces  int64             `json:"matching_traces"`
 	Fields          []TraceFacetField `json:"fields"`
 	FieldsTruncated bool              `json:"fields_truncated"`
+	// Coverage reports the exact inclusive UTC interval covered by this response
+	// when provided by the server (populated for allow_partial=true requests on
+	// current servers; nil for legacy responses without coverage). Inspect
+	// Coverage.Partial independently of FieldsTruncated and ValuesTruncated.
+	Coverage *TraceQueryCoverage `json:"coverage,omitempty"`
 }
 
 // TraceSummaryBackend defines the aggregated trace summary and contextual facet
@@ -168,7 +231,7 @@ func (c *Client) QueryTraceSummaries(ctx context.Context, query TraceSummaryQuer
 	if err := decodeStrictJSONObject(body, "/v1/traces", &wirePage); err != nil {
 		return nil, err
 	}
-	page, err := convertWireTracePage(&wirePage)
+	page, err := convertWireTracePage(&wirePage, query.AllowPartial)
 	if err != nil {
 		return nil, fmt.Errorf("decode response /v1/traces: %w", err)
 	}
@@ -190,7 +253,7 @@ func (c *Client) QueryTraceFacets(ctx context.Context, query TraceFacetQuery) (*
 	if err := decodeStrictJSONObject(body, "/v1/traces/facets", &wireResponse); err != nil {
 		return nil, err
 	}
-	response, err := convertWireTraceFacetsResponse(&wireResponse)
+	response, err := convertWireTraceFacetsResponse(&wireResponse, query.AllowPartial)
 	if err != nil {
 		return nil, fmt.Errorf("decode response /v1/traces/facets: %w", err)
 	}
@@ -211,6 +274,7 @@ type traceFilterEncodeInput struct {
 	MinDurationMs *float64
 	MaxDurationMs *float64
 	Tags          []TraceTagFilter
+	AllowPartial  bool
 }
 
 func encodeTraceSummaryQuery(query TraceSummaryQuery) (url.Values, error) {
@@ -231,6 +295,7 @@ func encodeTraceSummaryQuery(query TraceSummaryQuery) (url.Values, error) {
 		MinDurationMs: query.MinDurationMs,
 		MaxDurationMs: query.MaxDurationMs,
 		Tags:          query.Tags,
+		AllowPartial:  query.AllowPartial,
 	})
 	if err != nil {
 		return nil, err
@@ -265,6 +330,7 @@ func encodeTraceFacetQuery(query TraceFacetQuery) (url.Values, error) {
 		MinDurationMs: query.MinDurationMs,
 		MaxDurationMs: query.MaxDurationMs,
 		Tags:          query.Tags,
+		AllowPartial:  query.AllowPartial,
 	})
 	if err != nil {
 		return nil, err
@@ -375,6 +441,9 @@ func encodeTraceFilterParams(input traceFilterEncodeInput) (url.Values, error) {
 	for _, tag := range tags {
 		params.Add("tag", tag.Key+"="+tag.Value)
 	}
+	if input.AllowPartial {
+		params.Set("allow_partial", "true")
+	}
 
 	return params, nil
 }
@@ -452,10 +521,22 @@ type wireTraceSummary struct {
 	Release          string     `json:"release,omitempty"`
 }
 
+type wireTraceQueryCoverage struct {
+	Partial            *bool           `json:"partial"`
+	Reason             json.RawMessage `json:"reason,omitempty"`
+	RequestedFrom      *time.Time      `json:"requested_from"`
+	RequestedTo        *time.Time      `json:"requested_to"`
+	EffectiveFrom      *time.Time      `json:"effective_from"`
+	EffectiveTo        *time.Time      `json:"effective_to"`
+	CandidatesExamined *int            `json:"candidates_examined"`
+	CandidateLimit     *int            `json:"candidate_limit"`
+}
+
 type wireTracePage struct {
 	Traces     []*wireTraceSummary `json:"traces"`
 	NextCursor string              `json:"next_cursor,omitempty"`
 	HasMore    *bool               `json:"has_more"`
+	Coverage   json.RawMessage     `json:"coverage,omitempty"`
 }
 
 type wireTraceFacetValue struct {
@@ -477,6 +558,7 @@ type wireTraceFacetsResponse struct {
 	MatchingTraces  *int64                 `json:"matching_traces"`
 	Fields          []*wireTraceFacetField `json:"fields"`
 	FieldsTruncated *bool                  `json:"fields_truncated"`
+	Coverage        json.RawMessage        `json:"coverage,omitempty"`
 }
 
 func decodeStrictJSONObject(body []byte, path string, out any) error {
@@ -496,15 +578,182 @@ func decodeStrictJSONObject(body []byte, path string, out any) error {
 	return nil
 }
 
-func convertWireTracePage(wire *wireTracePage) (*TracePage, error) {
+func convertWireTraceQueryCoverage(raw json.RawMessage, allowPartial bool) (*TraceQueryCoverage, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, errors.New("coverage must be a JSON object")
+	}
+	var wire wireTraceQueryCoverage
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		return nil, fmt.Errorf("coverage: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("coverage: unexpected trailing JSON data")
+	}
+
+	if wire.Partial == nil {
+		return nil, errors.New("coverage missing required 'partial' field")
+	}
+	if wire.RequestedFrom == nil {
+		return nil, errors.New("coverage missing required 'requested_from' field")
+	}
+	if wire.RequestedFrom.IsZero() {
+		return nil, errors.New("coverage 'requested_from' must not be zero")
+	}
+	if wire.RequestedTo == nil {
+		return nil, errors.New("coverage missing required 'requested_to' field")
+	}
+	if wire.RequestedTo.IsZero() {
+		return nil, errors.New("coverage 'requested_to' must not be zero")
+	}
+	if wire.EffectiveFrom == nil {
+		return nil, errors.New("coverage missing required 'effective_from' field")
+	}
+	if wire.EffectiveFrom.IsZero() {
+		return nil, errors.New("coverage 'effective_from' must not be zero")
+	}
+	if wire.EffectiveTo == nil {
+		return nil, errors.New("coverage missing required 'effective_to' field")
+	}
+	if wire.EffectiveTo.IsZero() {
+		return nil, errors.New("coverage 'effective_to' must not be zero")
+	}
+	if wire.CandidatesExamined == nil {
+		return nil, errors.New("coverage missing required 'candidates_examined' field")
+	}
+	if wire.CandidateLimit == nil {
+		return nil, errors.New("coverage missing required 'candidate_limit' field")
+	}
+
+	requestedFrom := wire.RequestedFrom.UTC()
+	requestedTo := wire.RequestedTo.UTC()
+	effectiveFrom := wire.EffectiveFrom.UTC()
+	effectiveTo := wire.EffectiveTo.UTC()
+
+	if requestedTo.Before(requestedFrom) {
+		return nil, fmt.Errorf(
+			"coverage 'requested_from' (%s) must not be after 'requested_to' (%s)",
+			requestedFrom.Format(time.RFC3339Nano),
+			requestedTo.Format(time.RFC3339Nano),
+		)
+	}
+	if effectiveTo.Before(effectiveFrom) {
+		return nil, fmt.Errorf(
+			"coverage 'effective_from' (%s) must not be after 'effective_to' (%s)",
+			effectiveFrom.Format(time.RFC3339Nano),
+			effectiveTo.Format(time.RFC3339Nano),
+		)
+	}
+	if !effectiveTo.Equal(requestedTo) {
+		return nil, fmt.Errorf(
+			"coverage 'effective_to' (%s) must equal 'requested_to' (%s)",
+			effectiveTo.Format(time.RFC3339Nano),
+			requestedTo.Format(time.RFC3339Nano),
+		)
+	}
+	if effectiveFrom.Before(requestedFrom) {
+		return nil, fmt.Errorf(
+			"coverage 'effective_from' (%s) must not precede 'requested_from' (%s)",
+			effectiveFrom.Format(time.RFC3339Nano),
+			requestedFrom.Format(time.RFC3339Nano),
+		)
+	}
+
+	if *wire.CandidateLimit <= 0 {
+		return nil, fmt.Errorf("coverage 'candidate_limit' must be positive (got %d)", *wire.CandidateLimit)
+	}
+	if *wire.CandidatesExamined < 0 {
+		return nil, fmt.Errorf("coverage 'candidates_examined' must be non-negative (got %d)", *wire.CandidatesExamined)
+	}
+	if *wire.CandidatesExamined > *wire.CandidateLimit {
+		return nil, fmt.Errorf(
+			"coverage 'candidates_examined' (%d) must not exceed 'candidate_limit' (%d)",
+			*wire.CandidatesExamined, *wire.CandidateLimit,
+		)
+	}
+
+	var (
+		reason    TraceCoverageReason
+		hasReason bool
+	)
+	if len(wire.Reason) > 0 {
+		trimmedReason := bytes.TrimSpace(wire.Reason)
+		if bytes.Equal(trimmedReason, []byte("null")) {
+			return nil, errors.New("coverage 'reason' must not be null")
+		}
+		if err := json.Unmarshal(trimmedReason, &reason); err != nil {
+			return nil, fmt.Errorf("coverage 'reason' must be a string: %w", err)
+		}
+		hasReason = true
+	}
+
+	if *wire.Partial {
+		if !allowPartial {
+			return nil, errors.New("unexpected partial coverage when allow_partial is false")
+		}
+		if !effectiveFrom.After(requestedFrom) {
+			return nil, fmt.Errorf(
+				"partial coverage 'effective_from' (%s) must be strictly after 'requested_from' (%s)",
+				effectiveFrom.Format(time.RFC3339Nano),
+				requestedFrom.Format(time.RFC3339Nano),
+			)
+		}
+		if !hasReason || reason == "" {
+			return nil, errors.New("partial coverage missing required 'reason' field")
+		}
+		if reason != TraceCoverageReasonMaterializedTraceLimit {
+			return nil, fmt.Errorf("partial coverage has unknown 'reason' %q", reason)
+		}
+		if *wire.CandidatesExamined <= 0 {
+			return nil, fmt.Errorf("partial coverage 'candidates_examined' must be positive (got %d)", *wire.CandidatesExamined)
+		}
+	} else {
+		if !effectiveFrom.Equal(requestedFrom) {
+			return nil, fmt.Errorf(
+				"complete coverage 'effective_from' (%s) must equal 'requested_from' (%s)",
+				effectiveFrom.Format(time.RFC3339Nano),
+				requestedFrom.Format(time.RFC3339Nano),
+			)
+		}
+		if hasReason {
+			return nil, fmt.Errorf("complete coverage must not include 'reason' (got %q)", reason)
+		}
+	}
+
+	return &TraceQueryCoverage{
+		Partial:            *wire.Partial,
+		Reason:             reason,
+		RequestedFrom:      requestedFrom,
+		RequestedTo:        requestedTo,
+		EffectiveFrom:      effectiveFrom,
+		EffectiveTo:        effectiveTo,
+		CandidatesExamined: *wire.CandidatesExamined,
+		CandidateLimit:     *wire.CandidateLimit,
+	}, nil
+}
+
+func convertWireTracePage(wire *wireTracePage, allowPartial bool) (*TracePage, error) {
 	if wire.Traces == nil {
 		return nil, errors.New("missing required 'traces' array")
 	}
 	if wire.HasMore == nil {
 		return nil, errors.New("missing required 'has_more' field")
 	}
-	if *wire.HasMore && wire.NextCursor == "" {
+	if *wire.HasMore && strings.TrimSpace(wire.NextCursor) == "" {
 		return nil, errors.New("has_more is true but next_cursor is empty")
+	}
+	if !*wire.HasMore && wire.NextCursor != "" {
+		return nil, errors.New("has_more is false but next_cursor is non-empty")
+	}
+	coverage, err := convertWireTraceQueryCoverage(wire.Coverage, allowPartial)
+	if err != nil {
+		return nil, err
 	}
 
 	traces := make([]TraceSummary, 0, len(wire.Traces))
@@ -579,15 +828,29 @@ func convertWireTracePage(wire *wireTracePage) (*TracePage, error) {
 		Traces:     traces,
 		NextCursor: wire.NextCursor,
 		HasMore:    *wire.HasMore,
+		Coverage:   coverage,
 	}, nil
 }
 
-func convertWireTraceFacetsResponse(wire *wireTraceFacetsResponse) (*TraceFacetsResponse, error) {
+func convertWireTraceFacetsResponse(wire *wireTraceFacetsResponse, allowPartial bool) (*TraceFacetsResponse, error) {
 	if wire.From == nil {
 		return nil, errors.New("missing required 'from' field")
 	}
+	if wire.From.IsZero() {
+		return nil, errors.New("response 'from' must not be zero")
+	}
 	if wire.To == nil {
 		return nil, errors.New("missing required 'to' field")
+	}
+	if wire.To.IsZero() {
+		return nil, errors.New("response 'to' must not be zero")
+	}
+	if wire.To.Before(*wire.From) {
+		return nil, fmt.Errorf(
+			"response 'from' (%s) must not be after 'to' (%s)",
+			wire.From.UTC().Format(time.RFC3339Nano),
+			wire.To.UTC().Format(time.RFC3339Nano),
+		)
 	}
 	if wire.MatchingTraces == nil {
 		return nil, errors.New("missing required 'matching_traces' field")
@@ -600,6 +863,26 @@ func convertWireTraceFacetsResponse(wire *wireTraceFacetsResponse) (*TraceFacets
 	}
 	if wire.FieldsTruncated == nil {
 		return nil, errors.New("missing required 'fields_truncated' field")
+	}
+	coverage, err := convertWireTraceQueryCoverage(wire.Coverage, allowPartial)
+	if err != nil {
+		return nil, err
+	}
+	if coverage != nil {
+		if !coverage.RequestedFrom.Equal(*wire.From) {
+			return nil, fmt.Errorf(
+				"coverage 'requested_from' (%s) does not match response 'from' (%s)",
+				coverage.RequestedFrom.Format(time.RFC3339Nano),
+				wire.From.UTC().Format(time.RFC3339Nano),
+			)
+		}
+		if !coverage.RequestedTo.Equal(*wire.To) {
+			return nil, fmt.Errorf(
+				"coverage 'requested_to' (%s) does not match response 'to' (%s)",
+				coverage.RequestedTo.Format(time.RFC3339Nano),
+				wire.To.UTC().Format(time.RFC3339Nano),
+			)
+		}
 	}
 
 	fields := make([]TraceFacetField, 0, len(wire.Fields))
@@ -664,5 +947,6 @@ func convertWireTraceFacetsResponse(wire *wireTraceFacetsResponse) (*TraceFacets
 		MatchingTraces:  *wire.MatchingTraces,
 		Fields:          fields,
 		FieldsTruncated: *wire.FieldsTruncated,
+		Coverage:        coverage,
 	}, nil
 }
