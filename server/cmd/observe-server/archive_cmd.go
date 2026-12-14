@@ -44,7 +44,7 @@ func (app *cliApp) newArchiveRunCommand() *cobra.Command {
 				return runtimeError(fmt.Errorf("load config: %w", err))
 			}
 
-			store, err := storage.Open(cfg.Storage, cfg.Projects)
+			store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithLogger(app.logger), storage.WithoutProjectUsageWarmup())
 			if err != nil {
 				return runtimeError(fmt.Errorf("open storage: %w", err))
 			}

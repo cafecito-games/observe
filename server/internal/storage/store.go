@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -220,6 +221,7 @@ type Store struct {
 	writerBarrierCh chan writerBarrierRequest
 	stopCh          chan struct{}
 	writerDone      chan struct{}
+	usageWarmupDone chan struct{}
 
 	closeOnce sync.Once
 	closed    atomic.Bool
@@ -248,7 +250,11 @@ type Store struct {
 	archiveSyncFailed atomic.Int64
 	retentionPruned   *selfmetrics.LabeledCounter
 
-	projectUsage *projectUsageTracker
+	projectUsage    *projectUsageTracker
+	usageWarmup     *projectUsageWarmupState
+	skipUsageWarmup bool
+
+	log *slog.Logger
 }
 
 type sdkDiscardKey struct {
@@ -257,8 +263,11 @@ type sdkDiscardKey struct {
 	category  string
 }
 
-// Open initializes meta.db, daily partition directories, and the background batching writer goroutine.
-func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, error) {
+// Open initializes meta.db, daily partition directories, and the background
+// batching writer goroutine. It does no work proportional to the volume of
+// stored data: per-project retained usage accounting is rebuilt by a background
+// goroutine after Open returns, so callers can bind listeners immediately.
+func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Option) (*Store, error) {
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		cfg.DataDir = config.DefaultDataDir
 	}
@@ -373,6 +382,12 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		sealDurationMs:      selfmetrics.NewDistribution(nil),
 		retentionPruned:     selfmetrics.NewLabeledCounter(),
 		projectUsage:        newProjectUsageTracker(),
+		usageWarmup:         newProjectUsageWarmupState(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(store)
+		}
 	}
 	for _, project := range projects {
 		store.projectByID[project.ID] = project
@@ -381,19 +396,65 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig) (*Store, er
 		}
 	}
 
+	preloadStartedAt := time.Now()
+	store.logger().Info("preloading metric series cache", "data_dir", cfg.DataDir)
 	if err := store.preloadSeriesCache(); err != nil {
 		_ = metaReadDB.Close()
 		_ = metaWriteDB.Close()
 		return nil, fmt.Errorf("preload metric_series cache: %w", err)
 	}
-
-	// Rebuild per-project retained byte totals across existing partitions before
-	// writerLoop starts. Failures mark accounting unavailable (fail closed for
-	// quota-enforced projects) rather than preventing store startup.
-	_ = store.initProjectUsage(context.Background())
+	store.logger().Info("preloaded metric series cache",
+		"series", store.totalSeriesCount(),
+		"duration", time.Since(preloadStartedAt).String(),
+	)
 
 	go store.writerLoop()
+
+	// Per-project retained byte totals are rebuilt by scanning every daily
+	// partition, which is proportional to stored data and can take minutes on a
+	// large store. Running it here would make Open, and therefore the listener
+	// bind and the first log line, wait on it, so it runs in the background and
+	// accounting stays unavailable until it completes. That fails
+	// quota-enforced projects closed, which is the behaviour the tracker is
+	// already designed for: reporting partially rebuilt totals as exact would
+	// let such a project over-ingest on every restart.
+	if store.skipUsageWarmup {
+		store.projectUsage.markUnavailable(errProjectUsageWarmupSkipped)
+		store.usageWarmup.fail(errProjectUsageWarmupSkipped)
+	} else {
+		store.projectUsage.markUnavailable(errProjectUsageWarmupPending)
+		store.usageWarmupDone = make(chan struct{})
+		go func() {
+			defer close(store.usageWarmupDone)
+			ctx, cancel := store.lifetimeContext()
+			defer cancel()
+			_ = store.warmProjectUsage(ctx)
+		}()
+
+		// A store with no partitions has nothing to scan, so the rebuild is not
+		// proportional to stored data and completing it here keeps Open fast
+		// while sparing every caller on a fresh data directory a window in
+		// which accounting is briefly unavailable.
+		if days, listErr := store.listPartitionDays(); listErr == nil && len(days) == 0 {
+			<-store.usageWarmupDone
+		}
+	}
+
 	return store, nil
+}
+
+// lifetimeContext returns a context cancelled when the store closes, so
+// background work started at Open cannot outlive it or block shutdown.
+func (s *Store) lifetimeContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-s.stopCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // OpenArchive opens a standalone .db or .db.zst daily partition archive in read-only mode
@@ -464,7 +525,12 @@ func OpenArchive(path string) (*Store, error) {
 		maxOpenReadParts: defaultMaxOpenReadParts,
 		subscribers:      make(map[int64]chan model.LogRecord),
 		projectUsage:     newProjectUsageTracker(),
+		usageWarmup:      newProjectUsageWarmupState(),
 	}
+	// An archive is a single read-only partition with no quota enforcement, so
+	// per-project accounting is never rebuilt for it.
+	store.projectUsage.markUnavailable(errProjectUsageWarmupSkipped)
+	store.usageWarmup.fail(errProjectUsageWarmupSkipped)
 	return store, nil
 }
 
@@ -488,6 +554,11 @@ func (s *Store) Close() error {
 		if !s.readOnly {
 			close(s.stopCh)
 			<-s.writerDone
+			// The background usage rebuild reads partition handles, so it must
+			// stop before they close. Closing stopCh cancels its context.
+			if s.usageWarmupDone != nil {
+				<-s.usageWarmupDone
+			}
 		}
 
 		// Close all subscriber channels.

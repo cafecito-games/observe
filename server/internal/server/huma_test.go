@@ -1080,7 +1080,11 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 		liveHandler := liveServer.queryHandler()
 		readyRecorder := doHandlerRequest(liveHandler, http.MethodGet, "/v1/readyz", "", nil)
 		assert.Equal(t, http.StatusOK, readyRecorder.Code)
-		assert.JSONEq(t, `{"status":"ready"}`, readyRecorder.Body.String())
+		assert.JSONEq(
+			t,
+			`{"status":"ready","project_usage":{"state":"ready","partitions_total":0,"partitions_complete":0,"elapsed_seconds":0}}`,
+			readyRecorder.Body.String(),
+		)
 
 		require.NoError(t, liveServer.Shutdown(context.Background()))
 		stoppedRecorder := doHandlerRequest(liveHandler, http.MethodGet, "/v1/readyz", "", nil)

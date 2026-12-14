@@ -1,4 +1,10 @@
 {
-  "status": "ready"
+  "status": "ready",
+  "project_usage": {
+    "state": "ready",
+    "partitions_total": 0,
+    "partitions_complete": 0,
+    "elapsed_seconds": 0
+  }
 }
 

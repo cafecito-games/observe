@@ -54,7 +54,8 @@ type healthResponseOutput struct {
 }
 
 type readyResponse struct {
-	Status string `json:"status" enum:"ready" doc:"Readiness probe status."`
+	Status       string                   `json:"status" enum:"ready" doc:"Readiness probe status."`
+	ProjectUsage model.ProjectUsageWarmup `json:"project_usage" doc:"Progress of the background per-project retained storage accounting rebuild. The server is ready to serve queries and ingest while this is reconciling; only per-project storage quota enforcement waits for it, failing closed until the state is ready."`
 }
 
 type readyResponseOutput struct {
@@ -700,7 +701,10 @@ func (s *Server) humaReadyz(ctx context.Context, _ *struct{}) (*readyResponseOut
 		return nil, huma.Error503ServiceUnavailable("not ready")
 	}
 	return &readyResponseOutput{
-		Body: readyResponse{Status: "ready"},
+		Body: readyResponse{
+			Status:       "ready",
+			ProjectUsage: s.store.ProjectUsageWarmup(),
+		},
 	}, nil
 }
 
