@@ -882,8 +882,8 @@ func TestQueryTracesAndFacetsPartialCoverageHTTP(t *testing.T) {
 		assert.InDelta(t, 2, covObj["candidates_examined"], 0)
 		assert.InDelta(t, 2, covObj["candidate_limit"], 0)
 
-		// 3. Opt-in partial pagination across pages (page 1 -> page 2), plus changed-query 400.
-		page1Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&allow_partial=true")
+		// 3. Opt-in partial pagination across pages (filtered query uses partial baseline), plus changed-query 400.
+		page1Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&op=http.server&limit=1&allow_partial=true")
 		require.Equal(t, http.StatusOK, page1Rec.Code, page1Rec.Body.String())
 		var page1 model.TracePage
 		require.NoError(t, json.Unmarshal(page1Rec.Body.Bytes(), &page1))
@@ -897,11 +897,11 @@ func TestQueryTracesAndFacetsPartialCoverageHTTP(t *testing.T) {
 		assert.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03", page1.Traces[0].TraceID)
 
 		// Changed explicit filter with v2 cursor returns 400.
-		changedRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&errors_only=true&limit=1&allow_partial=true&cursor="+url.QueryEscape(page1.NextCursor))
+		changedRec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&op=http.server&errors_only=true&limit=1&allow_partial=true&cursor="+url.QueryEscape(page1.NextCursor))
 		assertTraceProblemResponse(t, changedRec, http.StatusBadRequest, "cursor")
 
 		// Valid page 2 returns remaining trace, preserves coverage floor, and clears next_cursor.
-		page2Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&allow_partial=true&cursor="+url.QueryEscape(page1.NextCursor))
+		page2Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&op=http.server&limit=1&allow_partial=true&cursor="+url.QueryEscape(page1.NextCursor))
 		require.Equal(t, http.StatusOK, page2Rec.Code, page2Rec.Body.String())
 		var page2 model.TracePage
 		require.NoError(t, json.Unmarshal(page2Rec.Body.Bytes(), &page2))
@@ -912,6 +912,46 @@ func TestQueryTracesAndFacetsPartialCoverageHTTP(t *testing.T) {
 		assert.Empty(t, page2.NextCursor)
 		require.Len(t, page2.Traces, 1)
 		assert.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02", page2.Traces[0].TraceID)
+
+		// 3b. Unfiltered recent query with limit=1 pages all 3 traces exactly (partial=false) even when total > candidate_limit.
+		exact1Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&allow_partial=true")
+		require.Equal(t, http.StatusOK, exact1Rec.Code, exact1Rec.Body.String())
+		var exact1 model.TracePage
+		require.NoError(t, json.Unmarshal(exact1Rec.Body.Bytes(), &exact1))
+		require.NotNil(t, exact1.Coverage)
+		assert.False(t, exact1.Coverage.Partial)
+		assert.Empty(t, exact1.Coverage.Reason)
+		assert.Equal(t, exact1.Coverage.RequestedFrom, exact1.Coverage.EffectiveFrom)
+		assert.Equal(t, exact1.Coverage.RequestedTo, exact1.Coverage.EffectiveTo)
+		assert.Equal(t, 2, exact1.Coverage.CandidatesExamined)
+		assert.True(t, exact1.HasMore)
+		require.Len(t, exact1.Traces, 1)
+		assert.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03", exact1.Traces[0].TraceID)
+
+		exact2Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&allow_partial=true&cursor="+url.QueryEscape(exact1.NextCursor))
+		require.Equal(t, http.StatusOK, exact2Rec.Code, exact2Rec.Body.String())
+		var exact2 model.TracePage
+		require.NoError(t, json.Unmarshal(exact2Rec.Body.Bytes(), &exact2))
+		require.NotNil(t, exact2.Coverage)
+		assert.False(t, exact2.Coverage.Partial)
+		assert.Equal(t, exact1.Coverage.EffectiveFrom, exact2.Coverage.EffectiveFrom)
+		assert.Equal(t, 2, exact2.Coverage.CandidatesExamined)
+		assert.True(t, exact2.HasMore)
+		require.Len(t, exact2.Traces, 1)
+		assert.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02", exact2.Traces[0].TraceID)
+
+		exact3Rec := getTracesEndpoint(t, handler, "/v1/traces", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&limit=1&allow_partial=true&cursor="+url.QueryEscape(exact2.NextCursor))
+		require.Equal(t, http.StatusOK, exact3Rec.Code, exact3Rec.Body.String())
+		var exact3 model.TracePage
+		require.NoError(t, json.Unmarshal(exact3Rec.Body.Bytes(), &exact3))
+		require.NotNil(t, exact3.Coverage)
+		assert.False(t, exact3.Coverage.Partial)
+		assert.Equal(t, exact1.Coverage.EffectiveFrom, exact3.Coverage.EffectiveFrom)
+		assert.Equal(t, 1, exact3.Coverage.CandidatesExamined)
+		assert.False(t, exact3.HasMore)
+		assert.Empty(t, exact3.NextCursor)
+		require.Len(t, exact3.Traces, 1)
+		assert.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01", exact3.Traces[0].TraceID)
 
 		// 4. Opt-in partial facets with independent field/value truncation.
 		facetRec := getTracesEndpoint(t, handler, "/v1/traces/facets", cfg.Server.QueryToken, "project=game-server&from="+winFrom+"&to="+winTo+"&field_limit=2&value_limit=1&allow_partial=true")

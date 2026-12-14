@@ -286,6 +286,169 @@ func partitionHasTransactionSummaryColumns(db *sql.DB) bool {
 		cols["services_json"]
 }
 
+type sqliteIndexKeyColumn struct {
+	name string
+	desc int
+	coll string
+}
+
+func indexMatchesNonEmptyTracePredicate(indexSQL string) bool {
+	lower := strings.ToLower(indexSQL)
+	whereIdx := strings.LastIndex(lower, " where ")
+	if whereIdx < 0 {
+		return false
+	}
+	predicate := strings.TrimSpace(indexSQL[whereIdx+len(" where "):])
+	predicate = strings.TrimSuffix(predicate, ";")
+	predicate = strings.TrimSpace(predicate)
+	// Strip outer redundant parentheses if present.
+	for strings.HasPrefix(predicate, "(") && strings.HasSuffix(predicate, ")") {
+		predicate = strings.TrimSpace(predicate[1 : len(predicate)-1])
+	}
+	// Normalize whitespace so "trace_id != ''" and "trace_id!=''" both match.
+	collapsed := strings.Join(strings.Fields(predicate), " ")
+	collapsed = strings.ReplaceAll(collapsed, " != ", "!=")
+	collapsed = strings.ReplaceAll(collapsed, " <> ", "<>")
+	switch collapsed {
+	case "trace_id!=''", `trace_id<>''`, `"trace_id"!=''`, `"trace_id"<>''`:
+		return true
+	default:
+		return false
+	}
+}
+
+func sqliteIndexKeyColumns(db *sql.DB, pragmaSQL string) ([]sqliteIndexKeyColumn, error) {
+	rows, err := db.Query(pragmaSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var keyCols []sqliteIndexKeyColumn
+	for rows.Next() {
+		var (
+			seqno int
+			cid   int
+			name  sql.NullString
+			desc  int
+			coll  string
+			isKey int
+		)
+		if scanErr := rows.Scan(&seqno, &cid, &name, &desc, &coll, &isKey); scanErr != nil {
+			return nil, scanErr
+		}
+		if isKey == 0 {
+			continue
+		}
+		keyCols = append(keyCols, sqliteIndexKeyColumn{
+			name: name.String,
+			desc: desc,
+			coll: strings.ToUpper(coll),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return keyCols, nil
+}
+
+func indexKeyColumnsEqual(got, want []sqliteIndexKeyColumn) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for index := range got {
+		if got[index] != want[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// partitionTransactionOrderIndexes inspects a read-only partition to prove
+// whether the covering ordered trace discovery indexes exist with exact key
+// ordering and non-empty trace_id partial predicate.
+func partitionTransactionOrderIndexes(db *sql.DB) (hasTimeOrder bool, hasProjectTimeOrder bool, err error) {
+	rows, err := db.Query(
+		`SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'transactions' AND name IN ('idx_tx_ts', 'idx_tx_proj_ts')`,
+	)
+	if err != nil {
+		return false, false, fmt.Errorf("probe transactions order indexes: %w", err)
+	}
+	indexSQLByName := make(map[string]string, 2)
+	for rows.Next() {
+		var (
+			name   string
+			rawSQL sql.NullString
+		)
+		if scanErr := rows.Scan(&name, &rawSQL); scanErr != nil {
+			_ = rows.Close()
+			return false, false, fmt.Errorf("scan transactions order index metadata: %w", scanErr)
+		}
+		if rawSQL.Valid {
+			indexSQLByName[name] = rawSQL.String
+		}
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		_ = rows.Close()
+		return false, false, fmt.Errorf("iterate transactions order index metadata: %w", rowsErr)
+	}
+	_ = rows.Close()
+
+	if len(indexSQLByName) == 0 {
+		return false, false, nil
+	}
+
+	partialByName := make(map[string]bool, 2)
+	listRows, err := db.Query(`PRAGMA index_list(transactions)`)
+	if err != nil {
+		return false, false, fmt.Errorf("inspect transactions index list: %w", err)
+	}
+	for listRows.Next() {
+		var (
+			seq     int
+			name    string
+			unique  int
+			origin  string
+			partial int
+		)
+		if scanErr := listRows.Scan(&seq, &name, &unique, &origin, &partial); scanErr != nil {
+			_ = listRows.Close()
+			return false, false, fmt.Errorf("scan transactions index list: %w", scanErr)
+		}
+		partialByName[name] = partial == 1
+	}
+	if listErr := listRows.Err(); listErr != nil {
+		_ = listRows.Close()
+		return false, false, fmt.Errorf("iterate transactions index list: %w", listErr)
+	}
+	_ = listRows.Close()
+
+	if indexSQL, ok := indexSQLByName["idx_tx_ts"]; ok && partialByName["idx_tx_ts"] && indexMatchesNonEmptyTracePredicate(indexSQL) {
+		keyCols, keyErr := sqliteIndexKeyColumns(db, `PRAGMA index_xinfo('idx_tx_ts')`)
+		if keyErr != nil {
+			return false, false, fmt.Errorf("inspect idx_tx_ts key columns: %w", keyErr)
+		}
+		hasTimeOrder = indexKeyColumnsEqual(keyCols, []sqliteIndexKeyColumn{
+			{name: "ts_ns", desc: 1, coll: "BINARY"},
+			{name: "trace_id", desc: 0, coll: "BINARY"},
+		})
+	}
+
+	if indexSQL, ok := indexSQLByName["idx_tx_proj_ts"]; ok && partialByName["idx_tx_proj_ts"] && indexMatchesNonEmptyTracePredicate(indexSQL) {
+		keyCols, keyErr := sqliteIndexKeyColumns(db, `PRAGMA index_xinfo('idx_tx_proj_ts')`)
+		if keyErr != nil {
+			return false, false, fmt.Errorf("inspect idx_tx_proj_ts key columns: %w", keyErr)
+		}
+		hasProjectTimeOrder = indexKeyColumnsEqual(keyCols, []sqliteIndexKeyColumn{
+			{name: "project_id", desc: 0, coll: "BINARY"},
+			{name: "ts_ns", desc: 1, coll: "BINARY"},
+			{name: "trace_id", desc: 0, coll: "BINARY"},
+		})
+	}
+
+	return hasTimeOrder, hasProjectTimeOrder, nil
+}
+
 func ensureEventSymbolicationColumns(db *sql.DB) (bool, error) {
 	cols, err := eventTableColumns(db)
 	if err != nil {

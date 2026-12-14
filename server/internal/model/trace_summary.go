@@ -44,7 +44,7 @@ type TraceQueryCoverage struct {
 	RequestedTo        time.Time           `json:"requested_to" doc:"Resolved inclusive UTC end timestamp of the requested window (RFC 3339 with optional nanoseconds)."`
 	EffectiveFrom      time.Time           `json:"effective_from" doc:"Exact inclusive UTC start timestamp provably covered by this response (equals requested_from when partial is false; strictly after requested_from when partial is true)."`
 	EffectiveTo        time.Time           `json:"effective_to" doc:"Exact inclusive UTC end timestamp provably covered by this response (equals requested_to)."`
-	CandidatesExamined int                 `json:"candidates_examined" minimum:"0" doc:"Distinct candidate trace IDs evaluated before whole-trace filters on this request; may vary across pages."`
+	CandidatesExamined int                 `json:"candidates_examined" minimum:"0" doc:"Distinct candidate trace IDs evaluated before whole-trace filters on this page request. For recent unfiltered GET /v1/traces queries served incrementally without materializing the full window, this reports per-page work (and may vary across pages or be smaller than total window cardinality) while effective_from and effective_to cover the full requested window (partial=false)."`
 	CandidateLimit     int                 `json:"candidate_limit" minimum:"1" doc:"Configured positive distinct trace candidate limit enforced on this request."`
 }
 
