@@ -4,9 +4,12 @@
 package storage
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,9 +84,11 @@ type normalizedTraceFilter struct {
 
 type normalizedTraceSummaryQuery struct {
 	normalizedTraceFilter
-	limit     int
-	hasCursor bool
-	cursor    model.TraceCursor
+	limit        int
+	allowPartial bool
+	hasCursor    bool
+	cursor       model.TraceCursor
+	filterHash   string
 }
 
 func normalizeTraceFilter(
@@ -130,6 +135,9 @@ func normalizeTraceFilter(
 		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
 			return normalizedTraceFilter{}, fmt.Errorf("%w: min_ms must be a finite non-negative number", ErrInvalidQuery)
 		}
+		if value == 0 {
+			value = 0
+		}
 		minDurationMs = &value
 	}
 	var maxDurationMs *float64
@@ -137,6 +145,9 @@ func normalizeTraceFilter(
 		value := *input.MaxDurationMs
 		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
 			return normalizedTraceFilter{}, fmt.Errorf("%w: max_ms must be a finite non-negative number", ErrInvalidQuery)
+		}
+		if value == 0 {
+			value = 0
 		}
 		maxDurationMs = &value
 	}
@@ -202,6 +213,77 @@ func normalizeTraceFilter(
 	}, nil
 }
 
+type traceCursorFilterKey struct {
+	ProjectID       string                 `json:"project_id"`
+	SearchLower     string                 `json:"search_lower"`
+	Services        []string               `json:"services"`
+	Environment     string                 `json:"environment"`
+	Release         string                 `json:"release"`
+	Ops             []string               `json:"ops"`
+	ServerID        string                 `json:"server_id"`
+	ErrorsOnly      bool                   `json:"errors_only"`
+	MinDurationBits *uint64                `json:"min_duration_bits,omitempty"`
+	MaxDurationBits *uint64                `json:"max_duration_bits,omitempty"`
+	Tags            []model.TraceTagFilter `json:"tags"`
+}
+
+func computeTraceCursorFilterHash(filter normalizedTraceFilter) (string, error) {
+	var minBits *uint64
+	if filter.minDurationMs != nil {
+		value := *filter.minDurationMs
+		if value == 0 {
+			value = 0
+		}
+		bits := math.Float64bits(value)
+		minBits = &bits
+	}
+	var maxBits *uint64
+	if filter.maxDurationMs != nil {
+		value := *filter.maxDurationMs
+		if value == 0 {
+			value = 0
+		}
+		bits := math.Float64bits(value)
+		maxBits = &bits
+	}
+
+	var services []string
+	if len(filter.services) > 0 {
+		services = filter.services
+	}
+	var ops []string
+	if len(filter.ops) > 0 {
+		ops = filter.ops
+	}
+	var tags []model.TraceTagFilter
+	if len(filter.tags) > 0 {
+		tags = filter.tags
+	}
+
+	key := traceCursorFilterKey{
+		ProjectID:       filter.projectID,
+		SearchLower:     filter.searchLower,
+		Services:        services,
+		Environment:     filter.environment,
+		Release:         filter.release,
+		Ops:             ops,
+		ServerID:        filter.serverID,
+		ErrorsOnly:      filter.errorsOnly,
+		MinDurationBits: minBits,
+		MaxDurationBits: maxBits,
+		Tags:            tags,
+	}
+
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(key); err != nil {
+		return "", fmt.Errorf("encode trace cursor filter binding: %w", err)
+	}
+	sum := sha256.Sum256(bytes.TrimSuffix(buffer.Bytes(), []byte("\n")))
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func normalizeTraceSummaryQuery(
 	query model.TraceSummaryQuery,
 	resolveProject func(string) string,
@@ -231,14 +313,64 @@ func normalizeTraceSummaryQuery(
 		if cursorErr != nil {
 			return normalizedTraceSummaryQuery{}, cursorErr
 		}
+		if query.AllowPartial {
+			if decoded.Version != model.TraceCursorVersionCoverage {
+				return normalizedTraceSummaryQuery{}, fmt.Errorf(
+					"%w: trace cursor version %d is incompatible with allow_partial=true",
+					ErrInvalidQuery, decoded.Version,
+				)
+			}
+		} else if decoded.Version != model.TraceCursorVersionCurrent {
+			return normalizedTraceSummaryQuery{}, fmt.Errorf(
+				"%w: trace cursor version %d requires allow_partial=true",
+				ErrInvalidQuery, decoded.Version,
+			)
+		}
 		hasCursor = true
 		cursor = decoded
 	}
 
+	effectiveFrom := query.From
+	effectiveTo := query.To
+	if query.AllowPartial && hasCursor {
+		if !query.From.IsZero() && !query.To.IsZero() && query.To.UTC().Before(query.From.UTC()) {
+			return normalizedTraceSummaryQuery{}, fmt.Errorf(
+				"%w: query window is reversed (from=%s, to=%s)",
+				ErrInvalidQuery, query.From.UTC().Format(time.RFC3339Nano), query.To.UTC().Format(time.RFC3339Nano),
+			)
+		}
+		if !query.From.IsZero() {
+			explicitFromNS, fromErr := timeToSafeUnixNano(query.From.UTC())
+			if fromErr != nil {
+				return normalizedTraceSummaryQuery{}, fmt.Errorf("%w: invalid from timestamp: %v", ErrInvalidQuery, fromErr)
+			}
+			if explicitFromNS != cursor.RequestedFromNS {
+				return normalizedTraceSummaryQuery{}, fmt.Errorf(
+					"%w: trace cursor does not match the requested 'from' bound",
+					ErrInvalidQuery,
+				)
+			}
+		}
+		if !query.To.IsZero() {
+			explicitToNS, toErr := timeToSafeUnixNano(query.To.UTC())
+			if toErr != nil {
+				return normalizedTraceSummaryQuery{}, fmt.Errorf("%w: invalid to timestamp: %v", ErrInvalidQuery, toErr)
+			}
+			if explicitToNS != cursor.RequestedToNS {
+				return normalizedTraceSummaryQuery{}, fmt.Errorf(
+					"%w: trace cursor does not match the requested 'to' bound",
+					ErrInvalidQuery,
+				)
+			}
+		}
+		effectiveFrom = time.Unix(0, cursor.RequestedFromNS).UTC()
+		effectiveTo = time.Unix(0, cursor.RequestedToNS).UTC()
+	}
+
 	filter, err := normalizeTraceFilter(traceFilterInput{
 		Project:       query.Project,
-		From:          query.From,
-		To:            query.To,
+		From:          effectiveFrom,
+		To:            effectiveTo,
 		Search:        query.Search,
 		Services:      query.Services,
 		Environment:   query.Environment,
@@ -254,11 +386,27 @@ func normalizeTraceSummaryQuery(
 		return normalizedTraceSummaryQuery{}, err
 	}
 
+	filterHash := ""
+	if query.AllowPartial {
+		filterHash, err = computeTraceCursorFilterHash(filter)
+		if err != nil {
+			return normalizedTraceSummaryQuery{}, err
+		}
+		if hasCursor && filterHash != cursor.FilterHash {
+			return normalizedTraceSummaryQuery{}, fmt.Errorf(
+				"%w: trace cursor does not match the active project or query filters",
+				ErrInvalidQuery,
+			)
+		}
+	}
+
 	return normalizedTraceSummaryQuery{
 		normalizedTraceFilter: filter,
 		limit:                 limit,
+		allowPartial:          query.AllowPartial,
 		hasCursor:             hasCursor,
 		cursor:                cursor,
+		filterHash:            filterHash,
 	}, nil
 }
 
@@ -567,6 +715,48 @@ func (s *Store) QueryTraceSummaries(ctx context.Context, query model.TraceSummar
 	return s.queryTraceSummariesWithOptions(ctx, query, s.defaultTraceQueryOptions())
 }
 
+type candidateDiscoveryRequest struct {
+	projectID        string
+	discoveryFrom    time.Time
+	discoveryFromNS  int64
+	discoveryTo      time.Time
+	discoveryToNS    int64
+	allowPartialDrop bool
+	pinnedRange      bool
+	pinnedPartial    bool
+	useV1Cursor      bool
+	v1Cursor         model.TraceCursor
+}
+
+type discoveredTraceCandidates struct {
+	candidateIDs    []string
+	effectiveFrom   time.Time
+	effectiveFromNS int64
+	effectiveTo     time.Time
+	partial         bool
+	candidateCap    int
+}
+
+func buildTraceQueryCoverage(
+	requestedFrom time.Time,
+	requestedTo time.Time,
+	discovered discoveredTraceCandidates,
+) *model.TraceQueryCoverage {
+	coverage := &model.TraceQueryCoverage{
+		Partial:            discovered.partial,
+		RequestedFrom:      requestedFrom.UTC(),
+		RequestedTo:        requestedTo.UTC(),
+		EffectiveFrom:      discovered.effectiveFrom.UTC(),
+		EffectiveTo:        discovered.effectiveTo.UTC(),
+		CandidatesExamined: len(discovered.candidateIDs),
+		CandidateLimit:     discovered.candidateCap,
+	}
+	if discovered.partial {
+		coverage.Reason = model.TraceCoverageReasonMaterializedTraceLimit
+	}
+	return coverage
+}
+
 func (s *Store) queryTraceSummariesWithOptions(
 	ctx context.Context,
 	query model.TraceSummaryQuery,
@@ -580,21 +770,49 @@ func (s *Store) queryTraceSummariesWithOptions(
 		return nil, ctxErr
 	}
 
-	emptyPage := &model.TracePage{
-		Traces:  []model.TraceSummary{},
-		HasMore: false,
+	discoveryReq := candidateDiscoveryRequest{
+		projectID:       normalized.projectID,
+		discoveryFrom:   normalized.from,
+		discoveryFromNS: normalized.fromNS,
+		discoveryTo:     normalized.to,
+		discoveryToNS:   normalized.toNS,
+	}
+	if normalized.allowPartial {
+		if normalized.hasCursor {
+			discoveryReq.discoveryFrom = time.Unix(0, normalized.cursor.EffectiveFromNS).UTC()
+			discoveryReq.discoveryFromNS = normalized.cursor.EffectiveFromNS
+			discoveryReq.discoveryTo = time.Unix(0, normalized.cursor.RequestedToNS).UTC()
+			discoveryReq.discoveryToNS = normalized.cursor.RequestedToNS
+			discoveryReq.pinnedRange = true
+			discoveryReq.pinnedPartial = normalized.cursor.EffectiveFromNS > normalized.cursor.RequestedFromNS
+		} else {
+			discoveryReq.allowPartialDrop = true
+		}
+	} else if normalized.hasCursor {
+		discoveryReq.useV1Cursor = true
+		discoveryReq.v1Cursor = normalized.cursor
 	}
 
 	scannedRows := 0
-	candidateIDs, err := s.discoverCandidateTraceIDs(ctx, normalized, options, &scannedRows)
+	discovered, err := s.discoverCandidateTraceIDs(ctx, discoveryReq, options, &scannedRows)
 	if err != nil {
 		return nil, err
 	}
-	if len(candidateIDs) == 0 {
-		return emptyPage, nil
+
+	var coverage *model.TraceQueryCoverage
+	if normalized.allowPartial {
+		coverage = buildTraceQueryCoverage(normalized.from, normalized.to, discovered)
 	}
 
-	aggregates, err := s.loadTraceAggregates(ctx, normalized.normalizedTraceFilter, candidateIDs, options, false, &scannedRows)
+	if len(discovered.candidateIDs) == 0 {
+		return &model.TracePage{
+			Traces:   []model.TraceSummary{},
+			HasMore:  false,
+			Coverage: coverage,
+		}, nil
+	}
+
+	aggregates, err := s.loadTraceAggregates(ctx, normalized.normalizedTraceFilter, discovered.candidateIDs, options, false, &scannedRows)
 	if err != nil {
 		return nil, err
 	}
@@ -637,10 +855,23 @@ func (s *Store) queryTraceSummariesWithOptions(
 	nextCursor := ""
 	if hasMore && len(matched) > 0 {
 		last := matched[len(matched)-1]
-		cursorStruct := model.TraceCursor{
-			Version:        model.TraceCursorVersionCurrent,
-			LastActivityNS: last.lastActivityNS,
-			TraceID:        last.summary.TraceID,
+		var cursorStruct model.TraceCursor
+		if normalized.allowPartial {
+			cursorStruct = model.TraceCursor{
+				Version:         model.TraceCursorVersionCoverage,
+				LastActivityNS:  last.lastActivityNS,
+				TraceID:         last.summary.TraceID,
+				RequestedFromNS: normalized.fromNS,
+				RequestedToNS:   normalized.toNS,
+				EffectiveFromNS: discovered.effectiveFromNS,
+				FilterHash:      normalized.filterHash,
+			}
+		} else {
+			cursorStruct = model.TraceCursor{
+				Version:        model.TraceCursorVersionCurrent,
+				LastActivityNS: last.lastActivityNS,
+				TraceID:        last.summary.TraceID,
+			}
 		}
 		if normalized.hasCursor && !isAfterTraceCursor(cursorStruct.LastActivityNS, cursorStruct.TraceID, normalized.cursor) {
 			return nil, fmt.Errorf("%w: non-advancing trace cursor", ErrInvalidQuery)
@@ -656,51 +887,69 @@ func (s *Store) queryTraceSummariesWithOptions(
 		Traces:     summaries,
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
+		Coverage:   coverage,
 	}, nil
 }
 
 func (s *Store) discoverCandidateTraceIDs(
 	ctx context.Context,
-	query normalizedTraceSummaryQuery,
+	req candidateDiscoveryRequest,
 	options traceQueryOptions,
 	scannedRows *int,
-) ([]string, error) {
-	effectiveTo := query.to
-	if query.hasCursor {
-		cursorTime := time.Unix(0, query.cursor.LastActivityNS).UTC()
+) (discoveredTraceCandidates, error) {
+	candidateCap := options.maxMaterializedTraces
+	if candidateCap <= 0 {
+		candidateCap = config.DefaultMaxTraceMaterializedTraces
+	}
+
+	emptyResult := discoveredTraceCandidates{
+		effectiveFrom:   req.discoveryFrom.UTC(),
+		effectiveFromNS: req.discoveryFromNS,
+		effectiveTo:     req.discoveryTo.UTC(),
+		partial:         req.pinnedPartial,
+		candidateCap:    candidateCap,
+	}
+
+	effectiveTo := req.discoveryTo
+	if req.useV1Cursor {
+		cursorTime := time.Unix(0, req.v1Cursor.LastActivityNS).UTC()
 		if cursorTime.Before(effectiveTo) {
 			effectiveTo = cursorTime
 		}
 	}
-	if effectiveTo.Before(query.from) {
-		return nil, nil
+	if effectiveTo.Before(req.discoveryFrom) {
+		return emptyResult, nil
 	}
 
-	windowDays, err := s.partitionDaysInRange(query.from, effectiveTo)
+	windowDays, err := s.partitionDaysInRange(req.discoveryFrom, effectiveTo)
 	if err != nil {
-		return nil, err
+		return discoveredTraceCandidates{}, err
 	}
 	if len(windowDays) == 0 {
-		return nil, nil
+		return emptyResult, nil
 	}
 
 	candidateSet := make(map[string]struct{})
+	if req.allowPartialDrop {
+		return s.discoverPartialCandidateTraceIDs(ctx, req, windowDays, options, candidateCap, scannedRows)
+	}
+
 	for _, day := range windowDays {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+			return discoveredTraceCandidates{}, ctxErr
 		}
 		partErr := s.withReadPartition(day, func(db *sql.DB) error {
 			b := sq.Select("trace_id").
 				From("transactions").
 				Where("trace_id != ''").
-				Where("ts_ns >= ?", query.fromNS).
-				Where("ts_ns <= ?", query.toNS)
+				Where("ts_ns >= ?", req.discoveryFromNS).
+				Where("ts_ns <= ?", req.discoveryToNS)
 
-			if query.projectID != "" {
-				b = b.Where("project_id = ?", query.projectID)
+			if req.projectID != "" {
+				b = b.Where("project_id = ?", req.projectID)
 			}
-			if query.hasCursor {
-				b = b.Where("(ts_ns < ? OR (ts_ns = ? AND trace_id > ?))", query.cursor.LastActivityNS, query.cursor.LastActivityNS, query.cursor.TraceID)
+			if req.useV1Cursor {
+				b = b.Where("(ts_ns < ? OR (ts_ns = ? AND trace_id > ?))", req.v1Cursor.LastActivityNS, req.v1Cursor.LastActivityNS, req.v1Cursor.TraceID)
 			}
 
 			rows, queryErr := queryRows(ctx, db, b)
@@ -718,7 +967,7 @@ func (s *Store) discoverCandidateTraceIDs(
 				}
 				if options.maxScanRows > 0 && *scannedRows > options.maxScanRows {
 					return fmt.Errorf(
-						"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or add filters",
+						"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or select a project",
 						ErrQueryBudgetExceeded, options.maxScanRows,
 					)
 				}
@@ -729,10 +978,16 @@ func (s *Store) discoverCandidateTraceIDs(
 				if _, exists := candidateSet[traceID]; exists {
 					continue
 				}
-				if options.maxMaterializedTraces > 0 && len(candidateSet)+1 > options.maxMaterializedTraces {
+				if len(candidateSet)+1 > candidateCap {
+					if req.pinnedRange {
+						return fmt.Errorf(
+							"%w: pinned trace cursor window exceeded maximum of %d materialized traces; narrow the time window, select a project, or restart from the first page",
+							ErrQueryBudgetExceeded, candidateCap,
+						)
+					}
 					return fmt.Errorf(
-						"%w: trace query exceeded maximum of %d materialized traces; narrow the time window or add filters",
-						ErrQueryBudgetExceeded, options.maxMaterializedTraces,
+						"%w: trace query exceeded maximum of %d materialized traces; narrow the time window or select a project",
+						ErrQueryBudgetExceeded, candidateCap,
 					)
 				}
 				candidateSet[traceID] = struct{}{}
@@ -743,9 +998,9 @@ func (s *Store) discoverCandidateTraceIDs(
 			if errors.Is(partErr, context.Canceled) ||
 				errors.Is(partErr, context.DeadlineExceeded) ||
 				errors.Is(partErr, ErrQueryBudgetExceeded) {
-				return nil, partErr
+				return discoveredTraceCandidates{}, partErr
 			}
-			return nil, fmt.Errorf("discover candidate traces in partition %q: %w", day, partErr)
+			return discoveredTraceCandidates{}, fmt.Errorf("discover candidate traces in partition %q: %w", day, partErr)
 		}
 	}
 
@@ -754,7 +1009,136 @@ func (s *Store) discoverCandidateTraceIDs(
 		candidateIDs = append(candidateIDs, traceID)
 	}
 	slices.Sort(candidateIDs)
-	return candidateIDs, nil
+	return discoveredTraceCandidates{
+		candidateIDs:    candidateIDs,
+		effectiveFrom:   req.discoveryFrom.UTC(),
+		effectiveFromNS: req.discoveryFromNS,
+		effectiveTo:     req.discoveryTo.UTC(),
+		partial:         req.pinnedPartial,
+		candidateCap:    candidateCap,
+	}, nil
+}
+
+func (s *Store) discoverPartialCandidateTraceIDs(
+	ctx context.Context,
+	req candidateDiscoveryRequest,
+	windowDays []string,
+	options traceQueryOptions,
+	candidateCap int,
+	scannedRows *int,
+) (discoveredTraceCandidates, error) {
+	candidateSet := make(map[string]struct{})
+	var (
+		hasGroup   bool
+		groupTS    int64
+		groupAdded []string
+		overflowed bool
+		boundaryNS int64
+	)
+
+	for _, day := range windowDays {
+		if overflowed {
+			break
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return discoveredTraceCandidates{}, ctxErr
+		}
+		partErr := s.withReadPartition(day, func(db *sql.DB) error {
+			b := sq.Select("trace_id", "ts_ns").
+				From("transactions").
+				Where("trace_id != ''").
+				Where("ts_ns >= ?", req.discoveryFromNS).
+				Where("ts_ns <= ?", req.discoveryToNS)
+			if req.projectID != "" {
+				b = b.Where("project_id = ?", req.projectID)
+			}
+			b = b.OrderBy("ts_ns DESC", "trace_id ASC")
+
+			rows, queryErr := queryRows(ctx, db, b)
+			if queryErr != nil {
+				return queryErr
+			}
+			defer func() { _ = rows.Close() }()
+
+			for rows.Next() {
+				*scannedRows++
+				if *scannedRows%queryCancellationCheckRows == 0 {
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return ctxErr
+					}
+				}
+				if options.maxScanRows > 0 && *scannedRows > options.maxScanRows {
+					return fmt.Errorf(
+						"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or select a project",
+						ErrQueryBudgetExceeded, options.maxScanRows,
+					)
+				}
+
+				var (
+					traceID string
+					tsNS    int64
+				)
+				if scanErr := rows.Scan(&traceID, &tsNS); scanErr != nil {
+					return scanErr
+				}
+				if !hasGroup || tsNS != groupTS {
+					hasGroup = true
+					groupTS = tsNS
+					groupAdded = groupAdded[:0]
+				}
+				if _, exists := candidateSet[traceID]; exists {
+					continue
+				}
+				if len(candidateSet)+1 > candidateCap {
+					for _, droppedID := range groupAdded {
+						delete(candidateSet, droppedID)
+					}
+					groupAdded = groupAdded[:0]
+					overflowed = true
+					boundaryNS = groupTS
+					break
+				}
+				candidateSet[traceID] = struct{}{}
+				groupAdded = append(groupAdded, traceID)
+			}
+			return rows.Err()
+		})
+		if partErr != nil {
+			if errors.Is(partErr, context.Canceled) ||
+				errors.Is(partErr, context.DeadlineExceeded) ||
+				errors.Is(partErr, ErrQueryBudgetExceeded) {
+				return discoveredTraceCandidates{}, partErr
+			}
+			return discoveredTraceCandidates{}, fmt.Errorf("discover candidate traces in partition %q: %w", day, partErr)
+		}
+	}
+
+	effectiveFrom := req.discoveryFrom.UTC()
+	effectiveFromNS := req.discoveryFromNS
+	if overflowed {
+		if len(candidateSet) == 0 {
+			return discoveredTraceCandidates{}, fmt.Errorf(
+				"%w: trace query exceeded maximum of %d materialized traces at the newest timestamp; narrow the time window or select a project",
+				ErrQueryBudgetExceeded, candidateCap,
+			)
+		}
+		effectiveFromNS = boundaryNS + 1
+		effectiveFrom = time.Unix(0, effectiveFromNS).UTC()
+	}
+
+	candidateIDs := make([]string, 0, len(candidateSet))
+	for traceID := range candidateSet {
+		candidateIDs = append(candidateIDs, traceID)
+	}
+	slices.Sort(candidateIDs)
+	return discoveredTraceCandidates{
+		candidateIDs:    candidateIDs,
+		effectiveFrom:   effectiveFrom,
+		effectiveFromNS: effectiveFromNS,
+		effectiveTo:     req.discoveryTo.UTC(),
+		partial:         overflowed,
+		candidateCap:    candidateCap,
+	}, nil
 }
 
 func (s *Store) loadTraceAggregates(
@@ -866,7 +1250,7 @@ func scanTraceBatchRows(
 		}
 		if maxScanRows > 0 && *scannedRows > maxScanRows {
 			return fmt.Errorf(
-				"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or add filters",
+				"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or select a project",
 				ErrQueryBudgetExceeded, maxScanRows,
 			)
 		}

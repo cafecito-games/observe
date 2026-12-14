@@ -3909,6 +3909,9 @@ components:
       type: object
     TraceFacetsResponse:
       properties:
+        coverage:
+          $ref: "#/components/schemas/TraceQueryCoverage"
+          description: Present when allow_partial=true; reports the exact inclusive UTC interval covered by this response (even when partial is false). Omitted in strict mode.
         fields:
           items:
             $ref: "#/components/schemas/TraceFacetField"
@@ -3916,12 +3919,14 @@ components:
         fields_truncated:
           type: boolean
         from:
+          description: Resolved inclusive UTC start timestamp of the requested window. When coverage is present and coverage.partial is true, inspect coverage.effective_from for the actually covered interval.
           format: date-time
           type: string
         matching_traces:
           format: int64
           type: integer
         to:
+          description: Resolved inclusive UTC end timestamp of the requested window.
           format: date-time
           type: string
       required:
@@ -3933,6 +3938,9 @@ components:
       type: object
     TracePage:
       properties:
+        coverage:
+          $ref: "#/components/schemas/TraceQueryCoverage"
+          description: Present when allow_partial=true; reports the exact inclusive UTC interval covered by this response (even when partial is false). Omitted in strict mode.
         has_more:
           type: boolean
         next_cursor:
@@ -3944,6 +3952,51 @@ components:
       required:
         - traces
         - has_more
+      type: object
+    TraceQueryCoverage:
+      properties:
+        candidate_limit:
+          description: Configured positive distinct trace candidate limit enforced on this request.
+          format: int64
+          minimum: 1
+          type: integer
+        candidates_examined:
+          description: Distinct candidate trace IDs evaluated before whole-trace filters on this request; may vary across pages.
+          format: int64
+          minimum: 0
+          type: integer
+        effective_from:
+          description: Exact inclusive UTC start timestamp provably covered by this response (equals requested_from when partial is false; strictly after requested_from when partial is true).
+          format: date-time
+          type: string
+        effective_to:
+          description: Exact inclusive UTC end timestamp provably covered by this response (equals requested_to).
+          format: date-time
+          type: string
+        partial:
+          description: True when candidate discovery hit the configured distinct trace candidate limit and covered only the most recent provable sub-interval. When true, unsearched history strictly before effective_from may still contain matching traces; narrow the time window or select a project to search further back.
+          type: boolean
+        reason:
+          description: Present only when partial is true; identifies the budget limit that bounded the covered window.
+          enum:
+            - materialized_trace_limit
+          type: string
+        requested_from:
+          description: Resolved inclusive UTC start timestamp of the requested window (RFC 3339 with optional nanoseconds).
+          format: date-time
+          type: string
+        requested_to:
+          description: Resolved inclusive UTC end timestamp of the requested window (RFC 3339 with optional nanoseconds).
+          format: date-time
+          type: string
+      required:
+        - partial
+        - requested_from
+        - requested_to
+        - effective_from
+        - effective_to
+        - candidates_examined
+        - candidate_limit
       type: object
     TraceSummary:
       properties:
@@ -4592,6 +4645,7 @@ info:
     - `GET /v1/transactions` lists individual performance transaction events ordered by timestamp descending.
     - `GET /v1/traces` groups all retained transactions by `trace_id` across daily partitions, returning one deterministic whole-trace summary per distributed trace with opaque keyset pagination (`next_cursor`, `has_more`). Repeated `service` and `op` parameters are ORed within each field; distinct fields and repeated `tag=key=value` transaction tag clauses are ANDed; `q` matches transaction names (use `GET /v1/traces/{trace_id}` for direct trace ID lookup); `errors_only=true` matches traces where any transaction or child span has an error status.
     - `GET /v1/traces/facets` returns bounded, contextual promoted and transaction-tag facets counted once per matching trace per value, with explicit truncation flags (`fields_truncated`, `values_truncated`).
+    - **Opt-in partial time coverage (`allow_partial=true|false`):** By default (or with `allow_partial=false`), both `GET /v1/traces` and `GET /v1/traces/facets` operate in strict mode, omit `coverage`, and return `400` when candidate discovery exceeds the configured distinct trace candidate cap (`max_trace_materialized_traces`). Passing `allow_partial=true` opts into returning a `coverage` object (`partial`, optional `reason: "materialized_trace_limit"`, `requested_from`, `requested_to`, `effective_from`, `effective_to`, `candidates_examined`, `candidate_limit`) on both complete and partial `200` responses. When the candidate cap is hit, discovery stops at the newest overflowing timestamp boundary, discards candidates first introduced at that timestamp, and covers the exact inclusive recent interval `[effective_from, effective_to]` while still hydrating every included trace across all retained days. Unsearched older history strictly before `effective_from` may still contain matching traces; narrow the time window or select a project to search further back. Other independent limits (query window, scanned rows, legacy derivation, facet distinct values, or an overflowing newest timestamp group) remain hard errors without partial responses. For `GET /v1/traces` with `allow_partial=true`, `next_cursor` uses a version 2 opaque cursor pinned to the original resolved bounds, coverage floor, project, and normalized predicates; subsequent pages reuse omitted default bounds, fail closed with `400` on changed explicit parameters or incompatible cursors, and fail closed with a budget error rather than shifting the floor if the pinned interval no longer fits. Strict mode continues to accept only version 1 cursors. On `GET /v1/traces/facets`, `fields_truncated` and `values_truncated` remain independent of `coverage.partial`.
 
     ### Deliberate Exclusions
     - Sentry ingest (`:8080`, binary/NDJSON Sentry envelope protocol) runs on a separate listener outside this specification.
@@ -8692,7 +8746,7 @@ paths:
       tags:
         - Traces
     get:
-      description: Returns one deterministic summary per distributed trace_id across daily partitions, ordered by newest trace activity descending with opaque keyset pagination (next_cursor, has_more). Unlike GET /v1/transactions, which lists individual transaction events, GET /v1/traces groups all retained transactions for each matching trace_id across partitions, computes whole-trace duration (max(end) - min(start)), span/transaction/error counts, and sorted services. Repeated service and op filters are ORed within each field and match if any transaction (or child span for service) in the trace matches; different filter fields and repeated tag=key=value transaction tag clauses are ANDed.
+      description: Returns one deterministic summary per distributed trace_id across daily partitions, ordered by newest trace activity descending with opaque keyset pagination (next_cursor, has_more). Unlike GET /v1/transactions, which lists individual transaction events, GET /v1/traces groups all retained transactions for each matching trace_id across partitions, computes whole-trace duration (max(end) - min(start)), span/transaction/error counts, and sorted services. Repeated service and op filters are ORed within each field and match if any transaction (or child span for service) in the trace matches; different filter fields and repeated tag=key=value transaction tag clauses are ANDed. Strict mode (default or allow_partial=false) fails closed when candidate discovery exceeds the configured materialized trace limit and omits coverage. Passing allow_partial=true returns a coverage object on both complete and partial 200 responses; when partial is true (reason=materialized_trace_limit), unsearched history strictly before coverage.effective_from may still contain matching traces — narrow the time window or select a project to search further back. Opted-in pagination pins resolved bounds, coverage floor, project, and normalized filters in a version 2 cursor and fails closed on changed parameters or if the pinned interval no longer fits the candidate limit.
       operationId: queryTraces
       parameters:
         - description: Project ID or slug to filter by.
@@ -8815,13 +8869,20 @@ paths:
             maximum: 200
             minimum: 0
             type: integer
-        - description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing.
+        - description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Opted-in allow_partial=true pagination uses version 2 cursors pinned to the resolved window, coverage floor, project, and normalized filters.
           explode: false
           in: query
           name: cursor
           schema:
-            description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing.
+            description: Opaque keyset pagination cursor (next_cursor from a previous response). Clients must pass it verbatim without parsing. Opted-in allow_partial=true pagination uses version 2 cursors pinned to the resolved window, coverage floor, project, and normalized filters.
             type: string
+        - description: Optional boolean ('true' or 'false'). Absent or 'false' preserves strict mode (omits coverage and fails closed when the distinct trace candidate cap is exceeded). 'true' returns a coverage object on both complete and partial 200 responses, covering the largest provable recent sub-interval when the candidate cap is hit; unsearched history strictly before coverage.effective_from may still contain matches. Narrow the time window or select a project to search further back.
+          explode: false
+          in: query
+          name: allow_partial
+          schema:
+            description: Optional boolean ('true' or 'false'). Absent or 'false' preserves strict mode (omits coverage and fails closed when the distinct trace candidate cap is exceeded). 'true' returns a coverage object on both complete and partial 200 responses, covering the largest provable recent sub-interval when the candidate cap is hit; unsearched history strictly before coverage.effective_from may still contain matches. Narrow the time window or select a project to search further back.
+            type: boolean
       responses:
         "200":
           content:
@@ -8864,7 +8925,7 @@ paths:
         - Traces
   /v1/traces/facets:
     get:
-      description: Returns bounded, deterministically ordered promoted trace fields (service, environment, operation, release, server_id, outcome) and discovered transaction tags (trace_id is never discoverable) with contextual per-trace value counts and explicit truncation flags for traces matching the active filters and time window. Each matching trace contributes at most once per facet value.
+      description: Returns bounded, deterministically ordered promoted trace fields (service, environment, operation, release, server_id, outcome) and discovered transaction tags (trace_id is never discoverable) with contextual per-trace value counts and explicit truncation flags for traces matching the active filters and time window. Each matching trace contributes at most once per facet value. Strict mode (default or allow_partial=false) fails closed when candidate discovery exceeds the configured materialized trace limit and omits coverage. Passing allow_partial=true returns a coverage object on both complete and partial 200 responses, counting matching traces within [coverage.effective_from, coverage.effective_to] while preserving fields_truncated and values_truncated independently. When coverage.partial is true (reason=materialized_trace_limit), unsearched history strictly before coverage.effective_from may still contain matching traces — narrow the time window or select a project to search further back.
       operationId: queryTraceFacets
       parameters:
         - description: Project ID or slug to filter by.
@@ -8997,6 +9058,13 @@ paths:
             maximum: 100
             minimum: 0
             type: integer
+        - description: Optional boolean ('true' or 'false'). Absent or 'false' preserves strict mode (omits coverage and fails closed when the distinct trace candidate cap is exceeded). 'true' returns a coverage object on both complete and partial 200 responses, counting matching traces inside the largest provable recent sub-interval; unsearched history strictly before coverage.effective_from may still contain matches. Narrow the time window or select a project to search further back.
+          explode: false
+          in: query
+          name: allow_partial
+          schema:
+            description: Optional boolean ('true' or 'false'). Absent or 'false' preserves strict mode (omits coverage and fails closed when the distinct trace candidate cap is exceeded). 'true' returns a coverage object on both complete and partial 200 responses, counting matching traces inside the largest provable recent sub-interval; unsearched history strictly before coverage.effective_from may still contain matches. Narrow the time window or select a project to search further back.
+            type: boolean
       responses:
         "200":
           content:

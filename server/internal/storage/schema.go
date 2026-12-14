@@ -45,6 +45,9 @@ var metaSchemaSQL string
 //go:embed schema/event_trace.sql
 var eventTraceIndexSQL string
 
+//go:embed schema/transaction_ts.sql
+var transactionTimeIndexSQL string
+
 //go:embed schema/partition.sql
 var partitionSchemaSQL string
 
@@ -82,6 +85,9 @@ func installPartitionSchema(db *sql.DB) error {
 	}
 	if _, err := tx.Exec(eventTraceIndexSQL); err != nil {
 		return fmt.Errorf("create event trace index: %w", err)
+	}
+	if _, err := tx.Exec(transactionTimeIndexSQL); err != nil {
+		return fmt.Errorf("create transaction time index: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit partition schema: %w", err)
@@ -312,6 +318,19 @@ func ensureEventSymbolicationColumns(db *sql.DB) (bool, error) {
 func ensureEventTraceIndex(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, eventTraceIndexSQL); err != nil {
 		return fmt.Errorf("create event trace index: %w", err)
+	}
+	return nil
+}
+
+// ensureTransactionTimeIndex installs the ordered transaction discovery index
+// using the same DDL as installPartitionSchema. New and reopened writable
+// partitions receive it during transactional schema installation, and unsealed
+// pre-upgrade partitions receive it on direct first seal. Already sealed legacy
+// or archived read-only partitions are never mutated on read and continue to
+// evaluate ordered discovery cleanly.
+func ensureTransactionTimeIndex(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, transactionTimeIndexSQL); err != nil {
+		return fmt.Errorf("create transaction time index: %w", err)
 	}
 	return nil
 }

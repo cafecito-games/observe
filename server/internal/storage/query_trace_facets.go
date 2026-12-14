@@ -357,26 +357,36 @@ func (s *Store) queryTraceFacetsWithOptions(
 		return nil, ctxErr
 	}
 
-	emptyResponse := &model.TraceFacetsResponse{
-		From:            filter.from,
-		To:              filter.to,
-		MatchingTraces:  0,
-		Fields:          []model.TraceFacetField{},
-		FieldsTruncated: false,
-	}
-
 	scannedRows := 0
-	candidateIDs, err := s.discoverCandidateTraceIDs(ctx, normalizedTraceSummaryQuery{
-		normalizedTraceFilter: filter,
+	discovered, err := s.discoverCandidateTraceIDs(ctx, candidateDiscoveryRequest{
+		projectID:        filter.projectID,
+		discoveryFrom:    filter.from,
+		discoveryFromNS:  filter.fromNS,
+		discoveryTo:      filter.to,
+		discoveryToNS:    filter.toNS,
+		allowPartialDrop: query.AllowPartial,
 	}, options, &scannedRows)
 	if err != nil {
 		return nil, err
 	}
-	if len(candidateIDs) == 0 {
-		return emptyResponse, nil
+
+	var coverage *model.TraceQueryCoverage
+	if query.AllowPartial {
+		coverage = buildTraceQueryCoverage(filter.from, filter.to, discovered)
 	}
 
-	aggregates, err := s.loadTraceAggregates(ctx, filter, candidateIDs, options, true, &scannedRows)
+	if len(discovered.candidateIDs) == 0 {
+		return &model.TraceFacetsResponse{
+			From:            filter.from,
+			To:              filter.to,
+			MatchingTraces:  0,
+			Fields:          []model.TraceFacetField{},
+			FieldsTruncated: false,
+			Coverage:        coverage,
+		}, nil
+	}
+
+	aggregates, err := s.loadTraceAggregates(ctx, filter, discovered.candidateIDs, options, true, &scannedRows)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +396,7 @@ func (s *Store) queryTraceFacetsWithOptions(
 	}
 
 	aggregator := newTraceFacetAggregator(maxDistinctValues, filter)
-	for index, traceID := range candidateIDs {
+	for index, traceID := range discovered.candidateIDs {
 		if index%queryCancellationCheckRows == 0 {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
@@ -410,5 +420,7 @@ func (s *Store) queryTraceFacetsWithOptions(
 		return nil, ctxErr
 	}
 
-	return aggregator.materialize(filter.from, filter.to, fieldLimit, valueLimit), nil
+	response := aggregator.materialize(filter.from, filter.to, fieldLimit, valueLimit)
+	response.Coverage = coverage
+	return response, nil
 }

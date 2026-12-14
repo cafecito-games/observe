@@ -397,6 +397,7 @@ type parsedTraceFilters struct {
 	MinDurationMs *float64
 	MaxDurationMs *float64
 	Tags          []model.TraceTagFilter
+	AllowPartial  bool
 }
 
 func parseTraceSummaryQuery(values url.Values) (model.TraceSummaryQuery, error) {
@@ -428,8 +429,22 @@ func parseTraceSummaryQuery(values url.Values) (model.TraceSummaryQuery, error) 
 		return model.TraceSummaryQuery{}, err
 	}
 	if cursorSet {
-		if _, cursorErr := model.DecodeTraceCursor(rawCursor); cursorErr != nil {
+		decodedCursor, cursorErr := model.DecodeTraceCursor(rawCursor)
+		if cursorErr != nil {
 			return model.TraceSummaryQuery{}, cursorErr
+		}
+		if filters.AllowPartial {
+			if decodedCursor.Version != model.TraceCursorVersionCoverage {
+				return model.TraceSummaryQuery{}, fmt.Errorf(
+					"invalid 'cursor': version %d cursor is incompatible with allow_partial=true",
+					decodedCursor.Version,
+				)
+			}
+		} else if decodedCursor.Version != model.TraceCursorVersionCurrent {
+			return model.TraceSummaryQuery{}, fmt.Errorf(
+				"invalid 'cursor': version %d cursor requires allow_partial=true",
+				decodedCursor.Version,
+			)
 		}
 	}
 
@@ -449,6 +464,7 @@ func parseTraceSummaryQuery(values url.Values) (model.TraceSummaryQuery, error) 
 		Tags:          filters.Tags,
 		Limit:         limit,
 		Cursor:        rawCursor,
+		AllowPartial:  filters.AllowPartial,
 	}, nil
 }
 
@@ -510,6 +526,7 @@ func parseTraceFacetQuery(values url.Values) (model.TraceFacetQuery, error) {
 		Tags:          filters.Tags,
 		FieldLimit:    fieldLimit,
 		ValueLimit:    valueLimit,
+		AllowPartial:  filters.AllowPartial,
 	}, nil
 }
 
@@ -619,6 +636,22 @@ func parseTraceFilterParams(values url.Values) (parsedTraceFilters, error) {
 		return parsedTraceFilters{}, err
 	}
 
+	var allowPartial bool
+	rawAllowPartial, allowPartialSet, err := singleOptionalTraceParam(values, "allow_partial", false)
+	if err != nil {
+		return parsedTraceFilters{}, err
+	}
+	if allowPartialSet {
+		switch rawAllowPartial {
+		case "true":
+			allowPartial = true
+		case "false":
+			allowPartial = false
+		default:
+			return parsedTraceFilters{}, fmt.Errorf("invalid 'allow_partial': %q (expected true or false)", rawAllowPartial)
+		}
+	}
+
 	return parsedTraceFilters{
 		Project:       strings.TrimSpace(rawProject),
 		From:          fromTime,
@@ -633,6 +666,7 @@ func parseTraceFilterParams(values url.Values) (parsedTraceFilters, error) {
 		MinDurationMs: minDurationMs,
 		MaxDurationMs: maxDurationMs,
 		Tags:          tags,
+		AllowPartial:  allowPartial,
 	}, nil
 }
 

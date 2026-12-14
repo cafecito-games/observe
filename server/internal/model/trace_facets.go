@@ -40,6 +40,7 @@ type TraceFacetQuery struct {
 	Tags          []TraceTagFilter `json:"tag,omitempty"`
 	FieldLimit    int              `json:"field_limit,omitempty"`
 	ValueLimit    int              `json:"value_limit,omitempty"`
+	AllowPartial  bool             `json:"allow_partial,omitempty"`
 }
 
 // TraceFacetValue is a single concrete value and its matching trace count for a facet field.
@@ -59,9 +60,10 @@ type TraceFacetField struct {
 
 // TraceFacetsResponse is the contextual trace facet discovery payload.
 type TraceFacetsResponse struct {
-	From            time.Time         `json:"from"`
-	To              time.Time         `json:"to"`
-	MatchingTraces  int64             `json:"matching_traces"`
-	Fields          []TraceFacetField `json:"fields"`
-	FieldsTruncated bool              `json:"fields_truncated"`
+	From            time.Time           `json:"from" doc:"Resolved inclusive UTC start timestamp of the requested window. When coverage is present and coverage.partial is true, inspect coverage.effective_from for the actually covered interval."`
+	To              time.Time           `json:"to" doc:"Resolved inclusive UTC end timestamp of the requested window."`
+	MatchingTraces  int64               `json:"matching_traces"`
+	Fields          []TraceFacetField   `json:"fields"`
+	FieldsTruncated bool                `json:"fields_truncated"`
+	Coverage        *TraceQueryCoverage `json:"coverage,omitempty" doc:"Present when allow_partial=true; reports the exact inclusive UTC interval covered by this response (even when partial is false). Omitted in strict mode."`
 }

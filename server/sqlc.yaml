@@ -20,6 +20,7 @@ sql:
     schema:
       - internal/storage/schema/partition.sql
       - internal/storage/schema/event_trace.sql
+      - internal/storage/schema/transaction_ts.sql
       - internal/storage/schema/logs_delete_trigger.sql
       - internal/storage/schema/snapshot.sql
     queries: internal/storage/queries/partition
