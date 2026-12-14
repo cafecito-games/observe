@@ -19,7 +19,7 @@ extension TracesListStore {
         }
 
         let generation = resultsGeneration
-        let query = executionFilter().toSummaryQuery(limit: limit, cursor: cursor)
+        let query = executionFilter().toSummaryQuery(limit: limit, cursor: cursor, allowPartial: true)
         let service = traceService
         paginationState = .loadingMore
 
@@ -118,6 +118,7 @@ extension TracesListStore {
         if !preserveLoadedState {
             activeWindowTimeRange = executionWindow
             summaries = []
+            listCoverage = nil
             nextCursor = nil
             hasMore = false
             seenCursors = []
@@ -140,7 +141,8 @@ extension TracesListStore {
     ) -> Task<Void, Never> {
         let query = executionFilter(using: executionWindow).toSummaryQuery(
             limit: limit,
-            cursor: nil
+            cursor: nil,
+            allowPartial: true
         )
         let service = traceService
         return Task { [weak self] in
@@ -164,7 +166,7 @@ extension TracesListStore {
         executionWindow: TimeRange,
         generation: UInt64
     ) -> Task<Void, Never> {
-        let query = executionFilter(using: executionWindow).toFacetQuery()
+        let query = executionFilter(using: executionWindow).toFacetQuery(allowPartial: true)
         let service = traceService
         return Task { [weak self] in
             do {
@@ -191,6 +193,7 @@ extension TracesListStore {
         let deduplicated = Self.deduplicate(page.traces, existingIDs: [])
         activeWindowTimeRange = executionWindow
         summaries = deduplicated
+        listCoverage = page.coverage
         state = .loaded(deduplicated)
         seenCursors = []
         refreshError = nil
@@ -218,6 +221,16 @@ extension TracesListStore {
         generation: UInt64
     ) {
         guard generation == resultsGeneration else {
+            return
+        }
+
+        do {
+            try TraceQueryCoverage.validateContinuation(previous: listCoverage, next: page.coverage)
+        } catch let mappingError as MappingError {
+            failClosedPagination(field: mappingError.field, reason: mappingError.reason)
+            return
+        } catch {
+            failClosedPagination(field: "coverage", reason: error.localizedDescription)
             return
         }
 
@@ -267,11 +280,11 @@ extension TracesListStore {
         paginationState = .idle
     }
 
-    private func failClosedPagination(reason: String) {
+    private func failClosedPagination(field: String = "next_cursor", reason: String) {
         hasMore = false
         nextCursor = nil
         paginationState = .failed(
-            .mappingFailed(type: "TracePage", field: "next_cursor", reason: reason)
+            .mappingFailed(type: "TracePage", field: field, reason: reason)
         )
     }
 
@@ -287,8 +300,10 @@ extension TracesListStore {
             return
         }
 
+        let canPreserve = preserveLoadedState && hasPreservableLoadedState
+
         if Self.isUnsupportedEndpointError(observeError) {
-            if preserveLoadedState && !summaries.isEmpty {
+            if canPreserve {
                 refreshError = observeError
             } else {
                 unsupportedServerMessage = Self.unsupportedTracesMessage
@@ -297,7 +312,7 @@ extension TracesListStore {
             return
         }
 
-        if preserveLoadedState && !summaries.isEmpty {
+        if canPreserve {
             refreshError = observeError
         } else {
             unsupportedServerMessage = nil
@@ -359,31 +374,5 @@ extension TracesListStore {
             result.append(summary)
         }
         return result
-    }
-
-    internal static func classifyNonCancelledError(_ rawError: any Error) -> ObserveError? {
-        if rawError is CancellationError {
-            return nil
-        }
-        let observeError: ObserveError
-        if let typed = rawError as? ObserveError {
-            observeError = typed
-        } else {
-            observeError = .transport(message: rawError.localizedDescription)
-        }
-        return observeError == .cancelled ? nil : observeError
-    }
-
-    internal static func isUnsupportedEndpointError(_ error: ObserveError) -> Bool {
-        switch error {
-        case .notFound:
-            return true
-        case .badRequest(let statusCode, _):
-            return statusCode == 405
-        case .serverError(let statusCode, _):
-            return statusCode == 501
-        default:
-            return false
-        }
     }
 }

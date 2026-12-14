@@ -115,18 +115,6 @@ public enum ObserveWireDecoder: Sendable {
         try TraceBundleDecoder.decode(from: data)
     }
 
-    public static func decodeTracePage(from data: Data) throws -> TracePage {
-        try decodeAndMap(data, as: Components.Schemas.TracePage.self, transform: DomainMapper.mapTracePage)
-    }
-
-    public static func decodeTraceFacets(from data: Data) throws -> TraceFacetsResult {
-        try decodeAndMap(
-            data,
-            as: Components.Schemas.TraceFacetsResponse.self,
-            transform: DomainMapper.mapTraceFacets
-        )
-    }
-
     public static func decodeServiceGraph(from data: Data) throws -> ServiceGraph {
         try decodeAndMap(
             data,
@@ -286,6 +274,36 @@ public enum ObserveWireDecoder: Sendable {
             return try transform(dto)
         } catch {
             throw ObserveError.classify(error)
+        }
+    }
+}
+
+extension ObserveWireDecoder {
+    public static func decodeTracePage(
+        from data: Data,
+        allowPartial: Bool = true
+    ) throws -> TracePage {
+        try decodeAndMap(data, as: Components.Schemas.TracePage.self) { dto in
+            let rawCoverage = try DomainMapper.decodeRawTraceCoverage(from: data)
+            return try DomainMapper.mapTracePage(
+                dto,
+                rawCoverage: rawCoverage,
+                allowPartial: allowPartial
+            )
+        }
+    }
+
+    public static func decodeTraceFacets(
+        from data: Data,
+        allowPartial: Bool = true
+    ) throws -> TraceFacetsResult {
+        try decodeAndMap(data, as: Components.Schemas.TraceFacetsResponse.self) { dto in
+            let rawEnvelope = try DomainMapper.decodeRawTraceFacetsCoverage(from: data)
+            return try DomainMapper.mapTraceFacets(
+                dto,
+                rawEnvelope: rawEnvelope,
+                allowPartial: allowPartial
+            )
         }
     }
 }

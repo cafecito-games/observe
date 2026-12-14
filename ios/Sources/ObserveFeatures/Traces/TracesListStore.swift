@@ -34,6 +34,7 @@ public final class TracesListStore {
     public var searchText: String
     public internal(set) var state: Loadable<[TraceSummary]> = .idle
     public internal(set) var summaries: [TraceSummary] = []
+    public internal(set) var listCoverage: TraceQueryCoverage?
     public internal(set) var nextCursor: String?
     public internal(set) var hasMore: Bool = false
     public internal(set) var paginationState: TracePaginationState = .idle
@@ -117,6 +118,17 @@ public final class TracesListStore {
         filter.timeRange
     }
 
+    /// `true` when the loaded trace list reflects partial recent-window search coverage.
+    public var hasPartialListCoverage: Bool {
+        listCoverage?.isPartial == true
+    }
+
+    /// `true` when the store holds loaded trace rows or loaded coverage metadata that should be
+    /// preserved across a failing pull-to-refresh.
+    internal var hasPreservableLoadedState: Bool {
+        !summaries.isEmpty || (state.isLoaded && listCoverage != nil)
+    }
+
     /// `true` when the server reported that `/v1/traces` is unsupported.
     public var isUnsupportedServer: Bool {
         unsupportedServerMessage != nil
@@ -172,12 +184,12 @@ public final class TracesListStore {
     }
 
     /// Invalidates trace list and facet caches (preserving trace detail cache) and reloads while
-    /// keeping last-good rows visible until the replacement first page succeeds.
+    /// keeping last-good rows and coverage visible until the replacement first page succeeds.
     public func refresh() async {
         reconcilePendingSearchTextIntoFilter()
         isRefreshing = true
         await traceService.invalidateTraceListCaches()
-        await reloadResultsAndFacets(preserveLoadedState: !summaries.isEmpty)
+        await reloadResultsAndFacets(preserveLoadedState: hasPreservableLoadedState)
         isRefreshing = false
     }
 
@@ -266,6 +278,29 @@ public final class TracesListStore {
         directTraceIDInput = newValue
         if directTraceIDValidation.isInvalid {
             directTraceIDValidation = .valid
+        }
+    }
+
+    internal static func classifyNonCancelledError(_ rawError: any Error) -> ObserveError? {
+        if rawError is CancellationError {
+            return nil
+        }
+        let observeError =
+            (rawError as? ObserveError)
+            ?? .transport(message: rawError.localizedDescription)
+        return observeError == .cancelled ? nil : observeError
+    }
+
+    internal static func isUnsupportedEndpointError(_ error: ObserveError) -> Bool {
+        switch error {
+        case .notFound:
+            return true
+        case .badRequest(let statusCode, _):
+            return statusCode == 405
+        case .serverError(let statusCode, _):
+            return statusCode == 501
+        default:
+            return false
         }
     }
 }

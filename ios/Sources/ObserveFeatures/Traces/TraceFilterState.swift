@@ -167,24 +167,28 @@ public struct TraceFilterState: Sendable, Hashable {
     /// Converts this snapshot into a canonical ``TraceSummaryQuery`` for `GET /v1/traces`.
     public func toSummaryQuery(
         limit: Int? = nil,
-        cursor: String? = nil
+        cursor: String? = nil,
+        allowPartial: Bool = false
     ) -> TraceSummaryQuery {
         TraceSummaryQuery(
             filter: toSummaryFilter(),
             limit: limit,
-            cursor: cursor
+            cursor: cursor,
+            allowPartial: allowPartial
         )
     }
 
     /// Converts this snapshot into a canonical ``TraceFacetQuery`` for `GET /v1/traces/facets`.
     public func toFacetQuery(
         fieldLimit: Int? = nil,
-        valueLimit: Int? = nil
+        valueLimit: Int? = nil,
+        allowPartial: Bool = false
     ) -> TraceFacetQuery {
         TraceFacetQuery(
             filter: toSummaryFilter(),
             fieldLimit: fieldLimit,
-            valueLimit: valueLimit
+            valueLimit: valueLimit,
+            allowPartial: allowPartial
         )
     }
 

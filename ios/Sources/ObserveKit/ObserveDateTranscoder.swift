@@ -44,18 +44,34 @@ internal struct ObserveDateTranscoder: DateTranscoder, Sendable {
     }
 
     internal static func parseRFC3339(_ input: String) -> Date? {
+        guard let exact = parseRFC3339Exact(input, allowExtraFractionalDigits: true) else {
+            return nil
+        }
+        let referenceSeconds = exact.unixSeconds - unixToReferenceDateOffsetSeconds
+        return Date(
+            timeIntervalSinceReferenceDate: Double(referenceSeconds) + Double(exact.nanoseconds) / 1_000_000_000
+        )
+    }
+
+    internal static func parseRFC3339Exact(
+        _ input: String,
+        allowExtraFractionalDigits: Bool = false
+    ) -> TraceCoverageTimestamp? {
         if let parsed = input.utf8.withContiguousStorageIfAvailable({ buffer in
-            parseRFC3339Bytes(buffer)
+            parseRFC3339Components(buffer, allowExtraFractionalDigits: allowExtraFractionalDigits)
         }) {
             return parsed
         }
         let copiedBytes = Array(input.utf8)
         return copiedBytes.withUnsafeBufferPointer { buffer in
-            parseRFC3339Bytes(buffer)
+            parseRFC3339Components(buffer, allowExtraFractionalDigits: allowExtraFractionalDigits)
         }
     }
 
-    private static func parseRFC3339Bytes(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
+    private static func parseRFC3339Components(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        allowExtraFractionalDigits: Bool
+    ) -> TraceCoverageTimestamp? {
         guard
             bytes.count >= 20,
             bytes[4] == 0x2D,
@@ -72,7 +88,11 @@ internal struct ObserveDateTranscoder: DateTranscoder, Sendable {
             month >= 1, month <= 12,
             day >= 1, day <= daysInMonth(year: year, month: month),
             hour <= 23, minute <= 59, second <= 59,
-            let (nanoseconds, timezoneIndex) = parseFractionalNanoseconds(bytes, startingAt: 19),
+            let (nanoseconds, timezoneIndex) = parseFractionalNanoseconds(
+                bytes,
+                startingAt: 19,
+                allowExtraFractionalDigits: allowExtraFractionalDigits
+            ),
             let offsetSeconds = parseTimezoneOffset(bytes, startingAt: timezoneIndex)
         else {
             return nil
@@ -80,15 +100,16 @@ internal struct ObserveDateTranscoder: DateTranscoder, Sendable {
 
         let unixDays = daysFromCivil(year: year, month: month, day: day)
         let localSeconds = unixDays * 86_400 + Int64(hour) * 3_600 + Int64(minute) * 60 + Int64(second)
-        let referenceSeconds = localSeconds - offsetSeconds - unixToReferenceDateOffsetSeconds
-        return Date(
-            timeIntervalSinceReferenceDate: Double(referenceSeconds) + Double(nanoseconds) / 1_000_000_000
+        return TraceCoverageTimestamp(
+            unixSeconds: localSeconds - offsetSeconds,
+            nanoseconds: Int32(nanoseconds)
         )
     }
 
     private static func parseFractionalNanoseconds(
         _ bytes: UnsafeBufferPointer<UInt8>,
-        startingAt startIndex: Int
+        startingAt startIndex: Int,
+        allowExtraFractionalDigits: Bool
     ) -> (nanoseconds: Int64, nextIndex: Int)? {
         guard bytes[startIndex] == 0x2E else {
             return (0, startIndex)
@@ -101,6 +122,8 @@ internal struct ObserveDateTranscoder: DateTranscoder, Sendable {
             if scale > 0 {
                 nanoseconds += Int64(digit) * scale
                 scale /= 10
+            } else if !allowExtraFractionalDigits {
+                return nil
             }
             digitCount += 1
             index += 1

@@ -49,7 +49,7 @@ internal struct TraceMultiValueFacetPickerView: View {
                 }
             }
 
-            Section("Available in window") {
+            Section(facetState.isPartialCoverage ? "Available in searched interval" : "Available in window") {
                 if unselectedKnownValues.isEmpty {
                     Text(emptyMessage)
                         .font(ObserveTypography.bodySecondary)
@@ -77,7 +77,13 @@ internal struct TraceMultiValueFacetPickerView: View {
                     Text(customError)
                         .foregroundStyle(ObserveSeverity.critical.color)
                 } else if facetField?.valuesTruncated == true {
-                    Text("More values exist in this time window than shown above. Enter an exact value if needed.")
+                    let message =
+                        facetState.isPartialCoverage
+                        ? "More values exist in the searched interval than shown above. "
+                            + "Enter an exact value if needed."
+                        : "More values exist in this time window than shown above. "
+                            + "Enter an exact value if needed."
+                    Text(message)
                 }
             }
         }
@@ -103,6 +109,9 @@ internal struct TraceMultiValueFacetPickerView: View {
         }
         if facetState.status.error != nil {
             return "Could not load contextual values. Retry above or enter a value manually."
+        }
+        if facetState.isPartialCoverage {
+            return "No values reported in the searched interval."
         }
         return "No values reported in this window."
     }
@@ -212,7 +221,7 @@ internal struct TraceSingleValueFacetPickerView: View {
                     )
                 }
             } header: {
-                Text("Available in window")
+                Text(facetState.isPartialCoverage ? "Available in searched interval" : "Available in window")
             }
 
             Section {
@@ -240,7 +249,13 @@ internal struct TraceSingleValueFacetPickerView: View {
                     Text(customError)
                         .foregroundStyle(ObserveSeverity.critical.color)
                 } else if facetField?.valuesTruncated == true {
-                    Text("More values exist in this window than shown above. Enter an exact value if needed.")
+                    let message =
+                        facetState.isPartialCoverage
+                        ? "More values exist in the searched interval than shown above. "
+                            + "Enter an exact value if needed."
+                        : "More values exist in this window than shown above. "
+                            + "Enter an exact value if needed."
+                    Text(message)
                 }
             }
         }

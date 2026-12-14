@@ -13,6 +13,8 @@ import SwiftUI
 @MainActor
 internal struct TraceFilterEditorSheet: View {
     @Environment(\.dismiss) internal var dismiss
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
 
     private let system: any SystemService
     @Bindable internal var store: TracesListStore
@@ -63,7 +65,9 @@ internal struct TraceFilterEditorSheet: View {
         TraceListPresentation.applyButtonTitle(
             draft: draft,
             activeFilter: store.filter,
-            facets: store.facets
+            facets: store.facets,
+            locale: locale,
+            timeZone: timeZone
         )
     }
 

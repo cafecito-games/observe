@@ -14,6 +14,8 @@ import SwiftUI
 @MainActor
 public struct TracesTabView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.locale) internal var locale
+    @Environment(\.timeZone) internal var timeZone
     @State internal var store: TracesListStore
     @State internal var isPresentingFilterSheet = false
     @State internal var isPresentingDirectLookupSheet = false
@@ -95,7 +97,7 @@ public struct TracesTabView: View {
                 Text(resultSummaryLine)
                     .font(ObserveTypography.bodySecondary)
                     .foregroundStyle(ObserveColors.textSecondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("traces-result-summary")
             }
 
@@ -109,7 +111,10 @@ public struct TracesTabView: View {
             loadedCount: store.summaries.count,
             hasMore: store.hasMore,
             facets: store.facets,
-            loadedErrorCount: store.summaries.filter(\.hasError).count
+            loadedErrorCount: store.summaries.filter(\.hasError).count,
+            listCoverage: store.listCoverage,
+            locale: locale,
+            timeZone: timeZone
         )
     }
 

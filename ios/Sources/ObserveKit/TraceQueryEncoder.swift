@@ -69,6 +69,7 @@ public struct TraceCanonicalQueryParameters: Sendable, Hashable {
     public let cursor: String?
     public let fieldLimit: Int?
     public let valueLimit: Int?
+    public let allowPartial: Bool?
 
     public init(
         project: String? = nil,
@@ -87,7 +88,8 @@ public struct TraceCanonicalQueryParameters: Sendable, Hashable {
         limit: Int? = nil,
         cursor: String? = nil,
         fieldLimit: Int? = nil,
-        valueLimit: Int? = nil
+        valueLimit: Int? = nil,
+        allowPartial: Bool? = nil
     ) {
         self.project = project
         self.from = from
@@ -106,6 +108,7 @@ public struct TraceCanonicalQueryParameters: Sendable, Hashable {
         self.cursor = cursor
         self.fieldLimit = fieldLimit
         self.valueLimit = valueLimit
+        self.allowPartial = allowPartial
     }
 }
 
@@ -188,7 +191,8 @@ public enum TraceQueryEncoder: Sendable {
             now: now,
             options: EncodingOptions(
                 limit: query.limit.flatMap { $0 > 0 ? $0 : nil },
-                cursor: query.cursor
+                cursor: query.cursor,
+                allowPartial: query.allowPartial ? true : nil
             )
         )
     }
@@ -209,7 +213,8 @@ public enum TraceQueryEncoder: Sendable {
             now: now,
             options: EncodingOptions(
                 fieldLimit: query.fieldLimit.flatMap { $0 > 0 ? $0 : nil },
-                valueLimit: query.valueLimit.flatMap { $0 > 0 ? $0 : nil }
+                valueLimit: query.valueLimit.flatMap { $0 > 0 ? $0 : nil },
+                allowPartial: query.allowPartial ? true : nil
             )
         )
     }
@@ -235,7 +240,8 @@ public enum TraceQueryEncoder: Sendable {
             max_ms: encoded.maximumDurationMilliseconds,
             tag: encoded.tags.isEmpty ? nil : encoded.tags,
             limit: encoded.limit.map(Int64.init),
-            cursor: encoded.cursor
+            cursor: encoded.cursor,
+            allow_partial: encoded.allowPartial
         )
     }
 
@@ -260,7 +266,8 @@ public enum TraceQueryEncoder: Sendable {
             max_ms: encoded.maximumDurationMilliseconds,
             tag: encoded.tags.isEmpty ? nil : encoded.tags,
             field_limit: encoded.fieldLimit.map(Int64.init),
-            value_limit: encoded.valueLimit.map(Int64.init)
+            value_limit: encoded.valueLimit.map(Int64.init),
+            allow_partial: encoded.allowPartial
         )
     }
 
@@ -269,6 +276,7 @@ public enum TraceQueryEncoder: Sendable {
         var cursor: String?
         var fieldLimit: Int?
         var valueLimit: Int?
+        var allowPartial: Bool?
     }
 
     private static func encode(
@@ -295,7 +303,8 @@ public enum TraceQueryEncoder: Sendable {
             limit: options.limit,
             cursor: options.cursor,
             fieldLimit: options.fieldLimit,
-            valueLimit: options.valueLimit
+            valueLimit: options.valueLimit,
+            allowPartial: options.allowPartial
         )
     }
 

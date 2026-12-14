@@ -199,6 +199,7 @@ extension TracesListStore {
         self.serverURL = serverURL
         self.traceService = traceService
         self.summaries = []
+        self.listCoverage = nil
         self.nextCursor = nil
         self.hasMore = false
         self.seenCursors = []
@@ -227,7 +228,7 @@ extension TracesListStore {
             isStale: facets.lastResult != nil
         )
 
-        let query = executionFilter().toFacetQuery()
+        let query = executionFilter().toFacetQuery(allowPartial: true)
         let service = traceService
 
         let task = Task { [weak self] in

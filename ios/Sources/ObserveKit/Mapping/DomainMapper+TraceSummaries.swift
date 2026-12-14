@@ -53,7 +53,11 @@ extension DomainMapper {
         return duration
     }
 
-    internal static func mapTracePage(_ dto: Components.Schemas.TracePage) throws -> TracePage {
+    internal static func mapTracePage(
+        _ dto: Components.Schemas.TracePage,
+        rawCoverage: RawTraceQueryCoverage? = nil,
+        allowPartial: Bool = true
+    ) throws -> TracePage {
         let summaries = try dto.traces.map(mapTraceSummary)
         var seenTraceIDs: Set<String> = []
         seenTraceIDs.reserveCapacity(summaries.count)
@@ -68,10 +72,16 @@ extension DomainMapper {
         }
 
         let nextCursor = try mapOpaqueCursor(dto.next_cursor, hasMore: dto.has_more)
+        let coverage = try mapTraceQueryCoverage(
+            dto: dto.coverage,
+            raw: rawCoverage,
+            allowPartial: allowPartial
+        )
         return TracePage(
             traces: summaries,
             nextCursor: nextCursor,
-            hasMore: dto.has_more
+            hasMore: dto.has_more,
+            coverage: coverage
         )
     }
 
@@ -131,7 +141,11 @@ extension DomainMapper {
         )
     }
 
-    internal static func mapTraceFacets(_ dto: Components.Schemas.TraceFacetsResponse) throws -> TraceFacetsResult {
+    internal static func mapTraceFacets(
+        _ dto: Components.Schemas.TraceFacetsResponse,
+        rawEnvelope: RawTraceFacetsCoverageEnvelope? = nil,
+        allowPartial: Bool = true
+    ) throws -> TraceFacetsResult {
         guard dto.to >= dto.from else {
             throw MappingError(
                 typeName: "TraceFacetsResponse",
@@ -157,12 +171,26 @@ extension DomainMapper {
             }
         }
 
+        let coverage = try mapTraceQueryCoverage(
+            dto: dto.coverage,
+            raw: rawEnvelope?.coverage,
+            allowPartial: allowPartial
+        )
+        if let coverage {
+            try validateFacetCoverageWindowMatch(
+                dto: dto,
+                rawEnvelope: rawEnvelope,
+                coverage: coverage
+            )
+        }
+
         return TraceFacetsResult(
             from: dto.from,
             to: dto.to,
             matchingTraces: matchingTraces,
             fields: mappedFields,
-            fieldsTruncated: dto.fields_truncated
+            fieldsTruncated: dto.fields_truncated,
+            coverage: coverage
         )
     }
 

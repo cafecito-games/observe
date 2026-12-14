@@ -32,36 +32,58 @@ extension TraceListPresentation {
     }
 
     /// Formats the result summary header line below the Traces title using server facet evidence
-    /// when fresh and otherwise truthful loaded-page counts.
+    /// when fresh and otherwise truthful loaded-page counts, scoping counts when partial coverage
+    /// applies.
     public static func resultSummaryLine(
         loadedCount: Int,
         hasMore: Bool,
         facets: TraceFacetDiscoveryState,
-        loadedErrorCount: Int
+        loadedErrorCount: Int,
+        listCoverage: TraceQueryCoverage? = nil,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
     ) -> String {
         if let matchingTraces = facets.matchingTracesCount {
             let traceNoun = matchingTraces == 1 ? "trace" : "traces"
+            let base: String
             if let errorCount = facets.errorOutcomeCount, errorCount > 0 {
                 let errorNoun = errorCount == 1 ? "error" : "errors"
-                return "\(matchingTraces) \(traceNoun) · \(errorCount) \(errorNoun)"
+                base = "\(matchingTraces) \(traceNoun) · \(errorCount) \(errorNoun)"
+            } else {
+                base = "\(matchingTraces) \(traceNoun)"
             }
-            return "\(matchingTraces) \(traceNoun)"
+            return appendingCoverageScope(
+                base,
+                coverage: facets.freshCoverage,
+                locale: locale,
+                timeZone: timeZone
+            )
         }
 
         let countText = hasMore ? "\(loadedCount)+" : "\(loadedCount)"
         let traceNoun = loadedCount == 1 && !hasMore ? "trace" : "traces"
+        let base: String
         if loadedErrorCount > 0 {
             let errorNoun = loadedErrorCount == 1 ? "error" : "errors"
-            return "\(countText) \(traceNoun) · \(loadedErrorCount) \(errorNoun)"
+            base = "\(countText) \(traceNoun) · \(loadedErrorCount) \(errorNoun)"
+        } else {
+            base = "\(countText) \(traceNoun)"
         }
-        return "\(countText) \(traceNoun)"
+        return appendingCoverageScope(
+            base,
+            coverage: listCoverage,
+            locale: locale,
+            timeZone: timeZone
+        )
     }
 
     /// Formats the primary Apply button title in the filter editor sheet.
     public static func applyButtonTitle(
         draft: TraceFilterState,
         activeFilter: TraceFilterState,
-        facets: TraceFacetDiscoveryState
+        facets: TraceFacetDiscoveryState,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
     ) -> String {
         guard draft.normalized() == activeFilter.normalized() else {
             return "Apply filters"
@@ -70,7 +92,31 @@ extension TraceListPresentation {
             return "Apply filters"
         }
         let noun = matching == 1 ? "trace" : "traces"
+        let scopeLabel = facets.freshCoverage.flatMap {
+            TraceCoveragePresentation.compactScopeLabel(for: $0, locale: locale, timeZone: timeZone)
+        }
+        if let scopeLabel {
+            return "Show \(matching) \(noun) in \(scopeLabel)"
+        }
         return "Show \(matching) \(noun)"
+    }
+
+    private static func appendingCoverageScope(
+        _ base: String,
+        coverage: TraceQueryCoverage?,
+        locale: Locale,
+        timeZone: TimeZone
+    ) -> String {
+        guard let coverage,
+            let scopeLabel = TraceCoveragePresentation.compactScopeLabel(
+                for: coverage,
+                locale: locale,
+                timeZone: timeZone
+            )
+        else {
+            return base
+        }
+        return "\(base) · in \(scopeLabel)"
     }
 
     /// Compact display string for the trace summary's participating services.

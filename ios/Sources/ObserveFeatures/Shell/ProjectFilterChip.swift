@@ -5,16 +5,33 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Project selection stays available even when the project catalog cannot load.
-struct ProjectFilterChip: View {
+/// Reusable project picker menu that loads projects from ``SystemService`` and stays usable even
+/// when the project catalog cannot load.
+@MainActor
+struct ProjectPickerMenu<LabelContent: View>: View {
     let project: String?
     let system: any SystemService
     var discoveredIDs: [String] = []
     let onSelect: (String?) -> Void
+    let labelContent: (_ resolvedSelectedLabel: String?) -> LabelContent
 
     @State private var projects: [ProjectSummary] = []
     @State private var failed = false
     @State private var retry = 0
+
+    init(
+        project: String?,
+        system: any SystemService,
+        discoveredIDs: [String] = [],
+        onSelect: @escaping (String?) -> Void,
+        @ViewBuilder labelContent: @escaping (_ resolvedSelectedLabel: String?) -> LabelContent
+    ) {
+        self.project = project
+        self.system = system
+        self.discoveredIDs = discoveredIDs
+        self.onSelect = onSelect
+        self.labelContent = labelContent
+    }
 
     var body: some View {
         Menu {
@@ -28,11 +45,7 @@ struct ProjectFilterChip: View {
                 Button("Retry loading projects") { retry += 1 }
             }
         } label: {
-            ObserveFilterChipLabel(
-                title: project.map { "Project: \(label(for: $0))" } ?? "All projects",
-                isSelected: project != nil,
-                trailingSystemImage: "chevron.down"
-            )
+            labelContent(project.map { label(for: $0) })
         }
         .task(id: retry) {
             failed = false
@@ -55,5 +68,28 @@ struct ProjectFilterChip: View {
             !slug.isEmpty, slug != identifier
         else { return identifier }
         return "\(slug) (\(identifier))"
+    }
+}
+
+/// Project selection stays available even when the project catalog cannot load.
+struct ProjectFilterChip: View {
+    let project: String?
+    let system: any SystemService
+    var discoveredIDs: [String] = []
+    let onSelect: (String?) -> Void
+
+    var body: some View {
+        ProjectPickerMenu(
+            project: project,
+            system: system,
+            discoveredIDs: discoveredIDs,
+            onSelect: onSelect
+        ) { selectedLabel in
+            ObserveFilterChipLabel(
+                title: selectedLabel.map { "Project: \($0)" } ?? "All projects",
+                isSelected: project != nil,
+                trailingSystemImage: "chevron.down"
+            )
+        }
     }
 }

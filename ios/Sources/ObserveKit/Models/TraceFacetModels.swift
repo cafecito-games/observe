@@ -90,19 +90,24 @@ public struct TraceFacetsResult: Sendable, Hashable {
     public let matchingTraces: Int64
     public let fields: [TraceFacetField]
     public let fieldsTruncated: Bool
+    /// Exact search coverage metadata returned when opted into `allow_partial=true`, or `nil`
+    /// when omitted by a strict response or legacy server.
+    public let coverage: TraceQueryCoverage?
 
     public init(
         from: Date,
         to: Date,
         matchingTraces: Int64,
         fields: [TraceFacetField],
-        fieldsTruncated: Bool = false
+        fieldsTruncated: Bool = false,
+        coverage: TraceQueryCoverage? = nil
     ) {
         self.from = from
         self.to = to
         self.matchingTraces = matchingTraces
         self.fields = fields
         self.fieldsTruncated = fieldsTruncated
+        self.coverage = coverage
     }
 
     /// Promoted trace fields in server-returned order.
@@ -131,6 +136,9 @@ public struct TraceFacetQuery: Sendable, Hashable {
     public let filter: TraceSummaryFilter
     public let fieldLimit: Int?
     public let valueLimit: Int?
+    /// Whether the caller opts into partial recent-window coverage when candidate discovery hits
+    /// the server's materialized trace limit. Defaults to `false` (strict mode).
+    public let allowPartial: Bool
 
     public var project: String? { filter.project }
     public var timeRange: TimeRange? { filter.timeRange }
@@ -148,11 +156,13 @@ public struct TraceFacetQuery: Sendable, Hashable {
     public init(
         filter: TraceSummaryFilter = TraceSummaryFilter(),
         fieldLimit: Int? = nil,
-        valueLimit: Int? = nil
+        valueLimit: Int? = nil,
+        allowPartial: Bool = false
     ) {
         self.filter = filter
         self.fieldLimit = fieldLimit
         self.valueLimit = valueLimit
+        self.allowPartial = allowPartial
     }
 
     public init(
@@ -169,7 +179,8 @@ public struct TraceFacetQuery: Sendable, Hashable {
         maximumDurationMilliseconds: Double? = nil,
         tags: [TraceTagPredicate] = [],
         fieldLimit: Int? = nil,
-        valueLimit: Int? = nil
+        valueLimit: Int? = nil,
+        allowPartial: Bool = false
     ) {
         self.filter = TraceSummaryFilter(
             project: project,
@@ -187,5 +198,6 @@ public struct TraceFacetQuery: Sendable, Hashable {
         )
         self.fieldLimit = fieldLimit
         self.valueLimit = valueLimit
+        self.allowPartial = allowPartial
     }
 }
