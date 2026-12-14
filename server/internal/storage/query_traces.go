@@ -44,7 +44,22 @@ type traceQueryOptions struct {
 	maxMaterializedTraces int
 	maxLegacyRows         int
 	maxLegacyPayloadBytes int64
+	disableRecentFastPath bool
+	beforeHydrateBatch    func(batchIndex int)
 }
+
+type traceQueryWorkStats struct {
+	usedRecentFastPath bool
+	probeQueries       int
+	probeRows          int
+	streamRows         int
+	hydrationRows      int
+	totalScannedRows   int
+	candidatesExamined int
+	hydrationBatches   int
+}
+
+var errTraceRecentUnprovenOrder = errors.New("unproven trace stream order")
 
 type traceFilterInput struct {
 	Project       string
@@ -80,6 +95,19 @@ type normalizedTraceFilter struct {
 	minDurationMs *float64
 	maxDurationMs *float64
 	tags          []model.TraceTagFilter
+}
+
+func (f normalizedTraceFilter) isUnfiltered() bool {
+	return f.searchLower == "" &&
+		len(f.services) == 0 &&
+		f.environment == "" &&
+		f.release == "" &&
+		len(f.ops) == 0 &&
+		f.serverID == "" &&
+		!f.errorsOnly &&
+		f.minDurationMs == nil &&
+		f.maxDurationMs == nil &&
+		len(f.tags) == 0
 }
 
 type normalizedTraceSummaryQuery struct {
@@ -757,91 +785,24 @@ func buildTraceQueryCoverage(
 	return coverage
 }
 
-func (s *Store) queryTraceSummariesWithOptions(
-	ctx context.Context,
-	query model.TraceSummaryQuery,
-	options traceQueryOptions,
+type rankedTrace struct {
+	lastActivityNS int64
+	summary        model.TraceSummary
+}
+
+func compareRankedTraces(left, right rankedTrace) int {
+	if left.lastActivityNS != right.lastActivityNS {
+		return cmp.Compare(right.lastActivityNS, left.lastActivityNS)
+	}
+	return cmp.Compare(left.summary.TraceID, right.summary.TraceID)
+}
+
+func buildTracePage(
+	normalized normalizedTraceSummaryQuery,
+	matched []rankedTrace,
+	effectiveFromNS int64,
+	coverage *model.TraceQueryCoverage,
 ) (*model.TracePage, error) {
-	normalized, err := normalizeTraceSummaryQuery(query, s.resolveProjectID, s.currentTimeUTC(), s.cfg.MaxQueryWindow)
-	if err != nil {
-		return nil, err
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
-	}
-
-	discoveryReq := candidateDiscoveryRequest{
-		projectID:       normalized.projectID,
-		discoveryFrom:   normalized.from,
-		discoveryFromNS: normalized.fromNS,
-		discoveryTo:     normalized.to,
-		discoveryToNS:   normalized.toNS,
-	}
-	if normalized.allowPartial {
-		if normalized.hasCursor {
-			discoveryReq.discoveryFrom = time.Unix(0, normalized.cursor.EffectiveFromNS).UTC()
-			discoveryReq.discoveryFromNS = normalized.cursor.EffectiveFromNS
-			discoveryReq.discoveryTo = time.Unix(0, normalized.cursor.RequestedToNS).UTC()
-			discoveryReq.discoveryToNS = normalized.cursor.RequestedToNS
-			discoveryReq.pinnedRange = true
-			discoveryReq.pinnedPartial = normalized.cursor.EffectiveFromNS > normalized.cursor.RequestedFromNS
-		} else {
-			discoveryReq.allowPartialDrop = true
-		}
-	} else if normalized.hasCursor {
-		discoveryReq.useV1Cursor = true
-		discoveryReq.v1Cursor = normalized.cursor
-	}
-
-	scannedRows := 0
-	discovered, err := s.discoverCandidateTraceIDs(ctx, discoveryReq, options, &scannedRows)
-	if err != nil {
-		return nil, err
-	}
-
-	var coverage *model.TraceQueryCoverage
-	if normalized.allowPartial {
-		coverage = buildTraceQueryCoverage(normalized.from, normalized.to, discovered)
-	}
-
-	if len(discovered.candidateIDs) == 0 {
-		return &model.TracePage{
-			Traces:   []model.TraceSummary{},
-			HasMore:  false,
-			Coverage: coverage,
-		}, nil
-	}
-
-	aggregates, err := s.loadTraceAggregates(ctx, normalized.normalizedTraceFilter, discovered.candidateIDs, options, false, &scannedRows)
-	if err != nil {
-		return nil, err
-	}
-
-	type rankedTrace struct {
-		lastActivityNS int64
-		summary        model.TraceSummary
-	}
-	matched := make([]rankedTrace, 0, min(len(aggregates), normalized.limit+1))
-	for _, aggregate := range aggregates {
-		if !aggregate.matches(normalized.normalizedTraceFilter) {
-			continue
-		}
-		if normalized.hasCursor && !isAfterTraceCursor(aggregate.lastActivityNS, aggregate.traceID, normalized.cursor) {
-			continue
-		}
-		matched = append(matched, rankedTrace{
-			lastActivityNS: aggregate.lastActivityNS,
-			summary:        aggregate.summary(),
-		})
-	}
-
-	slices.SortFunc(matched, func(left, right rankedTrace) int {
-		if left.lastActivityNS != right.lastActivityNS {
-			return cmp.Compare(right.lastActivityNS, left.lastActivityNS)
-		}
-		return cmp.Compare(left.summary.TraceID, right.summary.TraceID)
-	})
-
 	hasMore := len(matched) > normalized.limit
 	if hasMore {
 		matched = matched[:normalized.limit]
@@ -863,7 +824,7 @@ func (s *Store) queryTraceSummariesWithOptions(
 				TraceID:         last.summary.TraceID,
 				RequestedFromNS: normalized.fromNS,
 				RequestedToNS:   normalized.toNS,
-				EffectiveFromNS: discovered.effectiveFromNS,
+				EffectiveFromNS: effectiveFromNS,
 				FilterHash:      normalized.filterHash,
 			}
 		} else {
@@ -889,6 +850,702 @@ func (s *Store) queryTraceSummariesWithOptions(
 		HasMore:    hasMore,
 		Coverage:   coverage,
 	}, nil
+}
+
+func (s *Store) queryTraceSummariesWithOptions(
+	ctx context.Context,
+	query model.TraceSummaryQuery,
+	options traceQueryOptions,
+) (*model.TracePage, error) {
+	page, _, err := s.queryTraceSummariesWithStats(ctx, query, options)
+	return page, err
+}
+
+func (s *Store) queryTraceSummariesWithStats(
+	ctx context.Context,
+	query model.TraceSummaryQuery,
+	options traceQueryOptions,
+) (*model.TracePage, traceQueryWorkStats, error) {
+	normalized, err := normalizeTraceSummaryQuery(query, s.resolveProjectID, s.currentTimeUTC(), s.cfg.MaxQueryWindow)
+	if err != nil {
+		return nil, traceQueryWorkStats{}, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, traceQueryWorkStats{}, ctxErr
+	}
+
+	candidateCap := options.maxMaterializedTraces
+	if candidateCap <= 0 {
+		candidateCap = config.DefaultMaxTraceMaterializedTraces
+	}
+
+	scannedRows := 0
+	legacyBudget := newLegacyTransactionDerivationBudget(options.maxLegacyRows, options.maxLegacyPayloadBytes)
+	var stats traceQueryWorkStats
+
+	isPinnedPartialContinuation := normalized.allowPartial &&
+		normalized.hasCursor &&
+		normalized.cursor.EffectiveFromNS > normalized.cursor.RequestedFromNS
+
+	if !options.disableRecentFastPath &&
+		normalized.isUnfiltered() &&
+		!isPinnedPartialContinuation &&
+		candidateCap >= normalized.limit+1 {
+		page, handled, fastErr := s.tryQueryRecentTraceSummaries(
+			ctx,
+			normalized,
+			options,
+			candidateCap,
+			&scannedRows,
+			legacyBudget,
+			&stats,
+		)
+		stats.totalScannedRows = scannedRows
+		if fastErr != nil {
+			return nil, stats, fastErr
+		}
+		if handled {
+			stats.usedRecentFastPath = true
+			return page, stats, nil
+		}
+	}
+
+	page, baselineCandidates, baselineErr := s.queryTraceSummariesBaseline(
+		ctx,
+		normalized,
+		options,
+		&scannedRows,
+		legacyBudget,
+	)
+	stats.totalScannedRows = scannedRows
+	stats.candidatesExamined = baselineCandidates
+	if baselineErr != nil {
+		return nil, stats, baselineErr
+	}
+	return page, stats, nil
+}
+
+func (s *Store) queryTraceSummariesBaseline(
+	ctx context.Context,
+	normalized normalizedTraceSummaryQuery,
+	options traceQueryOptions,
+	scannedRows *int,
+	legacyBudget *legacyTransactionDerivationBudget,
+) (*model.TracePage, int, error) {
+	discoveryReq := candidateDiscoveryRequest{
+		projectID:       normalized.projectID,
+		discoveryFrom:   normalized.from,
+		discoveryFromNS: normalized.fromNS,
+		discoveryTo:     normalized.to,
+		discoveryToNS:   normalized.toNS,
+	}
+	if normalized.allowPartial {
+		if normalized.hasCursor {
+			discoveryReq.discoveryFrom = time.Unix(0, normalized.cursor.EffectiveFromNS).UTC()
+			discoveryReq.discoveryFromNS = normalized.cursor.EffectiveFromNS
+			discoveryReq.discoveryTo = time.Unix(0, normalized.cursor.RequestedToNS).UTC()
+			discoveryReq.discoveryToNS = normalized.cursor.RequestedToNS
+			discoveryReq.pinnedRange = true
+			discoveryReq.pinnedPartial = normalized.cursor.EffectiveFromNS > normalized.cursor.RequestedFromNS
+		} else {
+			discoveryReq.allowPartialDrop = true
+		}
+	} else if normalized.hasCursor {
+		discoveryReq.useV1Cursor = true
+		discoveryReq.v1Cursor = normalized.cursor
+	}
+
+	discovered, err := s.discoverCandidateTraceIDs(ctx, discoveryReq, options, scannedRows)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var coverage *model.TraceQueryCoverage
+	if normalized.allowPartial {
+		coverage = buildTraceQueryCoverage(normalized.from, normalized.to, discovered)
+	}
+
+	if len(discovered.candidateIDs) == 0 {
+		return &model.TracePage{
+			Traces:   []model.TraceSummary{},
+			HasMore:  false,
+			Coverage: coverage,
+		}, 0, nil
+	}
+
+	aggregates, err := s.loadTraceAggregatesWithBudget(
+		ctx,
+		normalized.normalizedTraceFilter,
+		discovered.candidateIDs,
+		options,
+		false,
+		scannedRows,
+		legacyBudget,
+	)
+	if err != nil {
+		return nil, len(discovered.candidateIDs), err
+	}
+
+	matched := make([]rankedTrace, 0, min(len(aggregates), normalized.limit+1))
+	for _, aggregate := range aggregates {
+		if !aggregate.matches(normalized.normalizedTraceFilter) {
+			continue
+		}
+		if normalized.hasCursor && !isAfterTraceCursor(aggregate.lastActivityNS, aggregate.traceID, normalized.cursor) {
+			continue
+		}
+		matched = append(matched, rankedTrace{
+			lastActivityNS: aggregate.lastActivityNS,
+			summary:        aggregate.summary(),
+		})
+	}
+
+	slices.SortFunc(matched, compareRankedTraces)
+
+	page, err := buildTracePage(normalized, matched, discovered.effectiveFromNS, coverage)
+	if err != nil {
+		return nil, len(discovered.candidateIDs), err
+	}
+	return page, len(discovered.candidateIDs), nil
+}
+
+type streamedTraceCandidate struct {
+	traceID    string
+	streamedTS int64
+}
+
+type recentTraceStreamState struct {
+	windowDays        []string
+	dayIndex          int
+	fromNS            int64
+	toNS              int64
+	projectID         string
+	hasCursorBound    bool
+	cursor            model.TraceCursor
+	cursorDay         string
+	hasDayResume      bool
+	dayResumeTS       int64
+	dayResumeTraceID  string
+	hasPrevStreamRow  bool
+	prevStreamTS      int64
+	prevStreamTraceID string
+}
+
+func (s *Store) tryQueryRecentTraceSummaries(
+	ctx context.Context,
+	normalized normalizedTraceSummaryQuery,
+	options traceQueryOptions,
+	candidateCap int,
+	scannedRows *int,
+	legacyBudget *legacyTransactionDerivationBudget,
+	stats *traceQueryWorkStats,
+) (*model.TracePage, bool, error) {
+	effectiveTo := normalized.to
+	effectiveToNS := normalized.toNS
+	hasCursorBound := false
+	cursorDay := ""
+	if normalized.hasCursor && normalized.cursor.LastActivityNS <= normalized.toNS {
+		hasCursorBound = true
+		effectiveToNS = normalized.cursor.LastActivityNS
+		effectiveTo = time.Unix(0, effectiveToNS).UTC()
+		cursorDay = effectiveTo.Format(dayLayout)
+	}
+
+	var emptyCoverage *model.TraceQueryCoverage
+	if normalized.allowPartial {
+		emptyCoverage = &model.TraceQueryCoverage{
+			Partial:            false,
+			RequestedFrom:      normalized.from.UTC(),
+			RequestedTo:        normalized.to.UTC(),
+			EffectiveFrom:      normalized.from.UTC(),
+			EffectiveTo:        normalized.to.UTC(),
+			CandidatesExamined: 0,
+			CandidateLimit:     candidateCap,
+		}
+	}
+
+	if effectiveToNS < normalized.fromNS {
+		return &model.TracePage{
+			Traces:   []model.TraceSummary{},
+			HasMore:  false,
+			Coverage: emptyCoverage,
+		}, true, nil
+	}
+
+	allDays, err := s.listPartitionDays()
+	if err != nil {
+		return nil, false, err
+	}
+	windowDays := filterPartitionDaysInRange(allDays, s.archiveMode, normalized.from, effectiveTo)
+	if len(windowDays) == 0 {
+		return &model.TracePage{
+			Traces:   []model.TraceSummary{},
+			HasMore:  false,
+			Coverage: emptyCoverage,
+		}, true, nil
+	}
+	probeDays := filterPartitionDaysInRange(allDays, s.archiveMode, normalized.to, time.Time{})
+
+	indexed, err := s.partitionsSupportRecentTraceOrder(ctx, probeDays, windowDays, normalized.projectID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !indexed {
+		return nil, false, nil
+	}
+
+	hasLaterActivity, err := s.probeTransactionsAfterTo(
+		ctx,
+		probeDays,
+		normalized.projectID,
+		normalized.toNS,
+		options,
+		scannedRows,
+		stats,
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	if hasLaterActivity {
+		return nil, false, nil
+	}
+
+	stream := &recentTraceStreamState{
+		windowDays:     windowDays,
+		fromNS:         normalized.fromNS,
+		toNS:           normalized.toNS,
+		projectID:      normalized.projectID,
+		hasCursorBound: hasCursorBound,
+		cursor:         normalized.cursor,
+		cursorDay:      cursorDay,
+	}
+
+	targetCount := normalized.limit + 1
+	seenCandidates := make(map[string]struct{}, targetCount)
+	eligible := make([]rankedTrace, 0, targetCount)
+	batchScale := 1
+	batchIndex := 0
+
+	for len(eligible) < targetCount && stream.dayIndex < len(stream.windowDays) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, false, ctxErr
+		}
+
+		remaining := targetCount - len(eligible)
+		batchGoal := remaining
+		if batchIndex > 0 && batchScale > batchGoal {
+			batchGoal = batchScale
+		}
+		if batchGoal > traceBatchLoadChunkSize {
+			batchGoal = traceBatchLoadChunkSize
+		}
+		if maxUntilCapOverflow := (candidateCap - len(seenCandidates)) + 1; batchGoal > maxUntilCapOverflow {
+			batchGoal = maxUntilCapOverflow
+		}
+
+		batch, batchErr := s.collectRecentTraceCandidateBatch(
+			ctx,
+			stream,
+			normalized,
+			batchGoal,
+			candidateCap,
+			seenCandidates,
+			options,
+			scannedRows,
+			stats,
+		)
+		if batchErr != nil {
+			if errors.Is(batchErr, errTraceRecentUnprovenOrder) {
+				return nil, false, nil
+			}
+			return nil, false, batchErr
+		}
+		if len(batch) == 0 {
+			break
+		}
+
+		if options.beforeHydrateBatch != nil {
+			options.beforeHydrateBatch(batchIndex)
+		}
+
+		batchIDs := make([]string, len(batch))
+		for index, candidate := range batch {
+			batchIDs[index] = candidate.traceID
+		}
+
+		scannedBeforeHydrate := *scannedRows
+		aggregates, loadErr := s.loadTraceAggregatesWithBudget(
+			ctx,
+			normalized.normalizedTraceFilter,
+			batchIDs,
+			options,
+			false,
+			scannedRows,
+			legacyBudget,
+		)
+		stats.hydrationRows += *scannedRows - scannedBeforeHydrate
+		stats.hydrationBatches++
+		if loadErr != nil {
+			return nil, false, loadErr
+		}
+
+		acceptedInBatch := 0
+		for _, candidate := range batch {
+			aggregate := aggregates[candidate.traceID]
+			if aggregate == nil {
+				return nil, false, nil
+			}
+			if aggregate.lastActivityNS > normalized.toNS {
+				return nil, false, nil
+			}
+			if normalized.hasCursor && !isAfterTraceCursor(aggregate.lastActivityNS, candidate.traceID, normalized.cursor) {
+				if aggregate.lastActivityNS < candidate.streamedTS {
+					return nil, false, nil
+				}
+				continue
+			}
+			if aggregate.lastActivityNS != candidate.streamedTS {
+				return nil, false, nil
+			}
+
+			ranked := rankedTrace{
+				lastActivityNS: aggregate.lastActivityNS,
+				summary:        aggregate.summary(),
+			}
+			if len(eligible) > 0 && compareRankedTraces(eligible[len(eligible)-1], ranked) >= 0 {
+				return nil, false, nil
+			}
+			eligible = append(eligible, ranked)
+			acceptedInBatch++
+			if len(eligible) >= targetCount {
+				break
+			}
+		}
+
+		if acceptedInBatch == 0 {
+			if batchScale < targetCount {
+				batchScale = targetCount
+			} else if batchScale < traceBatchLoadChunkSize {
+				batchScale = min(batchScale*2, traceBatchLoadChunkSize)
+			}
+		}
+		batchIndex++
+	}
+
+	stats.candidatesExamined = len(seenCandidates)
+
+	var coverage *model.TraceQueryCoverage
+	if normalized.allowPartial {
+		coverage = &model.TraceQueryCoverage{
+			Partial:            false,
+			RequestedFrom:      normalized.from.UTC(),
+			RequestedTo:        normalized.to.UTC(),
+			EffectiveFrom:      normalized.from.UTC(),
+			EffectiveTo:        normalized.to.UTC(),
+			CandidatesExamined: len(seenCandidates),
+			CandidateLimit:     candidateCap,
+		}
+	}
+
+	page, err := buildTracePage(normalized, eligible, normalized.fromNS, coverage)
+	if err != nil {
+		return nil, false, err
+	}
+	return page, true, nil
+}
+
+func (s *Store) partitionsSupportRecentTraceOrder(
+	ctx context.Context,
+	probeDays []string,
+	windowDays []string,
+	projectID string,
+) (bool, error) {
+	checked := make(map[string]struct{}, len(probeDays)+len(windowDays))
+	checkDay := func(day string) (bool, error) {
+		if _, alreadyChecked := checked[day]; alreadyChecked {
+			return true, nil
+		}
+		checked[day] = struct{}{}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		supported := true
+		err := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
+			if projectID == "" {
+				supported = handle.hasTxTimeOrderIndex
+			} else {
+				supported = handle.hasTxProjectTimeOrderIndex
+			}
+			return nil
+		})
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return false, err
+			}
+			return false, fmt.Errorf("inspect ordered trace index in partition %q: %w", day, err)
+		}
+		return supported, nil
+	}
+
+	for _, day := range probeDays {
+		supported, err := checkDay(day)
+		if err != nil || !supported {
+			return supported, err
+		}
+	}
+	for _, day := range windowDays {
+		supported, err := checkDay(day)
+		if err != nil || !supported {
+			return supported, err
+		}
+	}
+	return true, nil
+}
+
+func recentTraceAfterToProbeSelect(projectID string, toNS int64) sq.SelectBuilder {
+	builder := sq.Select("1").
+		From("transactions").
+		Where("trace_id != ''").
+		Where("ts_ns > ?", toNS).
+		Limit(1)
+	if projectID != "" {
+		builder = builder.Where("project_id = ?", projectID)
+	}
+	return builder
+}
+
+func (s *Store) probeTransactionsAfterTo(
+	ctx context.Context,
+	probeDays []string,
+	projectID string,
+	toNS int64,
+	options traceQueryOptions,
+	scannedRows *int,
+	stats *traceQueryWorkStats,
+) (bool, error) {
+	builder := recentTraceAfterToProbeSelect(projectID, toNS)
+	for _, day := range probeDays {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		foundLater := false
+		partErr := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
+			*scannedRows++
+			stats.probeQueries++
+			if options.maxScanRows > 0 && *scannedRows > options.maxScanRows {
+				return fmt.Errorf(
+					"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or select a project",
+					ErrQueryBudgetExceeded, options.maxScanRows,
+				)
+			}
+
+			rows, queryErr := queryRows(ctx, handle.db, builder)
+			if queryErr != nil {
+				return queryErr
+			}
+			defer func() { _ = rows.Close() }()
+
+			if rows.Next() {
+				var exists int
+				if scanErr := rows.Scan(&exists); scanErr != nil {
+					return scanErr
+				}
+				stats.probeRows++
+				foundLater = true
+			}
+			return rows.Err()
+		})
+		if partErr != nil {
+			if errors.Is(partErr, context.Canceled) ||
+				errors.Is(partErr, context.DeadlineExceeded) ||
+				errors.Is(partErr, ErrQueryBudgetExceeded) {
+				return false, partErr
+			}
+			return false, fmt.Errorf("probe later transactions in partition %q: %w", day, partErr)
+		}
+		if foundLater {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func recentTraceTieSeekSelect(projectID string, exactTS int64, afterTraceID string) sq.SelectBuilder {
+	builder := sq.Select("trace_id", "ts_ns").
+		From("transactions").
+		Where("trace_id != ''").
+		Where("ts_ns = ?", exactTS).
+		Where("trace_id > ?", afterTraceID).
+		OrderBy("ts_ns DESC", "trace_id ASC")
+	if projectID != "" {
+		builder = builder.Where("project_id = ?", projectID)
+	}
+	return builder
+}
+
+func recentTraceRangeSeekSelect(projectID string, fromNS int64, upperNS int64, upperExclusive bool) sq.SelectBuilder {
+	builder := sq.Select("trace_id", "ts_ns").
+		From("transactions").
+		Where("trace_id != ''").
+		Where("ts_ns >= ?", fromNS)
+	if upperExclusive {
+		builder = builder.Where("ts_ns < ?", upperNS)
+	} else {
+		builder = builder.Where("ts_ns <= ?", upperNS)
+	}
+	if projectID != "" {
+		builder = builder.Where("project_id = ?", projectID)
+	}
+	return builder.OrderBy("ts_ns DESC", "trace_id ASC")
+}
+
+func (s *Store) collectRecentTraceCandidateBatch(
+	ctx context.Context,
+	stream *recentTraceStreamState,
+	normalized normalizedTraceSummaryQuery,
+	batchGoal int,
+	candidateCap int,
+	seenCandidates map[string]struct{},
+	options traceQueryOptions,
+	scannedRows *int,
+	stats *traceQueryWorkStats,
+) ([]streamedTraceCandidate, error) {
+	batch := make([]streamedTraceCandidate, 0, batchGoal)
+
+	for len(batch) < batchGoal && stream.dayIndex < len(stream.windowDays) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		day := stream.windowDays[stream.dayIndex]
+		filledBatch := false
+
+		partErr := s.withReadPartitionHandle(day, func(handle *readPartitionHandle) error {
+			scanStreamQuery := func(builder sq.SelectBuilder) error {
+				rows, queryErr := queryRows(ctx, handle.db, builder)
+				if queryErr != nil {
+					return queryErr
+				}
+				defer func() { _ = rows.Close() }()
+
+				for rows.Next() {
+					*scannedRows++
+					stats.streamRows++
+					if *scannedRows%queryCancellationCheckRows == 0 {
+						if ctxErr := ctx.Err(); ctxErr != nil {
+							return ctxErr
+						}
+					}
+					if options.maxScanRows > 0 && *scannedRows > options.maxScanRows {
+						return fmt.Errorf(
+							"%w: trace query exceeded maximum of %d scanned transaction rows; narrow the time window or select a project",
+							ErrQueryBudgetExceeded, options.maxScanRows,
+						)
+					}
+
+					var (
+						traceID string
+						tsNS    int64
+					)
+					if scanErr := rows.Scan(&traceID, &tsNS); scanErr != nil {
+						return scanErr
+					}
+					if tsNS < stream.fromNS || tsNS > stream.toNS {
+						return errTraceRecentUnprovenOrder
+					}
+					if stream.hasCursorBound && !isAfterTraceCursor(tsNS, traceID, stream.cursor) {
+						return errTraceRecentUnprovenOrder
+					}
+					if stream.hasPrevStreamRow && (tsNS > stream.prevStreamTS || (tsNS == stream.prevStreamTS && traceID < stream.prevStreamTraceID)) {
+						return errTraceRecentUnprovenOrder
+					}
+					stream.hasPrevStreamRow = true
+					stream.prevStreamTS = tsNS
+					stream.prevStreamTraceID = traceID
+					stream.hasDayResume = true
+					stream.dayResumeTS = tsNS
+					stream.dayResumeTraceID = traceID
+
+					if _, exists := seenCandidates[traceID]; exists {
+						continue
+					}
+					if len(seenCandidates)+1 > candidateCap {
+						if normalized.allowPartial && normalized.hasCursor {
+							return fmt.Errorf(
+								"%w: pinned trace cursor window exceeded maximum of %d materialized traces; narrow the time window, select a project, or restart from the first page",
+								ErrQueryBudgetExceeded, candidateCap,
+							)
+						}
+						return fmt.Errorf(
+							"%w: trace query exceeded maximum of %d materialized traces; narrow the time window or select a project",
+							ErrQueryBudgetExceeded, candidateCap,
+						)
+					}
+					seenCandidates[traceID] = struct{}{}
+					batch = append(batch, streamedTraceCandidate{
+						traceID:    traceID,
+						streamedTS: tsNS,
+					})
+					if len(batch) >= batchGoal {
+						filledBatch = true
+						break
+					}
+				}
+				return rows.Err()
+			}
+
+			switch {
+			case stream.hasDayResume:
+				resumeTS := stream.dayResumeTS
+				resumeTraceID := stream.dayResumeTraceID
+				if err := scanStreamQuery(recentTraceTieSeekSelect(stream.projectID, resumeTS, resumeTraceID)); err != nil {
+					return err
+				}
+				if !filledBatch && resumeTS > stream.fromNS {
+					if err := scanStreamQuery(recentTraceRangeSeekSelect(stream.projectID, stream.fromNS, resumeTS, true)); err != nil {
+						return err
+					}
+				}
+			case stream.hasCursorBound && (s.archiveMode || day == stream.cursorDay):
+				cursorTS := stream.cursor.LastActivityNS
+				cursorTraceID := stream.cursor.TraceID
+				if err := scanStreamQuery(recentTraceTieSeekSelect(stream.projectID, cursorTS, cursorTraceID)); err != nil {
+					return err
+				}
+				if !filledBatch && cursorTS > stream.fromNS {
+					if err := scanStreamQuery(recentTraceRangeSeekSelect(stream.projectID, stream.fromNS, cursorTS, true)); err != nil {
+						return err
+					}
+				}
+			case stream.hasCursorBound:
+				if stream.cursor.LastActivityNS > stream.fromNS {
+					if err := scanStreamQuery(recentTraceRangeSeekSelect(stream.projectID, stream.fromNS, stream.cursor.LastActivityNS, true)); err != nil {
+						return err
+					}
+				}
+			default:
+				if err := scanStreamQuery(recentTraceRangeSeekSelect(stream.projectID, stream.fromNS, stream.toNS, false)); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if partErr != nil {
+			if errors.Is(partErr, context.Canceled) ||
+				errors.Is(partErr, context.DeadlineExceeded) ||
+				errors.Is(partErr, ErrQueryBudgetExceeded) ||
+				errors.Is(partErr, errTraceRecentUnprovenOrder) {
+				return nil, partErr
+			}
+			return nil, fmt.Errorf("stream recent traces in partition %q: %w", day, partErr)
+		}
+		if filledBatch {
+			break
+		}
+		stream.dayIndex++
+		stream.hasDayResume = false
+	}
+
+	return batch, nil
 }
 
 func (s *Store) discoverCandidateTraceIDs(
@@ -1149,13 +1806,28 @@ func (s *Store) loadTraceAggregates(
 	collectRawTags bool,
 	scannedRows *int,
 ) (map[string]*traceAggregate, error) {
+	legacyBudget := newLegacyTransactionDerivationBudget(options.maxLegacyRows, options.maxLegacyPayloadBytes)
+	return s.loadTraceAggregatesWithBudget(ctx, filter, candidateIDs, options, collectRawTags, scannedRows, legacyBudget)
+}
+
+func (s *Store) loadTraceAggregatesWithBudget(
+	ctx context.Context,
+	filter normalizedTraceFilter,
+	candidateIDs []string,
+	options traceQueryOptions,
+	collectRawTags bool,
+	scannedRows *int,
+	legacyBudget *legacyTransactionDerivationBudget,
+) (map[string]*traceAggregate, error) {
 	allDays, err := s.listPartitionDays()
 	if err != nil {
 		return nil, err
 	}
 
 	aggregates := make(map[string]*traceAggregate, len(candidateIDs))
-	legacyBudget := newLegacyTransactionDerivationBudget(options.maxLegacyRows, options.maxLegacyPayloadBytes)
+	if legacyBudget == nil {
+		legacyBudget = newLegacyTransactionDerivationBudget(options.maxLegacyRows, options.maxLegacyPayloadBytes)
+	}
 	needTags := len(filter.tags) > 0
 
 	for _, day := range allDays {
@@ -1224,7 +1896,10 @@ func traceBatchSelect(hasSummaryCols bool, projectID string, traceIDs []string) 
 
 	b := sq.Select(selectCols).From("transactions").Where(sq.Eq{"trace_id": traceIDs})
 	if projectID != "" {
-		b = b.Where("project_id = ?", projectID)
+		// Unary + disqualifies idx_tx_proj / idx_tx_proj_ts so SQLite always
+		// seeks the small trace_id batch via idx_tx_trace instead of scanning
+		// every row in the project when sqlite_stat1 is absent.
+		b = b.Where("+project_id = ?", projectID)
 	}
 	return b
 }

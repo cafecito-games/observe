@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1117,7 +1119,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 		assert.Equal(t, 3, zeroMatchPage.Coverage.CandidatesExamined)
 		assert.Equal(t, t1.Add(time.Nanosecond), zeroMatchPage.Coverage.EffectiveFrom)
 
-		// 2. partial=true, has_more=true -> paginate limit=1 across all 3 covered traces.
+		// 2. partial=true, has_more=true -> paginate limit=1 across all 3 covered traces (filtered query uses baseline partial coverage).
 		var collected []model.TraceSummary
 		var firstCoverage *model.TraceQueryCoverage
 		cursor := ""
@@ -1126,6 +1128,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 				Project:      "1",
 				From:         winFrom,
 				To:           winTo,
+				Services:     []string{"api"},
 				Limit:        1,
 				Cursor:       cursor,
 				AllowPartial: true,
@@ -1157,9 +1160,10 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 		assert.Equal(t, []string{"trace-4", "trace-3", "trace-2"}, []string{collected[0].TraceID, collected[1].TraceID, collected[2].TraceID})
 
 		refPage, err := store.QueryTraceSummaries(ctx, model.TraceSummaryQuery{
-			Project: "1",
-			From:    firstCoverage.EffectiveFrom,
-			To:      firstCoverage.EffectiveTo,
+			Project:  "1",
+			From:     firstCoverage.EffectiveFrom,
+			To:       firstCoverage.EffectiveTo,
+			Services: []string{"api"},
 		})
 		require.NoError(t, err)
 		assert.Equal(t, refPage.Traces, collected)
@@ -1167,6 +1171,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 		// 3. Omitted from/to on page 1 reuses resolved bounds on page 2 even after clock advances.
 		defaultPage1, err := store.QueryTraceSummaries(ctx, model.TraceSummaryQuery{
 			Project:      "1",
+			Services:     []string{"api"},
 			Limit:        1,
 			AllowPartial: true,
 		})
@@ -1180,6 +1185,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 		store.nowFunc = func() time.Time { return fixedNow.Add(15 * time.Minute) }
 		defaultPage2, err := store.QueryTraceSummaries(ctx, model.TraceSummaryQuery{
 			Project:      "1",
+			Services:     []string{"api"},
 			Limit:        2,
 			Cursor:       defaultPage1.NextCursor,
 			AllowPartial: true,
@@ -1445,4 +1451,1174 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 		), " | ")
 		assert.Contains(t, planAfter, "COVERING INDEX idx_tx_ts")
 	})
+}
+
+func seedBulkUniqueTraces(
+	tb testing.TB,
+	store *Store,
+	count int,
+	windowStart time.Time,
+	windowDuration time.Duration,
+	projectIDs []string,
+) {
+	tb.Helper()
+	require.Positive(tb, count)
+	require.NotEmpty(tb, projectIDs)
+
+	stepNS := max(windowDuration.Nanoseconds()/int64(max(count, 1)), 1)
+
+	type bulkRow struct {
+		eventID   string
+		traceID   string
+		tsNS      int64
+		startNS   int64
+		projectID string
+		name      string
+	}
+	byDay := make(map[string][]bulkRow)
+	startNSBase := windowStart.UTC().UnixNano()
+	for index := range count {
+		endNS := startNSBase + int64(index)*stepNS
+		startNS := endNS - int64(10*time.Millisecond)
+		day := time.Unix(0, endNS).UTC().Format(dayLayout)
+		projectID := projectIDs[index%len(projectIDs)]
+		byDay[day] = append(byDay[day], bulkRow{
+			eventID:   fmt.Sprintf("bulk-evt-%06d", index),
+			traceID:   fmt.Sprintf("bulk-trace-%06d", index),
+			tsNS:      endNS,
+			startNS:   startNS,
+			projectID: projectID,
+			name:      fmt.Sprintf("GET /items/%06d", index),
+		})
+	}
+
+	const insertSQL = `
+		INSERT INTO transactions (
+			event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
+			service, server_id, environment, release, span_count, tags_json, payload_zstd,
+			summary_version, start_ns, error_count, services_json
+		) VALUES (?, ?, ?, ?, ?, ?, 'http.server', 'ok', 10.0, 'api', 'srv-1', 'prod', '1.0', 1, '{}', X'', 1, ?, 0, '["api"]')
+	`
+
+	for day, rows := range byDay {
+		db, err := store.getOrOpenWritePartition(day)
+		require.NoError(tb, err)
+		tx, err := db.Begin()
+		require.NoError(tb, err)
+		stmt, err := tx.Prepare(insertSQL)
+		require.NoError(tb, err)
+		for _, row := range rows {
+			_, execErr := stmt.Exec(
+				row.eventID,
+				row.traceID,
+				"sp-"+row.eventID,
+				row.tsNS,
+				row.projectID,
+				row.name,
+				row.startNS,
+			)
+			require.NoError(tb, execErr)
+		}
+		require.NoError(tb, stmt.Close())
+		require.NoError(tb, tx.Commit())
+		require.NoError(tb, store.closeWritePartition(day))
+		require.NoError(tb, store.closeReadPartition(day))
+	}
+}
+
+func assertOrderedCoveringPlan(t *testing.T, db *sql.DB, expectedIndex string, querySQL string, args ...any) {
+	t.Helper()
+	plan := strings.Join(explainQueryPlanLines(t, db, querySQL, args...), " | ")
+	assert.Contains(t, plan, "COVERING INDEX "+expectedIndex, "sql=%s plan=%s", querySQL, plan)
+	assert.NotContains(t, plan, "SCAN ", "sql=%s plan=%s", querySQL, plan)
+	assert.NotContains(t, plan, "TEMP B-TREE", "sql=%s plan=%s", querySQL, plan)
+}
+
+func collectAllTracePagesWithOptions(
+	t *testing.T,
+	ctx context.Context,
+	store *Store,
+	baseQuery model.TraceSummaryQuery,
+	options traceQueryOptions,
+) ([]model.TraceSummary, []traceQueryWorkStats) {
+	t.Helper()
+
+	var (
+		collected []model.TraceSummary
+		allStats  []traceQueryWorkStats
+		seenIDs   = make(map[string]struct{})
+		cursor    string
+		firstCov  *model.TraceQueryCoverage
+	)
+
+	for pageNum := range 10000 {
+		query := baseQuery
+		query.Cursor = cursor
+		page, stats, err := store.queryTraceSummariesWithStats(ctx, query, options)
+		require.NoError(t, err, "page=%d", pageNum)
+		allStats = append(allStats, stats)
+
+		if baseQuery.AllowPartial {
+			require.NotNil(t, page.Coverage, "page=%d", pageNum)
+			if firstCov == nil {
+				firstCov = page.Coverage
+			} else {
+				assert.Equal(t, firstCov.RequestedFrom, page.Coverage.RequestedFrom, "page=%d", pageNum)
+				assert.Equal(t, firstCov.RequestedTo, page.Coverage.RequestedTo, "page=%d", pageNum)
+				assert.Equal(t, firstCov.EffectiveFrom, page.Coverage.EffectiveFrom, "page=%d", pageNum)
+				assert.Equal(t, firstCov.EffectiveTo, page.Coverage.EffectiveTo, "page=%d", pageNum)
+				assert.Equal(t, firstCov.Partial, page.Coverage.Partial, "page=%d", pageNum)
+			}
+		} else {
+			assert.Nil(t, page.Coverage, "page=%d", pageNum)
+		}
+
+		for _, trace := range page.Traces {
+			_, dup := seenIDs[trace.TraceID]
+			require.False(t, dup, "duplicate trace_id %q on page %d", trace.TraceID, pageNum)
+			seenIDs[trace.TraceID] = struct{}{}
+			collected = append(collected, trace)
+		}
+
+		if !page.HasMore {
+			assert.Empty(t, page.NextCursor, "page=%d", pageNum)
+			return collected, allStats
+		}
+		require.NotEmpty(t, page.NextCursor, "page=%d", pageNum)
+		require.NotEqual(t, cursor, page.NextCursor, "cursor stalled on page %d", pageNum)
+		cursor = page.NextCursor
+	}
+	t.Fatalf("pagination exceeded 10000 pages")
+	return nil, nil
+}
+
+func TestQueryTraceSummariesRecent100kAndQueryPlans(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := openTestStore(t, nil) // Default budgets: 10,000 materialized traces, 100,000 scan rows.
+
+	const totalTraces = 100_000
+	winStart := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	winEnd := winStart.Add(24 * time.Hour)
+	seedBulkUniqueTraces(t, store, totalTraces, winStart, 24*time.Hour-time.Millisecond, []string{"1", "2"})
+
+	// Verify EXPLAIN QUERY PLAN for all-project and scoped ordered seeks and probes on the 100k partition.
+	newestDay := winEnd.Format(dayLayout)
+	err := store.withReadPartition(newestDay, func(db *sql.DB) error {
+		fromNS := winStart.UnixNano()
+		toNS := winEnd.UnixNano()
+		cursorTS := winEnd.Add(-time.Minute).UnixNano()
+
+		for _, tc := range []struct {
+			name          string
+			expectedIndex string
+			builder       func() (string, []any, error)
+		}{
+			{
+				name:          "all-project probe",
+				expectedIndex: "idx_tx_ts",
+				builder:       func() (string, []any, error) { return recentTraceAfterToProbeSelect("", toNS).ToSql() },
+			},
+			{
+				name:          "all-project first page range",
+				expectedIndex: "idx_tx_ts",
+				builder:       func() (string, []any, error) { return recentTraceRangeSeekSelect("", fromNS, toNS, false).ToSql() },
+			},
+			{
+				name:          "all-project tie seek",
+				expectedIndex: "idx_tx_ts",
+				builder: func() (string, []any, error) {
+					return recentTraceTieSeekSelect("", cursorTS, "bulk-trace-099950").ToSql()
+				},
+			},
+			{
+				name:          "all-project older range",
+				expectedIndex: "idx_tx_ts",
+				builder:       func() (string, []any, error) { return recentTraceRangeSeekSelect("", fromNS, cursorTS, true).ToSql() },
+			},
+			{
+				name:          "scoped probe",
+				expectedIndex: "idx_tx_proj_ts",
+				builder:       func() (string, []any, error) { return recentTraceAfterToProbeSelect("1", toNS).ToSql() },
+			},
+			{
+				name:          "scoped first page range",
+				expectedIndex: "idx_tx_proj_ts",
+				builder:       func() (string, []any, error) { return recentTraceRangeSeekSelect("1", fromNS, toNS, false).ToSql() },
+			},
+			{
+				name:          "scoped tie seek",
+				expectedIndex: "idx_tx_proj_ts",
+				builder: func() (string, []any, error) {
+					return recentTraceTieSeekSelect("1", cursorTS, "bulk-trace-099950").ToSql()
+				},
+			},
+			{
+				name:          "scoped older range",
+				expectedIndex: "idx_tx_proj_ts",
+				builder:       func() (string, []any, error) { return recentTraceRangeSeekSelect("1", fromNS, cursorTS, true).ToSql() },
+			},
+		} {
+			querySQL, args, sqlErr := tc.builder()
+			require.NoError(t, sqlErr, tc.name)
+			assertOrderedCoveringPlan(t, db, tc.expectedIndex, querySQL, args...)
+		}
+
+		// Also verify hydration batch load for a scoped project seeks idx_tx_trace
+		// rather than scanning all rows of the project via idx_tx_proj.
+		sampleIDs := make([]string, 51)
+		for i := range sampleIDs {
+			sampleIDs[i] = fmt.Sprintf("bulk-trace-%06d", i)
+		}
+		batchSQL, batchArgs, batchErr := traceBatchSelect(true, "1", sampleIDs).ToSql()
+		require.NoError(t, batchErr)
+		batchPlan := strings.Join(explainQueryPlanLines(t, db, batchSQL, batchArgs...), " | ")
+		assert.Contains(t, batchPlan, "INDEX idx_tx_trace", "plan=%s", batchPlan)
+		assert.NotContains(t, batchPlan, "idx_tx_proj", "plan=%s", batchPlan)
+		return nil
+	})
+	require.NoError(t, err)
+
+	defaultOpts := store.defaultTraceQueryOptions()
+
+	for _, project := range []string{"", "1"} {
+		for _, allowPartial := range []bool{false, true} {
+			name := fmt.Sprintf("project=%q/allow_partial=%t", project, allowPartial)
+			t.Run(name, func(t *testing.T) {
+				page1, stats1, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+					Project:      project,
+					From:         winStart,
+					To:           winEnd,
+					Limit:        50,
+					AllowPartial: allowPartial,
+				}, defaultOpts)
+				require.NoError(t, err)
+				assert.True(t, stats1.usedRecentFastPath)
+				assert.LessOrEqual(t, stats1.candidatesExamined, 100)
+				assert.Equal(t, 51, stats1.candidatesExamined)
+				assert.Equal(t, 1, stats1.hydrationBatches)
+				assert.LessOrEqual(t, stats1.totalScannedRows, 200)
+				require.Len(t, page1.Traces, 50)
+				assert.True(t, page1.HasMore)
+				assert.NotEmpty(t, page1.NextCursor)
+
+				page2, stats2, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+					Project:      project,
+					From:         winStart,
+					To:           winEnd,
+					Limit:        50,
+					Cursor:       page1.NextCursor,
+					AllowPartial: allowPartial,
+				}, defaultOpts)
+				require.NoError(t, err)
+				assert.True(t, stats2.usedRecentFastPath)
+				assert.LessOrEqual(t, stats2.candidatesExamined, 100)
+				assert.Equal(t, 51, stats2.candidatesExamined)
+				assert.Equal(t, 1, stats2.hydrationBatches)
+				assert.LessOrEqual(t, stats2.totalScannedRows, 200)
+				require.Len(t, page2.Traces, 50)
+				assert.True(t, page2.HasMore)
+				assert.NotEmpty(t, page2.NextCursor)
+
+				if allowPartial {
+					for pageIdx, cov := range []*model.TraceQueryCoverage{page1.Coverage, page2.Coverage} {
+						require.NotNil(t, cov, "page=%d", pageIdx+1)
+						assert.False(t, cov.Partial)
+						assert.Empty(t, cov.Reason)
+						assert.Equal(t, winStart, cov.RequestedFrom)
+						assert.Equal(t, winEnd, cov.RequestedTo)
+						assert.Equal(t, winStart, cov.EffectiveFrom)
+						assert.Equal(t, winEnd, cov.EffectiveTo)
+						assert.Equal(t, 51, cov.CandidatesExamined)
+						assert.Equal(t, config.DefaultMaxTraceMaterializedTraces, cov.CandidateLimit)
+					}
+				} else {
+					assert.Nil(t, page1.Coverage)
+					assert.Nil(t, page2.Coverage)
+				}
+
+				// Verify exact trace IDs of the top 100 traces in descending timestamp order.
+				step := 1
+				startIdx := totalTraces - 1
+				if project == "1" {
+					step = 2
+					startIdx = totalTraces - 2 // even indices are project "1"
+				}
+				combined := append(slices.Clone(page1.Traces), page2.Traces...)
+				for pos, summary := range combined {
+					expectedIdx := startIdx - pos*step
+					assert.Equal(t, fmt.Sprintf("bulk-trace-%06d", expectedIdx), summary.TraceID, "pos=%d", pos)
+					assert.Equal(t, 1, summary.TransactionCount)
+					assert.Equal(t, 1, summary.SpanCount)
+					assert.Equal(t, []string{"api"}, summary.Services)
+				}
+			})
+		}
+	}
+}
+
+func TestQueryTraceSummariesRecentEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	t.Run("match counts 0 49 50 and 51", func(t *testing.T) {
+		for _, count := range []int{0, 49, 50, 51} {
+			for _, allowPartial := range []bool{false, true} {
+				store := openTestStore(t, nil)
+				winFrom := base.Add(-time.Hour)
+				winTo := base
+				if count > 0 {
+					seedBulkUniqueTraces(t, store, count, winFrom, 30*time.Minute, []string{"1"})
+				}
+
+				defaultOpts := store.defaultTraceQueryOptions()
+				page1, stats1, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+					Project:      "1",
+					From:         winFrom,
+					To:           winTo,
+					Limit:        50,
+					AllowPartial: allowPartial,
+				}, defaultOpts)
+				require.NoError(t, err, "count=%d allowPartial=%t", count, allowPartial)
+				assert.True(t, stats1.usedRecentFastPath)
+
+				if allowPartial {
+					require.NotNil(t, page1.Coverage)
+					assert.False(t, page1.Coverage.Partial)
+					assert.Equal(t, winFrom, page1.Coverage.EffectiveFrom)
+					assert.Equal(t, winTo, page1.Coverage.EffectiveTo)
+				}
+
+				switch count {
+				case 0:
+					assert.Empty(t, page1.Traces)
+					assert.False(t, page1.HasMore)
+					assert.Empty(t, page1.NextCursor)
+				case 49:
+					assert.Len(t, page1.Traces, 49)
+					assert.False(t, page1.HasMore)
+					assert.Empty(t, page1.NextCursor)
+				case 50:
+					assert.Len(t, page1.Traces, 50)
+					assert.False(t, page1.HasMore)
+					assert.Empty(t, page1.NextCursor)
+				case 51:
+					assert.Len(t, page1.Traces, 50)
+					assert.True(t, page1.HasMore)
+					assert.NotEmpty(t, page1.NextCursor)
+
+					page2, stats2, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+						Project:      "1",
+						From:         winFrom,
+						To:           winTo,
+						Limit:        50,
+						Cursor:       page1.NextCursor,
+						AllowPartial: allowPartial,
+					}, defaultOpts)
+					require.NoError(t, err)
+					assert.True(t, stats2.usedRecentFastPath)
+					assert.Len(t, page2.Traces, 1)
+					assert.Equal(t, "bulk-trace-000000", page2.Traces[0].TraceID)
+					assert.False(t, page2.HasMore)
+					assert.Empty(t, page2.NextCursor)
+				}
+			}
+		}
+	})
+
+	t.Run("equal timestamps across pages tie-break by trace_id ASC without skips or duplicates", func(t *testing.T) {
+		store := openTestStore(t, nil)
+		tieTS := base
+		records := make([]model.TransactionRecord, 0, 120)
+		for index := range 120 {
+			projectID := "1"
+			if index%3 == 0 {
+				projectID = "2"
+			}
+			records = append(records, makeTraceTransaction(
+				fmt.Sprintf("tie-evt-%03d", index),
+				fmt.Sprintf("tie-trace-%03d", index),
+				projectID,
+				fmt.Sprintf("GET /tie/%03d", index),
+				"http.server",
+				"ok",
+				tieTS.Add(-5*time.Millisecond),
+				tieTS,
+				"api",
+				"srv-1",
+				"prod",
+				"1.0",
+				nil,
+				nil,
+			))
+		}
+		ingestTransactions(t, store, records...)
+
+		winFrom := base.Add(-time.Minute)
+		winTo := base.Add(time.Minute)
+		refOpts := traceQueryOptions{
+			maxScanRows:           1_000_000,
+			maxMaterializedTraces: 1_000_000,
+			maxLegacyRows:         defaultMaxLegacyTraceDerivationRows,
+			maxLegacyPayloadBytes: defaultMaxLegacyTraceDerivationBytes,
+			disableRecentFastPath: true,
+		}
+		defaultOpts := store.defaultTraceQueryOptions()
+
+		for _, project := range []string{"", "1"} {
+			for _, limit := range []int{17, 50} {
+				for _, allowPartial := range []bool{false, true} {
+					q := model.TraceSummaryQuery{
+						Project:      project,
+						From:         winFrom,
+						To:           winTo,
+						Limit:        limit,
+						AllowPartial: allowPartial,
+					}
+					got, statsList := collectAllTracePagesWithOptions(t, ctx, store, q, defaultOpts)
+					want, _ := collectAllTracePagesWithOptions(t, ctx, store, q, refOpts)
+					require.Equal(t, want, got, "project=%q limit=%d allowPartial=%t", project, limit, allowPartial)
+					for pageIdx, st := range statsList {
+						assert.True(t, st.usedRecentFastPath, "page=%d", pageIdx)
+						assert.LessOrEqual(t, st.candidatesExamined, limit+1, "page=%d", pageIdx)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("multi-transaction traces prior-page resurrection mixed projects and UTC rollover", func(t *testing.T) {
+		store := openTestStore(t, nil)
+
+		midnight := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+		preFrom := midnight.Add(-2 * time.Hour)
+		winFrom := midnight.Add(-30 * time.Minute)
+		winTo := midnight.Add(30 * time.Minute)
+
+		records := []model.TransactionRecord{
+			// trace-a: spans pre-from (error + db-early) + day1 + day2 newest (will resurrect on page 2 & 3).
+			makeTraceTransaction("e-a1", "trace-a", "1", "POST /checkout", "http.server", "ok", preFrom, preFrom.Add(50*time.Millisecond), "edge", "s1", "prod", "1.0", nil, []map[string]any{
+				{"span_id": "sp1", "status": "internal_error", "data": map[string]any{"service": "db-early"}},
+			}),
+			makeTraceTransaction("e-a2", "trace-a", "1", "worker.step1", "queue", "ok", midnight.Add(-20*time.Minute), midnight.Add(-15*time.Minute), "worker", "s2", "prod", "1.0", nil, nil),
+			makeTraceTransaction("e-a3", "trace-a", "1", "worker.step2", "queue", "ok", midnight.Add(-5*time.Minute), midnight.Add(-2*time.Minute), "worker", "s2", "prod", "1.0", nil, nil),
+			makeTraceTransaction("e-a4", "trace-a", "1", "finish", "async", "ok", midnight.Add(5*time.Minute), midnight.Add(10*time.Minute), "notifier", "s3", "prod", "1.0", nil, nil),
+
+			// trace-b: newest right after midnight, plus older row before midnight (resurrects across UTC rollover).
+			makeTraceTransaction("e-b1", "trace-b", "1", "old-b", "http.server", "ok", midnight.Add(-10*time.Minute), midnight.Add(-9*time.Minute), "api", "s1", "prod", "1.0", nil, nil),
+			makeTraceTransaction("e-b2", "trace-b", "1", "new-b", "http.server", "ok", midnight.Add(-1*time.Millisecond), midnight, "api", "s1", "prod", "1.0", nil, nil),
+
+			// trace-c: exact nanosecond before UTC midnight.
+			makeTraceTransaction("e-c1", "trace-c", "1", "utc-prev", "http.server", "ok", midnight.Add(-2*time.Millisecond), midnight.Add(-time.Nanosecond), "api", "s1", "prod", "1.0", nil, nil),
+
+			// trace-shared: same trace_id in project "1" (inside window) and project "2" (AFTER winTo!).
+			// Project "1" query must still use fast path (no project "1" activity after winTo);
+			// all-project query must fall back to baseline because project "2" has activity after winTo!
+			makeTraceTransaction("e-s1", "trace-shared", "1", "proj1-op", "http.server", "ok", midnight.Add(-25*time.Minute), midnight.Add(-24*time.Minute), "p1-svc", "s1", "prod", "1.0", nil, nil),
+			makeTraceTransaction("e-s2", "trace-shared", "2", "proj2-late", "http.server", "ok", winTo.Add(time.Second), winTo.Add(2*time.Second), "p2-svc", "s9", "prod", "2.0", nil, nil),
+
+			// Empty trace_id after winTo in project "1" must NOT disqualify project "1" fast path.
+			makeTraceTransaction("e-empty-late", "", "1", "no-trace", "http.server", "ok", winTo.Add(time.Second), winTo.Add(3*time.Second), "api", "s1", "prod", "1.0", nil, nil),
+		}
+		ingestTransactions(t, store, records...)
+
+		refOpts := traceQueryOptions{
+			maxScanRows:           1_000_000,
+			maxMaterializedTraces: 1_000_000,
+			maxLegacyRows:         defaultMaxLegacyTraceDerivationRows,
+			maxLegacyPayloadBytes: defaultMaxLegacyTraceDerivationBytes,
+			disableRecentFastPath: true,
+		}
+		defaultOpts := store.defaultTraceQueryOptions()
+
+		// Project "1" scoped query uses fast path and matches exhaustive reference across limit=1 pagination.
+		for _, allowPartial := range []bool{false, true} {
+			q := model.TraceSummaryQuery{
+				Project:      "1",
+				From:         winFrom,
+				To:           winTo,
+				Limit:        1,
+				AllowPartial: allowPartial,
+			}
+			got, statsList := collectAllTracePagesWithOptions(t, ctx, store, q, defaultOpts)
+			want, _ := collectAllTracePagesWithOptions(t, ctx, store, q, refOpts)
+			require.Equal(t, want, got)
+			require.Len(t, got, 4)
+			assert.Equal(t, []string{"trace-a", "trace-b", "trace-c", "trace-shared"}, []string{
+				got[0].TraceID, got[1].TraceID, got[2].TraceID, got[3].TraceID,
+			})
+			assert.Equal(t, 4, got[0].TransactionCount)
+			assert.Equal(t, 1, got[0].ErrorCount)
+			assert.Equal(t, preFrom, got[0].StartedAt)
+			assert.Equal(t, midnight.Add(10*time.Minute), got[0].LastActivityAt)
+			assert.Equal(t, []string{"db-early", "edge", "notifier", "worker"}, got[0].Services)
+			for _, st := range statsList {
+				assert.True(t, st.usedRecentFastPath)
+			}
+		}
+
+		// All-project query sees project "2" activity after winTo -> falls back to baseline and matches reference.
+		allProjQuery := model.TraceSummaryQuery{
+			From:  winFrom,
+			To:    winTo,
+			Limit: 2,
+		}
+		gotAll, statsAll := collectAllTracePagesWithOptions(t, ctx, store, allProjQuery, defaultOpts)
+		wantAll, _ := collectAllTracePagesWithOptions(t, ctx, store, allProjQuery, refOpts)
+		require.Equal(t, wantAll, gotAll)
+		for _, st := range statsAll {
+			assert.False(t, st.usedRecentFastPath)
+			assert.GreaterOrEqual(t, st.probeQueries, 1)
+			assert.Equal(t, 1, st.probeRows)
+		}
+	})
+}
+
+func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	t.Run("future-dated partition activity after to triggers baseline fallback", func(t *testing.T) {
+		store := openTestStore(t, nil)
+		winFrom := base.Add(-time.Hour)
+		winTo := base
+		futureDayTS := base.Add(48 * time.Hour)
+
+		ingestTransactions(t, store,
+			makeTraceTransaction("f1", "trace-1", "1", "op", "http", "ok", base.Add(-5*time.Minute), base.Add(-4*time.Minute), "api", "", "", "", nil, nil),
+			makeTraceTransaction("f2", "trace-2", "1", "op", "http", "ok", base.Add(-3*time.Minute), base.Add(-2*time.Minute), "api", "", "", "", nil, nil),
+			makeTraceTransaction("f3", "trace-1", "1", "op-future", "http", "ok", futureDayTS.Add(-time.Second), futureDayTS, "api", "", "", "", nil, nil),
+		)
+
+		page, stats, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    winFrom,
+			To:      winTo,
+			Limit:   10,
+		}, store.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.False(t, stats.usedRecentFastPath)
+		assert.GreaterOrEqual(t, stats.probeQueries, 1)
+		assert.Equal(t, 1, stats.probeRows)
+		require.Len(t, page.Traces, 2)
+		// trace-1 has future-day activity so it ranks first with futureDayTS.
+		assert.Equal(t, "trace-1", page.Traces[0].TraceID)
+		assert.Equal(t, futureDayTS, page.Traces[0].LastActivityAt)
+	})
+
+	t.Run("filtered queries stay on baseline path", func(t *testing.T) {
+		store := openTestStore(t, nil)
+		ingestTransactions(t, store,
+			makeTraceTransaction("fl1", "trace-1", "1", "GET /orders", "http.server", "internal_error", base.Add(-50*time.Millisecond), base, "api", "srv-1", "prod", "1.0", map[string]string{"k": "v"}, nil),
+		)
+
+		minZero := 0.0
+		maxThousand := 1000.0
+		filteredQueries := []model.TraceSummaryQuery{
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), Search: "orders"},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), Services: []string{"api"}},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), Environment: "prod"},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), Release: "1.0"},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), Ops: []string{"http.server"}},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), ServerID: "srv-1"},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), ErrorsOnly: true},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), MinDurationMs: &minZero},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), MaxDurationMs: &maxThousand},
+			{From: base.Add(-time.Minute), To: base.Add(time.Minute), Tags: []model.TraceTagFilter{{Key: "k", Value: "v"}}},
+		}
+		for idx, q := range filteredQueries {
+			page, stats, err := store.queryTraceSummariesWithStats(ctx, q, store.defaultTraceQueryOptions())
+			require.NoError(t, err, "case=%d", idx)
+			assert.False(t, stats.usedRecentFastPath, "case=%d", idx)
+			assert.Equal(t, 0, stats.probeQueries, "case=%d", idx)
+			require.Len(t, page.Traces, 1, "case=%d", idx)
+		}
+	})
+
+	t.Run("legacy and pre-528 read-only partitions fall back safely without mutating and archives work", func(t *testing.T) {
+		legacyStore := openTestStore(t, nil)
+		legacyDay := "2026-12-06"
+		legacyBase := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+		legacyPath := legacyStore.partitionPath(legacyDay)
+
+		// Create a pre-528 partition that has idx_tx_ts ONLY (no idx_tx_proj_ts).
+		db, err := openWriterDB(legacyPath)
+		require.NoError(t, err)
+		_, err = db.Exec(partitionSchemaSQL)
+		require.NoError(t, err)
+		_, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_tx_ts ON transactions(ts_ns DESC, trace_id ASC) WHERE trace_id != '';`)
+		require.NoError(t, err)
+		for idx := range 5 {
+			ts := legacyBase.Add(time.Duration(idx+1) * time.Second)
+			_, execErr := db.Exec(`
+				INSERT INTO transactions (
+					event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
+					service, server_id, environment, release, span_count, tags_json, payload_zstd,
+					summary_version, start_ns, error_count, services_json
+				) VALUES (?, ?, 'sp', ?, '1', 'GET /leg', 'http.server', 'ok', 10.0, 'api', 's1', 'prod', '1.0', 1, '{}', X'', 1, ?, 0, '["api"]')
+			`, fmt.Sprintf("pre-%d", idx), fmt.Sprintf("trace-pre-%d", idx), ts.UnixNano(), ts.Add(-10*time.Millisecond).UnixNano())
+			require.NoError(t, execErr)
+		}
+		require.NoError(t, db.Close())
+
+		// All-project query has idx_tx_ts -> uses fast path.
+		allPage, allStats, err := legacyStore.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			From:  legacyBase.Add(-time.Minute),
+			To:    legacyBase.Add(time.Minute),
+			Limit: 2,
+		}, legacyStore.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.True(t, allStats.usedRecentFastPath)
+		require.Len(t, allPage.Traces, 2)
+
+		// Scoped query lacks idx_tx_proj_ts -> falls back to baseline without writing partition.
+		scopedPage, scopedStats, err := legacyStore.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    legacyBase.Add(-time.Minute),
+			To:      legacyBase.Add(time.Minute),
+			Limit:   2,
+		}, legacyStore.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.False(t, scopedStats.usedRecentFastPath)
+		assert.Equal(t, 0, scopedStats.probeQueries)
+		assert.Equal(t, allPage.Traces, scopedPage.Traces)
+
+		// Open read-only archive before migration: all-project uses fast path, scoped falls back cleanly.
+		archBefore, err := OpenArchive(legacyPath)
+		require.NoError(t, err)
+		defer func() { _ = archBefore.Close() }()
+		archAll, archAllStats, err := archBefore.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			From:  legacyBase.Add(-time.Minute),
+			To:    legacyBase.Add(time.Minute),
+			Limit: 2,
+		}, archBefore.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.True(t, archAllStats.usedRecentFastPath)
+		assert.Equal(t, allPage.Traces, archAll.Traces)
+
+		archScoped, archScopedStats, err := archBefore.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    legacyBase.Add(-time.Minute),
+			To:      legacyBase.Add(time.Minute),
+			Limit:   2,
+		}, archBefore.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.False(t, archScopedStats.usedRecentFastPath)
+		assert.Equal(t, allPage.Traces, archScoped.Traces)
+		require.NoError(t, archBefore.Close())
+
+		// Idempotent migration adds idx_tx_proj_ts; after reader refresh, scoped query uses fast path and covering index.
+		require.NoError(t, legacyStore.closeReadPartition(legacyDay))
+		migDB, err := openWriterDB(legacyPath)
+		require.NoError(t, err)
+		require.NoError(t, ensureTransactionTimeIndex(ctx, migDB))
+		require.NoError(t, ensureTransactionTimeIndex(ctx, migDB))
+		querySQL, args, err := recentTraceRangeSeekSelect("1", legacyBase.Add(-time.Minute).UnixNano(), legacyBase.Add(time.Minute).UnixNano(), false).ToSql()
+		require.NoError(t, err)
+		assertOrderedCoveringPlan(t, migDB, "idx_tx_proj_ts", querySQL, args...)
+		require.NoError(t, migDB.Close())
+
+		scopedAfter, scopedAfterStats, err := legacyStore.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    legacyBase.Add(-time.Minute),
+			To:      legacyBase.Add(time.Minute),
+			Limit:   2,
+		}, legacyStore.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.True(t, scopedAfterStats.usedRecentFastPath)
+		assert.Equal(t, allPage.Traces, scopedAfter.Traces)
+	})
+
+	t.Run("previously full v2 cursor fails closed without narrowing when later activity arrives above cap", func(t *testing.T) {
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 3
+		})
+		winFrom := base.Add(-time.Minute)
+		winTo := base.Add(time.Minute)
+		seedBulkUniqueTraces(t, store, 5, base, 10*time.Second, []string{"1"})
+
+		// Page 1 succeeds with full coverage (partial=false, limit=1, 2 candidates <= cap 3).
+		page1, stats1, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project:      "1",
+			From:         winFrom,
+			To:           winTo,
+			Limit:        1,
+			AllowPartial: true,
+		}, store.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.True(t, stats1.usedRecentFastPath)
+		require.NotNil(t, page1.Coverage)
+		assert.False(t, page1.Coverage.Partial)
+		assert.Equal(t, winFrom, page1.Coverage.EffectiveFrom)
+		require.True(t, page1.HasMore)
+
+		// Now activity arrives AFTER winTo, forcing baseline fallback on page 2.
+		// Because page 1's cursor pinned effective_from == requested_from and there are 5 > 3 traces,
+		// page 2 MUST fail closed with ErrQueryBudgetExceeded instead of silently narrowing effective_from.
+		ingestTransactions(t, store,
+			makeTraceTransaction("late-1", "trace-late", "1", "op", "http", "ok", winTo.Add(time.Second), winTo.Add(2*time.Second), "api", "", "", "", nil, nil),
+		)
+
+		page2, stats2, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project:      "1",
+			From:         winFrom,
+			To:           winTo,
+			Limit:        1,
+			Cursor:       page1.NextCursor,
+			AllowPartial: true,
+		}, store.defaultTraceQueryOptions())
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, page2)
+		assert.False(t, stats2.usedRecentFastPath)
+		assert.Contains(t, err.Error(), "pinned trace cursor window")
+	})
+
+	t.Run("very large trace and legacy derivation budgets fail closed without leaking partial summaries", func(t *testing.T) {
+		// 1. Single trace with many cross-day rows exceeds MaxTraceScanRows during hydration.
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 10
+			cfg.MaxTraceScanRows = 5
+		})
+		prevDay := base.Add(-24 * time.Hour)
+		records := []model.TransactionRecord{
+			makeTraceTransaction("big-in", "trace-big", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base, "api", "", "", "", nil, nil),
+		}
+		for idx := range 6 {
+			ts := prevDay.Add(time.Duration(idx) * time.Second)
+			records = append(records, makeTraceTransaction(
+				fmt.Sprintf("big-old-%d", idx), "trace-big", "1", "op", "http", "ok", ts.Add(-10*time.Millisecond), ts, "api", "", "", "", nil, nil,
+			))
+		}
+		ingestTransactions(t, store, records...)
+
+		page, err := store.QueryTraceSummaries(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    base.Add(-time.Minute),
+			To:      base.Add(time.Minute),
+			Limit:   2,
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, page)
+		assert.Contains(t, err.Error(), "scanned transaction rows")
+
+		// 2. Legacy derivation row limit is enforced across multiple hydration batches.
+		legacyStore := openTestStore(t, nil)
+		day := base.Format(dayLayout)
+		ingestTransactions(t, legacyStore,
+			makeTraceTransaction("lr1", "trace-r1", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(1*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("lr2", "trace-r2", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(2*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("lr3", "trace-r1", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(3*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("lr4", "trace-r3", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(4*time.Second), "api", "", "", "", nil, nil),
+		)
+		// Mark all rows as legacy summary_version=0 so hydration must derive from payload_zstd.
+		wdb, err := legacyStore.getOrOpenWritePartition(day)
+		require.NoError(t, err)
+		_, err = wdb.Exec(`UPDATE transactions SET summary_version = 0`)
+		require.NoError(t, err)
+		require.NoError(t, legacyStore.closeWritePartition(day))
+		require.NoError(t, legacyStore.closeReadPartition(day))
+
+		opts := legacyStore.defaultTraceQueryOptions()
+		opts.maxLegacyRows = 2
+		legacyPage, err := legacyStore.queryTraceSummariesWithOptions(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    base.Add(-time.Minute),
+			To:      base.Add(time.Minute),
+			Limit:   2,
+		}, opts)
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, legacyPage)
+		assert.Contains(t, err.Error(), "legacy")
+	})
+
+	t.Run("conflicting hydrated rank falls back with remaining budget and never resets budget", func(t *testing.T) {
+		store := openTestStore(t, nil)
+		winFrom := base.Add(-time.Minute)
+		winTo := base.Add(time.Minute)
+		ingestTransactions(t, store,
+			makeTraceTransaction("cf1", "trace-1", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(1*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("cf2", "trace-2", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(2*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("cf3", "trace-3", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(3*time.Second), "api", "", "", "", nil, nil),
+		)
+
+		// Inject a concurrent write after winTo for trace-2 right before hydration.
+		injected := false
+		opts := store.defaultTraceQueryOptions()
+		opts.beforeHydrateBatch = func(batchIndex int) {
+			if injected || batchIndex != 0 {
+				return
+			}
+			injected = true
+			ingestTransactions(t, store,
+				makeTraceTransaction("cf-late", "trace-2", "1", "op-late", "http", "ok", winTo.Add(time.Second), winTo.Add(2*time.Second), "api", "", "", "", nil, nil),
+			)
+		}
+
+		page, stats, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    winFrom,
+			To:      winTo,
+			Limit:   2,
+		}, opts)
+		require.NoError(t, err)
+		assert.True(t, injected)
+		assert.False(t, stats.usedRecentFastPath, "conflicting hydrated rank must fall back to baseline")
+		require.Len(t, page.Traces, 2)
+		// trace-2's late transaction makes trace-2 rank #1 in the consistent baseline fallback.
+		assert.Equal(t, "trace-2", page.Traces[0].TraceID)
+		assert.Equal(t, winTo.Add(2*time.Second), page.Traces[0].LastActivityAt)
+		assert.Greater(t, stats.totalScannedRows, stats.probeQueries+stats.streamRows+stats.hydrationRows)
+
+		// Verify tight remaining budget fails instead of resetting scannedRows.
+		tightStore := openTestStore(t, nil)
+		ingestTransactions(t, tightStore,
+			makeTraceTransaction("tf1", "trace-1", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(1*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("tf2", "trace-2", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(2*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("tf3", "trace-3", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(3*time.Second), "api", "", "", "", nil, nil),
+		)
+		tightOpts := tightStore.defaultTraceQueryOptions()
+		tightOpts.maxScanRows = 8 // Enough for probe(1)+stream(3)+hydrate(4)=8, NOT enough to reset and run baseline(7 more).
+		tightInjected := false
+		tightOpts.beforeHydrateBatch = func(batchIndex int) {
+			if tightInjected || batchIndex != 0 {
+				return
+			}
+			tightInjected = true
+			ingestTransactions(t, tightStore,
+				makeTraceTransaction("tf-late", "trace-2", "1", "op-late", "http", "ok", winTo.Add(time.Second), winTo.Add(2*time.Second), "api", "", "", "", nil, nil),
+			)
+		}
+		tightPage, _, err := tightStore.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    winFrom,
+			To:      winTo,
+			Limit:   2,
+		}, tightOpts)
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Nil(t, tightPage)
+	})
+
+	t.Run("unproven cross-day order falls back to baseline", func(t *testing.T) {
+		store := openTestStore(t, nil)
+		day1 := time.Date(2026, 12, 9, 23, 0, 0, 0, time.UTC)
+		day2 := time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC)
+		ingestTransactions(t, store,
+			makeTraceTransaction("uo1", "trace-day1", "1", "op", "http", "ok", day1.Add(-10*time.Millisecond), day1, "api", "", "", "", nil, nil),
+			makeTraceTransaction("uo2", "trace-day2", "1", "op", "http", "ok", day2.Add(-10*time.Millisecond), day2, "api", "", "", "", nil, nil),
+		)
+		// Deliberately inject an out-of-day row (with day2+1m timestamp) into day1's partition DB.
+		day1Key := day1.Format(dayLayout)
+		wdb, err := store.getOrOpenWritePartition(day1Key)
+		require.NoError(t, err)
+		anomalousTS := day2.Add(time.Minute)
+		_, err = wdb.Exec(`
+			INSERT INTO transactions (
+				event_id, trace_id, span_id, ts_ns, project_id, name, op, status, duration_ms,
+				service, server_id, environment, release, span_count, tags_json, payload_zstd,
+				summary_version, start_ns, error_count, services_json
+			) VALUES ('uo-bad', 'trace-anomalous', 'sp', ?, '1', 'op', 'http', 'ok', 10.0, 'api', 's1', 'prod', '1.0', 1, '{}', X'', 1, ?, 0, '["api"]')
+		`, anomalousTS.UnixNano(), anomalousTS.Add(-10*time.Millisecond).UnixNano())
+		require.NoError(t, err)
+		require.NoError(t, store.closeWritePartition(day1Key))
+		require.NoError(t, store.closeReadPartition(day1Key))
+
+		page, stats, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project: "1",
+			From:    day1.Add(-time.Hour),
+			To:      day2.Add(time.Hour),
+			Limit:   5,
+		}, store.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.False(t, stats.usedRecentFastPath, "out-of-day timestamp must be detected as unproven order and fall back")
+		require.Len(t, page.Traces, 3)
+		assert.Equal(t, []string{"trace-anomalous", "trace-day2", "trace-day1"}, []string{
+			page.Traces[0].TraceID, page.Traces[1].TraceID, page.Traces[2].TraceID,
+		})
+	})
+
+	t.Run("pinned partial continuation stays on baseline path", func(t *testing.T) {
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxTraceMaterializedTraces = 3
+		})
+		winFrom := base.Add(-time.Minute)
+		winTo := base.Add(time.Minute)
+		ingestTransactions(t, store,
+			makeTraceTransaction("pp1", "trace-1", "1", "op", "http", "ok", base.Add(1*time.Second), base.Add(1*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("pp2", "trace-2", "1", "op", "http", "ok", base.Add(2*time.Second), base.Add(2*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("pp3", "trace-3", "1", "op", "http", "ok", base.Add(3*time.Second), base.Add(3*time.Second), "api", "", "", "", nil, nil),
+			makeTraceTransaction("pp4", "trace-4", "1", "op", "http", "ok", base.Add(4*time.Second), base.Add(4*time.Second), "api", "", "", "", nil, nil),
+		)
+
+		// Obtain a pinned partial v2 cursor via a filtered query (or construct a valid pinned partial cursor for unfiltered).
+		filter, err := normalizeTraceFilter(traceFilterInput{Project: "1", From: winFrom, To: winTo}, store.resolveProjectID, base, store.cfg.MaxQueryWindow)
+		require.NoError(t, err)
+		filterHash, err := computeTraceCursorFilterHash(filter)
+		require.NoError(t, err)
+		partialCursor, err := model.EncodeTraceCursor(model.TraceCursor{
+			Version:         model.TraceCursorVersionCoverage,
+			LastActivityNS:  base.Add(4 * time.Second).UnixNano(),
+			TraceID:         "trace-4",
+			RequestedFromNS: winFrom.UnixNano(),
+			RequestedToNS:   winTo.UnixNano(),
+			EffectiveFromNS: base.Add(1*time.Second).UnixNano() + 1,
+			FilterHash:      filterHash,
+		})
+		require.NoError(t, err)
+
+		page, stats, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+			Project:      "1",
+			From:         winFrom,
+			To:           winTo,
+			Limit:        1,
+			Cursor:       partialCursor,
+			AllowPartial: true,
+		}, store.defaultTraceQueryOptions())
+		require.NoError(t, err)
+		assert.False(t, stats.usedRecentFastPath)
+		assert.Equal(t, 0, stats.probeQueries)
+		require.NotNil(t, page.Coverage)
+		assert.True(t, page.Coverage.Partial)
+		assert.Equal(t, base.Add(1*time.Second).Add(time.Nanosecond), page.Coverage.EffectiveFrom)
+		require.Len(t, page.Traces, 1)
+		assert.Equal(t, "trace-3", page.Traces[0].TraceID)
+	})
+}
+
+func TestQueryTraceSummariesRecentDifferentialAndRandomized(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	rng := rand.New(rand.NewPCG(20260528, 123456789))
+
+	store := openTestStore(t, nil)
+	midnight := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	winFrom := midnight.Add(-6 * time.Hour)
+	winTo := midnight.Add(6 * time.Hour)
+
+	// Build a rich dataset with multi-day spans, ties, multi-tx traces, pre-from rows, empty trace IDs, and mixed projects.
+	const numTraces = 180
+	tieBucketTimestamps := []time.Time{
+		midnight.Add(-time.Nanosecond),
+		midnight,
+		midnight.Add(5 * time.Minute),
+		midnight.Add(-2 * time.Hour),
+	}
+
+	var records []model.TransactionRecord
+	eventSeq := 0
+	for traceIdx := range numTraces {
+		traceID := fmt.Sprintf("rand-trace-%04d", traceIdx)
+		projectID := "1"
+		if traceIdx%3 == 0 {
+			projectID = "2"
+		}
+		txCount := 1 + rng.IntN(5)
+		for txNum := range txCount {
+			eventSeq++
+			var end time.Time
+			switch {
+			case txNum == 0 && traceIdx%11 == 0:
+				// Activity before winFrom on the earlier day.
+				end = winFrom.Add(-time.Duration(1+rng.IntN(3600)) * time.Second)
+			case rng.IntN(4) == 0:
+				// Shared tie timestamp.
+				end = tieBucketTimestamps[rng.IntN(len(tieBucketTimestamps))]
+			default:
+				offset := time.Duration(rng.Int64N(int64(winTo.Sub(winFrom))))
+				end = winFrom.Add(offset)
+			}
+			dur := time.Duration(1+rng.IntN(500)) * time.Millisecond
+			status := "ok"
+			if rng.IntN(7) == 0 {
+				status = "internal_error"
+			}
+			svc := fmt.Sprintf("svc-%d", rng.IntN(4))
+			records = append(records, makeTraceTransaction(
+				fmt.Sprintf("re-%06d", eventSeq),
+				traceID,
+				projectID,
+				fmt.Sprintf("OP %d/%d", traceIdx, txNum),
+				"http.server",
+				status,
+				end.Add(-dur),
+				end,
+				svc,
+				fmt.Sprintf("srv-%d", rng.IntN(3)),
+				"prod",
+				"1.0",
+				nil,
+				nil,
+			))
+		}
+		// Occasionally reuse the same trace_id in the other project.
+		if traceIdx%19 == 0 {
+			eventSeq++
+			otherProj := "2"
+			if projectID == "2" {
+				otherProj = "1"
+			}
+			end := winFrom.Add(time.Duration(rng.Int64N(int64(winTo.Sub(winFrom)))))
+			records = append(records, makeTraceTransaction(
+				fmt.Sprintf("re-%06d", eventSeq),
+				traceID,
+				otherProj,
+				"OTHER-PROJ",
+				"rpc",
+				"ok",
+				end.Add(-10*time.Millisecond),
+				end,
+				"other-svc",
+				"srv-9",
+				"prod",
+				"1.0",
+				nil,
+				nil,
+			))
+		}
+	}
+	// Add empty trace_id noise inside and after the window.
+	for i := range 5 {
+		eventSeq++
+		ts := winTo.Add(time.Duration(i+1) * time.Second)
+		records = append(records, makeTraceTransaction(
+			fmt.Sprintf("re-%06d", eventSeq), "", "1", "empty-trace", "http", "ok", ts.Add(-time.Millisecond), ts, "api", "", "", "", nil, nil,
+		))
+	}
+	ingestTransactions(t, store, records...)
+
+	refOpts := traceQueryOptions{
+		maxScanRows:           1_000_000,
+		maxMaterializedTraces: 1_000_000,
+		maxLegacyRows:         defaultMaxLegacyTraceDerivationRows,
+		maxLegacyPayloadBytes: defaultMaxLegacyTraceDerivationBytes,
+		disableRecentFastPath: true,
+	}
+	defaultOpts := store.defaultTraceQueryOptions()
+
+	pageSizes := []int{1, 2, 3, 7, 13, 50}
+	for _, project := range []string{"", "1", "2"} {
+		refAll, _ := collectAllTracePagesWithOptions(t, ctx, store, model.TraceSummaryQuery{
+			Project: project,
+			From:    winFrom,
+			To:      winTo,
+			Limit:   MaxTraceSummaryLimit,
+		}, refOpts)
+		require.NotEmpty(t, refAll, "project=%q", project)
+
+		for _, limit := range pageSizes {
+			for _, allowPartial := range []bool{false, true} {
+				q := model.TraceSummaryQuery{
+					Project:      project,
+					From:         winFrom,
+					To:           winTo,
+					Limit:        limit,
+					AllowPartial: allowPartial,
+				}
+				got, statsList := collectAllTracePagesWithOptions(t, ctx, store, q, defaultOpts)
+				require.Equal(t, refAll, got, "project=%q limit=%d allowPartial=%t", project, limit, allowPartial)
+				for pageIdx, st := range statsList {
+					assert.True(t, st.usedRecentFastPath, "project=%q limit=%d allowPartial=%t page=%d", project, limit, allowPartial, pageIdx)
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkTraceRecentPage(b *testing.B) {
+	ctx := context.Background()
+	winStart := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	winEnd := winStart.Add(24 * time.Hour)
+
+	for _, size := range []struct {
+		name  string
+		count int
+	}{
+		{name: "1k", count: 1_000},
+		{name: "10k", count: 10_000},
+		{name: "100k", count: 100_000},
+	} {
+		b.Run(size.name, func(b *testing.B) {
+			store, _ := openBenchStore(b, 7, false, time.Second)
+			seedBulkUniqueTraces(b, store, size.count, winStart, 24*time.Hour-time.Millisecond, []string{"1", "2"})
+
+			defaultOpts := store.defaultTraceQueryOptions()
+			baselineOpts := traceQueryOptions{
+				maxScanRows:           size.count*4 + 1000,
+				maxMaterializedTraces: size.count + 1000,
+				maxLegacyRows:         defaultMaxLegacyTraceDerivationRows,
+				maxLegacyPayloadBytes: defaultMaxLegacyTraceDerivationBytes,
+				disableRecentFastPath: true,
+			}
+
+			// Warm up page 1 to obtain a valid page-2 cursor for the page 2 benchmark.
+			warmPage1, _, err := store.queryTraceSummariesWithStats(ctx, model.TraceSummaryQuery{
+				From:  winStart,
+				To:    winEnd,
+				Limit: 50,
+			}, defaultOpts)
+			require.NoError(b, err)
+			require.True(b, warmPage1.HasMore)
+			page2Cursor := warmPage1.NextCursor
+
+			runBench := func(b *testing.B, query model.TraceSummaryQuery, opts traceQueryOptions) {
+				b.Helper()
+				b.ReportAllocs()
+				var (
+					totalRows       int64
+					totalCandidates int64
+				)
+				b.ResetTimer()
+				for range b.N {
+					page, stats, queryErr := store.queryTraceSummariesWithStats(ctx, query, opts)
+					if queryErr != nil {
+						b.Fatalf("query failed: %v", queryErr)
+					}
+					if len(page.Traces) != 50 {
+						b.Fatalf("expected 50 traces, got %d", len(page.Traces))
+					}
+					totalRows += int64(stats.totalScannedRows)
+					totalCandidates += int64(stats.candidatesExamined)
+				}
+				b.StopTimer()
+				b.ReportMetric(float64(totalRows)/float64(b.N), "rows/op")
+				b.ReportMetric(float64(totalCandidates)/float64(b.N), "candidates/op")
+			}
+
+			b.Run("recent_page1", func(b *testing.B) {
+				runBench(b, model.TraceSummaryQuery{
+					From:  winStart,
+					To:    winEnd,
+					Limit: 50,
+				}, defaultOpts)
+			})
+			b.Run("recent_page2", func(b *testing.B) {
+				runBench(b, model.TraceSummaryQuery{
+					From:   winStart,
+					To:     winEnd,
+					Limit:  50,
+					Cursor: page2Cursor,
+				}, defaultOpts)
+			})
+			b.Run("recent_scoped_page1", func(b *testing.B) {
+				runBench(b, model.TraceSummaryQuery{
+					Project: "1",
+					From:    winStart,
+					To:      winEnd,
+					Limit:   50,
+				}, defaultOpts)
+			})
+			b.Run("exhaustive_baseline", func(b *testing.B) {
+				runBench(b, model.TraceSummaryQuery{
+					From:  winStart,
+					To:    winEnd,
+					Limit: 50,
+				}, baselineOpts)
+			})
+		})
+	}
 }

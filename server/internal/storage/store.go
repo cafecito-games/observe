@@ -63,14 +63,16 @@ type readPartitionOpenCall struct {
 }
 
 type readPartitionHandle struct {
-	mu                        sync.RWMutex
-	day                       string
-	path                      string
-	db                        *sql.DB
-	hasSymbolicationCols      bool
-	hasTransactionSummaryCols bool
-	lastUsed                  int64
-	closed                    bool
+	mu                         sync.RWMutex
+	day                        string
+	path                       string
+	db                         *sql.DB
+	hasSymbolicationCols       bool
+	hasTransactionSummaryCols  bool
+	hasTxTimeOrderIndex        bool
+	hasTxProjectTimeOrderIndex bool
+	lastUsed                   int64
+	closed                     bool
 }
 
 func (h *readPartitionHandle) close() error {
@@ -499,15 +501,25 @@ func OpenArchive(path string) (*Store, error) {
 		}
 		return nil, fmt.Errorf("inspect archive sqlite %q: %w", path, err)
 	}
+	hasTxTimeOrderIndex, hasTxProjectTimeOrderIndex, err := partitionTransactionOrderIndexes(readDB)
+	if err != nil {
+		_ = readDB.Close()
+		if tempCleanup != "" {
+			_ = os.Remove(tempCleanup)
+		}
+		return nil, fmt.Errorf("inspect archive sqlite %q indexes: %w", path, err)
+	}
 
 	day := inferArchiveDay(path)
 	handle := &readPartitionHandle{
-		day:                       day,
-		path:                      dbPath,
-		db:                        readDB,
-		hasSymbolicationCols:      hasSymbolicationCols,
-		hasTransactionSummaryCols: partitionHasTransactionSummaryColumns(readDB),
-		lastUsed:                  1,
+		day:                        day,
+		path:                       dbPath,
+		db:                         readDB,
+		hasSymbolicationCols:       hasSymbolicationCols,
+		hasTransactionSummaryCols:  partitionHasTransactionSummaryColumns(readDB),
+		hasTxTimeOrderIndex:        hasTxTimeOrderIndex,
+		hasTxProjectTimeOrderIndex: hasTxProjectTimeOrderIndex,
+		lastUsed:                   1,
 	}
 
 	store := &Store{
@@ -967,13 +979,20 @@ func openAndProbeReadPartition(day, path string) (*readPartitionHandle, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("inspect partition %q events schema: %w", day, err)
 	}
+	hasTxTimeOrderIndex, hasTxProjectTimeOrderIndex, err := partitionTransactionOrderIndexes(db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("inspect partition %q transactions indexes: %w", day, err)
+	}
 
 	return &readPartitionHandle{
-		day:                       day,
-		path:                      path,
-		db:                        db,
-		hasSymbolicationCols:      hasSymbolicationCols,
-		hasTransactionSummaryCols: partitionHasTransactionSummaryColumns(db),
+		day:                        day,
+		path:                       path,
+		db:                         db,
+		hasSymbolicationCols:       hasSymbolicationCols,
+		hasTransactionSummaryCols:  partitionHasTransactionSummaryColumns(db),
+		hasTxTimeOrderIndex:        hasTxTimeOrderIndex,
+		hasTxProjectTimeOrderIndex: hasTxProjectTimeOrderIndex,
 	}, nil
 }
 
@@ -1040,8 +1059,12 @@ func (s *Store) partitionDaysInRange(from, to time.Time) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.archiveMode || (from.IsZero() && to.IsZero()) {
-		return allDays, nil
+	return filterPartitionDaysInRange(allDays, s.archiveMode, from, to), nil
+}
+
+func filterPartitionDaysInRange(allDays []string, archiveMode bool, from, to time.Time) []string {
+	if archiveMode || (from.IsZero() && to.IsZero()) {
+		return allDays
 	}
 
 	var fromDay, toDay string
@@ -1062,7 +1085,7 @@ func (s *Store) partitionDaysInRange(from, to time.Time) ([]string, error) {
 		}
 		filtered = append(filtered, day)
 	}
-	return filtered, nil
+	return filtered
 }
 
 // preloadSeriesCache fills both series caches from meta.db in one scan: the
