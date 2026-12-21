@@ -1,6 +1,6 @@
-# Native Symbolication — iOS and Android Debug Files
+# Native Symbolication — iOS, Android and MinGW Windows Debug Files
 
-**Status:** Design approved, not yet implemented
+**Status:** Design approved, extended for MinGW PE symbol files
 **Date:** 2026-12-08
 **Scope:** new `symbolic/` module, `server/internal/protocol`, `server/internal/symbolicate`,
 `server/internal/difstore`, `server/internal/storage`, `server/internal/archive`,
@@ -33,7 +33,8 @@ prerequisite for fixing that: grouping can only work if the fingerprint sees rea
 ### Goals
 
 - Native crashes from the iOS and Android Godot exports arrive with resolved function, file, line
-  and inline frames.
+  and inline frames. The symbol library also indexes AMD64 MinGW Windows images for clients
+  that send pre-unwound frames and image metadata (§5.3).
 - Those resolved frames feed `ComputeFingerprint`, so distinct native bugs occupy distinct issue
   groups and the same bug keeps its group across releases.
 - Debug files are uploaded from CI or a workstation with a first-party `observe` command.
@@ -55,8 +56,8 @@ prerequisite for fixing that: grouping can only work if the fingerprint sees rea
   `libsentry.android.*.so` (sentry-native, which also unwinds on-device). Both send ordinary
   `event` items with pre-unwound frames and `debug_meta.images`. No minidump parser, stack
   scanner, CFI unwinder or PDB reader is needed for the supported platforms.
-- **Windows, macOS and Linux desktop clients.** Those exports do produce minidumps and are out of
-  scope. Nothing here precludes adding them; everything here assumes they are absent.
+- **Other desktop formats.** macOS and Linux desktop exports, Windows system symbols, MSVC/PDB,
+  32-bit and ARM PE images remain out of scope. MinGW PE support requires no minidump parsing.
 - **Proguard / R8 deobfuscation.** No `minifyEnabled` or proguard configuration exists anywhere in
   `uzir/client/`, so the Godot Android shell's Java frames are not obfuscated.
 - **Apple and Android system symbols.** Sentry resolves these from hosted symbol servers. Frames
@@ -80,7 +81,7 @@ workstation and uploads a derived index; the original never reaches the server.
 CI runner / workstation                           observe-server ($5 VM)
 ───────────────────────────────────────           ────────────────────────────────
 observe difs upload <dSYM>
-  parse Mach-O/ELF + DWARF
+  parse Mach-O/ELF/PE + DWARF
   build symcache (inline-aware)
   demangle, deduplicate strings
   POST symcache + metadata          ─────────►    store symcache, insert debug_files row
@@ -110,6 +111,7 @@ symbolic/
   symcache/      format, reader, writer      (no DWARF, no I/O policy)
   machodwarf/    dSYM → symcache             (debug/macho + debug/dwarf)
   elfdwarf/      .so.debug → symcache        (debug/elf + debug/dwarf)
+  pedwarf/       MinGW DLL/EXE + DWARF      (debug/pe + debug/dwarf)
   demangle/      Itanium C++ demangling
 ```
 
@@ -259,7 +261,24 @@ matches nothing, silently; it must be verified against a real `sentry-native` ev
 The stripped `.so` plus separate `.so.debug` pairing that `uzir/client/.gpm-state.toml` already
 produces must be accepted as a unit, since both carry the same build ID.
 
-### 5.3 Inline expansion
+### 5.3 PE (Windows AMD64 MinGW)
+
+A full `.dll` or `.exe` and a stripped image with its `<image>.debug` sibling each yield one
+target. MinGW `objcopy --only-keep-debug` produces another PE32+ file. Check both `MZ` and
+`PE\0\0`, then read the CodeView record through the debug directory. Require a nonzero RSDS
+GUID. Its first three fields are little-endian and its final eight bytes stay in order. The
+[SDK probe](https://github.com/cafecito-games/observe-sdk-godot/issues/53) observed
+`6fa1c193 e714 15c9 0fe1a57c06313b3d` as `93c1a16f-14e7-c915-0fe1-a57c06313b3d`. The age
+and PDB path do not participate in identity.
+
+Resolve each file's RVAs and raw offsets independently. A pair must agree on GUID,
+architecture and preferred image base. File offsets and `SizeOfImage` can change during
+stripping. Reject ambiguous companions, invalid records and missing DWARF with a file error.
+Use `debug/pe` to resolve long COFF section names and read the MinGW DWARF. Pass the absolute
+addresses and `OptionalHeader64.ImageBase` to `dwarfbuild`, which subtracts the base once.
+The existing symcache layout records kind `pe` (3) and architecture `amd64`.
+
+### 5.4 Inline expansion
 
 Per compile unit: iterate DIEs, recording `DW_TAG_subprogram` entries with `DW_AT_low_pc`. For each
 nested `DW_TAG_inlined_subroutine`, follow `DW_AT_abstract_origin` for the name (and
@@ -455,12 +474,12 @@ Layered to match the module split.
 **`symbolic/`** — the real correctness tests, needing no server:
 
 - Golden-file tests over small fixture binaries compiled with known inlining, asserting exact
-  function, file, line and inline chain per address, for both Mach-O and ELF.
+  function, file, line and inline chain per address, for Mach-O, ELF and PE.
 - A dedicated return-address-adjustment case (§6.3): an address immediately following a call must
   resolve to the call, not the following statement.
 - Build-ID and `LC_UUID` extraction, including ELF byte order (§5.2).
 - Symcache round-trip and format-version rejection.
-- Split `.so` + `.so.debug` pairing.
+- Split ELF and PE pairing, including mismatched IDs and invalid PE directory offsets.
 
 **`server/internal/symbolicate/`** — table tests over synthetic events plus hand-built symcaches,
 asserting resolved output and `symbolication_status` on every degradation path in §3.1, including
@@ -493,8 +512,8 @@ is where they are most valuable.
 - **`sentry-cli` protocol compatibility.** Implementing chunked upload plus assemble would let
   `@sentry/vite-plugin`, `sentry-fastlane-plugin` and `sentry-android-gradle-plugin` work
   unmodified. It is a second front door onto the same store, addable without changing the engine.
-- **Desktop minidumps.** Windows, macOS and Linux exports need a minidump parser and a stackwalker
-  — a far larger project than this one, and the reason §1 scopes it out.
+- **Desktop minidumps.** Clients that send minidumps would need a parser and stackwalker.
+  MinGW symbol files serve clients that already supply the frames.
 - **System symbol sources.** See §7.3 before adding.
 
 ---

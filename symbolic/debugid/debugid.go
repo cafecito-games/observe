@@ -100,24 +100,32 @@ func FromELFBuildID(buildID []byte) ([ByteLen]byte, string, error) {
 		return raw, "", fmt.Errorf("%w: got %d bytes, need at least %d", ErrBuildIDTooShort, len(buildID), ByteLen)
 	}
 
+	raw, formatted := FromWindowsGUID([ByteLen]byte(buildID))
+	return raw, formatted, nil
+}
+
+// FromWindowsGUID converts the mixed-endian bytes of a Windows GUID to
+// canonical UUID order. The CodeView age is separate from this identifier.
+func FromWindowsGUID(guid [ByteLen]byte) ([ByteLen]byte, string) {
+	var raw [ByteLen]byte
 	// Field 1: 4-byte little-endian -> big-endian UUID bytes [0:4].
-	raw[0] = buildID[3]
-	raw[1] = buildID[2]
-	raw[2] = buildID[1]
-	raw[3] = buildID[0]
+	raw[0] = guid[3]
+	raw[1] = guid[2]
+	raw[2] = guid[1]
+	raw[3] = guid[0]
 
 	// Field 2: 2-byte little-endian -> big-endian UUID bytes [4:6].
-	raw[4] = buildID[5]
-	raw[5] = buildID[4]
+	raw[4] = guid[5]
+	raw[5] = guid[4]
 
 	// Field 3: 2-byte little-endian -> big-endian UUID bytes [6:8].
-	raw[6] = buildID[7]
-	raw[7] = buildID[6]
+	raw[6] = guid[7]
+	raw[7] = guid[6]
 
 	// Field 4: 8-byte big-endian -> UUID bytes [8:16].
-	copy(raw[8:16], buildID[8:16])
+	copy(raw[8:16], guid[8:16])
 
-	return raw, Format(raw), nil
+	return raw, Format(raw)
 }
 
 // FormatCodeID formats raw code identifier bytes (such as a full ELF GNU build

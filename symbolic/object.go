@@ -6,15 +6,18 @@ package symbolic
 import (
 	"debug/dwarf"
 	"io"
+	"path/filepath"
+	"strings"
 
 	"github.com/cafecito-games/observe/symbolic/debugid"
 	"github.com/cafecito-games/observe/symbolic/dwarfbuild"
 	"github.com/cafecito-games/observe/symbolic/elfdwarf"
 	"github.com/cafecito-games/observe/symbolic/machodwarf"
+	"github.com/cafecito-games/observe/symbolic/pedwarf"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
-// Object represents a validated Mach-O or ELF debug object ready for
+// Object represents a validated Mach-O, ELF or PE debug object ready for
 // symcache construction via dwarfbuild.Build.
 type Object struct {
 	DebugID       string
@@ -81,5 +84,19 @@ func fromELF(obj *elfdwarf.Object) *Object {
 		CompanionPath: obj.CompanionPath,
 		DWARF:         obj.DWARF,
 		closer:        obj,
+	}
+}
+
+func fromPE(obj *pedwarf.Object, target Target) *Object {
+	return &Object{
+		DebugID:       obj.DebugID,
+		DebugIDBytes:  obj.DebugIDBytes,
+		Arch:          symcache.ArchAMD64,
+		ObjectKind:    symcache.ObjectKindPE,
+		ObjectName:    strings.TrimSuffix(filepath.Base(target.Path), ".debug"),
+		ImageBase:     obj.ImageBase,
+		OriginalPath:  target.Path,
+		CompanionPath: target.CompanionPath,
+		DWARF:         obj.DWARF,
 	}
 }
