@@ -19,6 +19,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/storage"
+	"github.com/cafecito-games/observe/symbolic/debugid"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
@@ -200,36 +201,10 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 		return nil, fmt.Errorf("%w: %v", ErrInvalidSymcache, openErr)
 	}
 
-	headerDebugID := formatDebugID(reader.DebugID())
-	if req.DebugID != headerDebugID {
-		return nil, fmt.Errorf(
-			"%w: request debug_id %q disagrees with symcache header debug_id %q",
-			ErrDebugIDMismatch, req.DebugID, headerDebugID,
-		)
+	if err := validateCacheIdentity(reader, req.DebugID, req.ObjectKind, req.Arch); err != nil {
+		return nil, err
 	}
-
-	if reader.ObjectKind() == symcache.ObjectKindUnknown {
-		return nil, fmt.Errorf("%w: symcache header object_kind is unknown", ErrInvalidSymcache)
-	}
-	if reader.Arch() == symcache.ArchUnknown {
-		return nil, fmt.Errorf("%w: symcache header arch is unknown", ErrInvalidSymcache)
-	}
-
-	headerObjectKind := reader.ObjectKind().String()
-	if req.ObjectKind != "" && req.ObjectKind != headerObjectKind {
-		return nil, fmt.Errorf(
-			"%w: request object_kind %q disagrees with symcache header object_kind %q",
-			ErrInvalidRequest, req.ObjectKind, headerObjectKind,
-		)
-	}
-
-	headerArch := reader.Arch().String()
-	if req.Arch != "" && req.Arch != headerArch {
-		return nil, fmt.Errorf(
-			"%w: request arch %q disagrees with symcache header arch %q",
-			ErrInvalidRequest, req.Arch, headerArch,
-		)
-	}
+	headerDebugID := req.DebugID
 
 	if syncErr := tmpFile.Sync(); syncErr != nil {
 		return nil, fmt.Errorf("sync staging symcache: %w", syncErr)
@@ -312,8 +287,8 @@ func (s *Store) Put(ctx context.Context, req PutRequest, body io.Reader) (*PutRe
 			DebugID:         headerDebugID,
 			ProjectID:       req.ProjectID,
 			CodeID:          req.CodeID,
-			ObjectKind:      headerObjectKind,
-			Arch:            headerArch,
+			ObjectKind:      reader.ObjectKind().String(),
+			Arch:            cacheArch(reader),
 			ObjectName:      req.ObjectName,
 			Release:         req.Release,
 			OriginalSize:    req.OriginalSize,
@@ -432,6 +407,13 @@ func (s *Store) Open(ctx context.Context, debugID string) (*OpenedSymcache, erro
 		return nil, fmt.Errorf("validate symcache %q: %w", record.SymcacheRelPath, err)
 	}
 
+	// Also check the stored header before exposing it to the writer. Older
+	// servers could index an unrecognized numeric kind.
+	if err := validateCacheIdentity(reader, debugID, record.ObjectKind, record.Arch); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("validate symcache %q: %w", record.SymcacheRelPath, err)
+	}
+
 	return &OpenedSymcache{
 		Meta:   *record,
 		Reader: reader,
@@ -474,14 +456,38 @@ func symcacheRelPath(debugID string, formatVersion int) string {
 	return filepath.ToSlash(filepath.Join("symcaches", shard, fmt.Sprintf("%s.v%d.symc", debugID, formatVersion)))
 }
 
-func formatDebugID(raw [16]byte) string {
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		raw[0:4],
-		raw[4:6],
-		raw[6:8],
-		raw[8:10],
-		raw[10:16],
-	)
+func cacheArch(reader *symcache.Reader) string {
+	if reader.ObjectKind() == symcache.ObjectKindPE && reader.Arch() == symcache.ArchAMD64 {
+		return "x86_64"
+	}
+	return reader.Arch().String()
+}
+
+func validateCacheIdentity(reader *symcache.Reader, debugID, kind, arch string) error {
+	headerID := debugid.Format(reader.DebugID())
+	if debugID != headerID {
+		return fmt.Errorf("%w: request debug_id %q disagrees with symcache header debug_id %q", ErrDebugIDMismatch, debugID, headerID)
+	}
+
+	headerKind := reader.ObjectKind().String()
+	if _, ok := symcache.ParseObjectKind(headerKind); !ok {
+		return fmt.Errorf("%w: unsupported symcache object_kind %q", ErrInvalidSymcache, headerKind)
+	}
+	if _, ok := symcache.ParseArch(reader.Arch().String()); !ok {
+		return fmt.Errorf("%w: unsupported symcache arch %q", ErrInvalidSymcache, reader.Arch())
+	}
+	if reader.ObjectKind() == symcache.ObjectKindPE {
+		if reader.Arch() != symcache.ArchAMD64 || reader.DebugID() == ([debugid.ByteLen]byte{}) {
+			return fmt.Errorf("%w: PE requires x86_64 and a nonzero debug_id", ErrInvalidSymcache)
+		}
+	}
+	if kind != "" && kind != headerKind {
+		return fmt.Errorf("%w: request object_kind %q disagrees with symcache header object_kind %q", ErrInvalidRequest, kind, headerKind)
+	}
+	if arch != "" && arch != cacheArch(reader) && arch != reader.Arch().String() {
+		return fmt.Errorf("%w: request arch %q disagrees with symcache header arch %q", ErrInvalidRequest, arch, cacheArch(reader))
+	}
+	return nil
 }
 
 func validatePutRequest(req PutRequest) error {

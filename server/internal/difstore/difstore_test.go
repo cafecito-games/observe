@@ -21,6 +21,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/storage"
+	"github.com/cafecito-games/observe/symbolic/debugid"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
@@ -99,7 +100,7 @@ func TestDifstorePutOpenIdempotentAndConflict(t *testing.T) {
 	ds := New(backing, WithClock(func() time.Time { return fixedTime }))
 
 	debugIDBytes := [16]byte{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}
-	debugID := formatDebugID(debugIDBytes)
+	debugID := debugid.Format(debugIDBytes)
 	payload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO)
 
 	req := PutRequest{
@@ -218,7 +219,7 @@ func TestDifstoreValidationErrorsAndSizeLimit(t *testing.T) {
 	ctx := context.Background()
 
 	debugIDBytes := [16]byte{0xaa, 0xbb, 0xcc, 0xdd, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c}
-	debugID := formatDebugID(debugIDBytes)
+	debugID := debugid.Format(debugIDBytes)
 	validPayload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindELF)
 
 	baseReq := PutRequest{
@@ -270,7 +271,7 @@ func TestDifstoreAtomicRollbackOnDBFailure(t *testing.T) {
 	ctx := context.Background()
 
 	debugIDBytes := [16]byte{0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc}
-	debugID := formatDebugID(debugIDBytes)
+	debugID := debugid.Format(debugIDBytes)
 	payload := buildValidSymcacheBytes(t, debugIDBytes, symcache.ArchAMD64, symcache.ObjectKindELF)
 
 	_, err := ds.Put(ctx, PutRequest{
@@ -297,7 +298,7 @@ func TestDifstoreAtomicReplaceOlderSymcacheVersion(t *testing.T) {
 	ctx := context.Background()
 
 	debugIDBytes := [16]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10}
-	debugID := formatDebugID(debugIDBytes)
+	debugID := debugid.Format(debugIDBytes)
 	sha := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 
 	// Seed an older symcache_version (0) row and file directly in storage.
@@ -390,7 +391,7 @@ func TestDifstoreConcurrentPutAndPrunePreservesCommittedFiles(t *testing.T) {
 		var rawID [16]byte
 		rawID[0] = byte(index + 1)
 		rawID[15] = byte(index + 1)
-		debugID := formatDebugID(rawID)
+		debugID := debugid.Format(rawID)
 		debugIDs[index] = debugID
 		payload := buildValidSymcacheBytes(t, rawID, symcache.ArchARM64, symcache.ObjectKindMachO)
 
@@ -440,7 +441,7 @@ func TestDifstoreVersionDowngradeRejectedRegardlessOfOriginalSHA256(t *testing.T
 	ctx := context.Background()
 
 	debugIDBytes := [16]byte{0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30}
-	debugID := formatDebugID(debugIDBytes)
+	debugID := debugid.Format(debugIDBytes)
 	newerVersion := int(symcache.FormatVersion) + 1
 	newerRel := symcacheRelPath(debugID, newerVersion)
 	newerFull := filepath.Join(backing.DataDir(), filepath.FromSlash(newerRel))
@@ -478,7 +479,7 @@ func TestDifstoreAtomicRollbackRestoresPreviousFileOnReplaceDBFailure(t *testing
 	ctx := context.Background()
 
 	debugIDBytes := [16]byte{0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40}
-	debugID := formatDebugID(debugIDBytes)
+	debugID := debugid.Format(debugIDBytes)
 	initialPayload := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::Initial()", 10)
 	updatedPayload := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::Updated()", 20)
 
@@ -521,7 +522,7 @@ func TestDifstoreConcurrentPutSameDebugIDWithDifferentOriginalSHA256(t *testing.
 	ctx := context.Background()
 
 	debugIDBytes := [16]byte{0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50}
-	debugID := formatDebugID(debugIDBytes)
+	debugID := debugid.Format(debugIDBytes)
 	payloadA := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::VariantA()", 11)
 	payloadB := buildValidSymcacheBytesWithFunc(t, debugIDBytes, symcache.ArchARM64, symcache.ObjectKindMachO, "uzir::VariantB()", 22)
 
@@ -567,4 +568,69 @@ func TestDifstoreConcurrentPutSameDebugIDWithDifferentOriginalSHA256(t *testing.
 	require.Len(t, frames, 1)
 	assert.Contains(t, []string{"uzir::VariantA()", "uzir::VariantB()"}, frames[0].Function)
 	require.NoError(t, opened.Close())
+}
+
+func TestDifstoreCacheIdentity(t *testing.T) {
+	id := [16]byte{0x93, 0xc1, 0xa1, 0x6f, 0x14, 0xe7, 0xc9, 0x15, 0x0f, 0xe1, 0xa5, 0x7c, 0x06, 0x31, 0x3b, 0x3d}
+	for _, tc := range []struct {
+		name                     string
+		kind                     symcache.ObjectKind
+		arch                     symcache.Arch
+		requestKind, requestArch string
+		want                     error
+	}{
+		{"macho", symcache.ObjectKindMachO, symcache.ArchARM64, "macho", "arm64", nil},
+		{"elf", symcache.ObjectKindELF, symcache.ArchAMD64, "elf", "amd64", nil},
+		{"pe", symcache.ObjectKindPE, symcache.ArchAMD64, "pe", "x86_64", nil},
+		{"pe inferred", symcache.ObjectKindPE, symcache.ArchAMD64, "", "", nil},
+		{"pe alias", symcache.ObjectKindPE, symcache.ArchAMD64, "pe", "amd64", nil},
+		{"missing kind", symcache.ObjectKindUnknown, symcache.ArchAMD64, "", "", ErrInvalidSymcache},
+		{"unsupported kind", 255, symcache.ArchAMD64, "", "", ErrInvalidSymcache},
+		{"missing arch", symcache.ObjectKindPE, symcache.ArchUnknown, "", "", ErrInvalidSymcache},
+		{"unsupported arch", symcache.ObjectKindELF, 65535, "", "", ErrInvalidSymcache},
+		{"pe arm64", symcache.ObjectKindPE, symcache.ArchARM64, "", "", ErrInvalidSymcache},
+		{"pe arm", symcache.ObjectKindPE, symcache.ArchARM, "", "", ErrInvalidSymcache},
+		{"pe x86", symcache.ObjectKindPE, symcache.ArchX86, "", "", ErrInvalidSymcache},
+		{"wrong kind", symcache.ObjectKindPE, symcache.ArchAMD64, "elf", "", ErrInvalidRequest},
+		{"wrong arch", symcache.ObjectKindPE, symcache.ArchAMD64, "pe", "x86", ErrInvalidRequest},
+		{"zero GUID", symcache.ObjectKindPE, symcache.ArchAMD64, "", "", ErrInvalidSymcache},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rawID := id
+			if tc.name == "zero GUID" {
+				rawID = [16]byte{}
+			}
+			backing := openBackingStore(t)
+			ds := New(backing)
+			req := PutRequest{
+				ProjectID: "1", DebugID: debugid.Format(rawID), ObjectName: "game",
+				ObjectKind: tc.requestKind, Arch: tc.requestArch,
+				OriginalSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			}
+			payload := buildValidSymcacheBytes(t, rawID, tc.arch, tc.kind)
+			result, err := ds.Put(t.Context(), req, bytes.NewReader(payload))
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				_, err = ds.GetMetadata(t.Context(), req.DebugID)
+				require.ErrorIs(t, err, ErrNotFound)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.kind.String(), result.DebugFile.ObjectKind)
+			if tc.kind == symcache.ObjectKindPE {
+				assert.Equal(t, "x86_64", result.DebugFile.Arch)
+			} else {
+				assert.Equal(t, tc.arch.String(), result.DebugFile.Arch)
+			}
+			// Never resolve from a valid cache filed under a different identity.
+			fullPath := filepath.Join(backing.DataDir(), result.DebugFile.SymcacheRelPath)
+			payload[12] ^= 1 // first byte of the header UUID
+			require.NoError(t, os.WriteFile(fullPath, payload, 0o600))
+			opened, err := ds.Open(t.Context(), req.DebugID)
+			if opened != nil {
+				require.NoError(t, opened.Close())
+			}
+			require.ErrorIs(t, err, ErrDebugIDMismatch)
+		})
+	}
 }

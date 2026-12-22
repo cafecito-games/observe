@@ -31,7 +31,7 @@
 | `observe dashboards list\|get <name>\|delete <name>` | Stored boards, the server's own copy of one, removal |
 | `observe devices list\|revoke` | Enrolled client devices |
 | `observe enroll` | Mint a single-use device enrollment code, QR, or deep link (needs the admin token) |
-| `observe difs upload\|list\|rebuild` | Native debug information files (dSYM / ELF) for symbolication |
+| `observe difs upload\|list\|rebuild` | Native debug information files for symbolication (dSYM, ELF, MinGW PE x86_64). Upload a full DLL/EXE or pass the stripped image and its `<image>.debug` sibling together. Filter with `--kind pe --arch x86_64` on `list`. |
 | `observe github` | GitHub App integration, account connection, project linking |
 | `observe configure --profile <name>` | Create or update a stored CLI connection profile |
 | `observe send metric\|log\|event\|feedback\|demo` | Send Sentry envelopes directly to `--dsn` / `OBSERVE_DSN` / `SENTRY_DSN` |

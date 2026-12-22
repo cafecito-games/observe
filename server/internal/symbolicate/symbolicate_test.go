@@ -1085,3 +1085,31 @@ func TestCorruptSymcacheOnDiskFailsClosed(t *testing.T) {
 	assert.Nil(t, ev.ResolvedExceptions)
 	assert.Len(t, ev.GroupID, 16)
 }
+
+func TestPEImageCannotReuseNonPEReader(t *testing.T) {
+	_, ds := newTestDifstore(t)
+	id := [16]byte{1}
+	cache := buildTestSymcacheBytes(t, id, func(w *symcache.Writer) {
+		fn := w.AddFunc(symcache.FuncInput{Name: "appleOnly", Parent: symcache.NoParent, CallFile: symcache.NoFile})
+		w.AddRange(symcache.RangeInput{StartAddr: 0x1000, EndAddr: 0x1100, LeafFunc: fn, File: symcache.NoFile})
+	})
+	putTestSymcache(t, ds, id, cache)
+	sym := New(ds)
+	t.Cleanup(func() { _ = sym.Close() })
+	event := &model.EventRecord{
+		DebugImages: []model.DebugImage{
+			{Type: "macho", DebugID: formatUUID(id)},
+			{Type: "pe", DebugID: formatUUID(id)},
+		},
+		Exceptions: []model.ExceptionInfo{{Frames: []model.StackFrame{
+			{AddrMode: "rel:0", InstructionAddr: 0x1001, InApp: true},
+			{AddrMode: "rel:1", InstructionAddr: 0x1001, InApp: true},
+		}}},
+	}
+	result := sym.EnrichEvent(t.Context(), event)
+	require.Equal(t, model.SymbolicationStatusPartial, result.Status)
+	require.Len(t, event.ResolvedExceptions, 1)
+	require.Len(t, event.ResolvedExceptions[0].Frames, 2)
+	assert.True(t, event.ResolvedExceptions[0].Frames[0].Resolved)
+	assert.False(t, event.ResolvedExceptions[0].Frames[1].Resolved)
+}

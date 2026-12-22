@@ -373,6 +373,27 @@ observe difs upload --url https://ingest.example.com --upload-token "$OBSERVE_DI
   --project game-client ./build/Game.dSYM
 ```
 
+For **MinGW Windows x86_64** builds, link a DLL or EXE with a CodeView RSDS GUID
+(`-Wl,--build-id`) and uncompressed DWARF (`-g`). Upload the full image or pass the stripped
+image and its matching `<image>.debug` sibling together. Passing their directory also works.
+The CLI checks the GUID and preferred image base of both files, plus the filename and CRC
+when the image contains a GNU debuglink. A split pair produces one symcache and the
+`.debug` file is the original used for optional archival and rebuilds.
+
+```sh
+# CI uses OBSERVE_DIF_UPLOAD_TOKEN on the Ingest listener.
+observe difs upload --url https://ingest.example.com --project game-client --json \
+  ./build/game.dll ./build/game.dll.debug
+
+# Use a separate Query connection with OBSERVE_TOKEN to check the stored identity.
+observe difs list --url https://query.example.com --project game-client --kind pe --arch x86_64
+```
+
+Windows events must report `type: "pe"` in `debug_meta.images`, the matching RSDS GUID as a
+lowercase UUID in `debug_id` (without the age), and the loaded image address and size. The
+writer resolves `instruction_addr` against the load address and preserves the original payload.
+MSVC builds, PDBs and minidumps are unsupported.
+
 `ENTRYPOINT` is the binary itself, so the same image runs any CLI command against a running server
 for one-off use:
 

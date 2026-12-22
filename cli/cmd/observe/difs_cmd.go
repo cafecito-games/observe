@@ -27,6 +27,8 @@ import (
 	"github.com/cafecito-games/observe/symbolic/dwarfbuild"
 	"github.com/cafecito-games/observe/symbolic/elfdwarf"
 	"github.com/cafecito-games/observe/symbolic/machodwarf"
+	"github.com/cafecito-games/observe/symbolic/pedwarf"
+	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
 const (
@@ -46,6 +48,7 @@ const (
 )
 
 type difsUploadItemResult struct {
+	fileError      error
 	Path           string            `json:"path"`
 	DebugID        string            `json:"debug_id"`
 	ObjectName     string            `json:"object_name"`
@@ -98,7 +101,7 @@ type difsRebuildResult struct {
 func (app *cliApp) newDifsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "difs",
-		Short: "Upload, list, and rebuild native debug information files (dSYM / ELF)",
+		Short: "Upload, list, and rebuild native debug information files (dSYM / ELF / MinGW PE)",
 	}
 	cmd.AddCommand(
 		app.newDifsUploadCommand(),
@@ -119,11 +122,13 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upload <path>...",
 		Short: "Build symcaches locally, upload them to Observe, and archive originals",
-		Long: "Discovers Mach-O dSYM bundles, bare Mach-O/ELF binaries, paired .so + .so.debug files, or " +
-			"directories, builds inline-aware symcaches locally without mutating source files, uploads each " +
+		Long: "Discovers Mach-O dSYM bundles, bare Mach-O/ELF binaries, MinGW x86_64 PE files (.dll, .exe), " +
+			"and directories. For split ELF or PE files, pass both the stripped image and its <image>.debug " +
+			"companion or their directory. PE requires an RSDS GUID and DWARF. " +
+			"Builds inline-aware symcaches locally without mutating source files, uploads each " +
 			"symcache to Observe, and streams the original directly to object storage via a presigned PUT. " +
-			"Non-debug binaries discovered inside directories (such as stripped libraries lacking DWARF or " +
-			"build-id) are skipped unless --strict is set. " +
+			"Non-debug ELF and Mach-O binaries discovered inside directories (such as stripped libraries lacking DWARF or " +
+			"build-id) are skipped unless --strict is set. Invalid PE targets always fail. " +
 			"In CI, point --url at the public Ingest listener and use a project-scoped --upload-token; " +
 			"--admin-token and --token remain compatibility fallbacks.",
 		Args: cobra.MinimumNArgs(1),
@@ -155,6 +160,7 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 					Total:   len(results),
 					Results: results,
 				}
+				var fileErrors []error
 				for _, item := range results {
 					switch item.Status {
 					case difUploadStatusUploaded, difUploadStatusReplaced:
@@ -165,6 +171,9 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 						summary.Skipped++
 					case difUploadStatusFailed:
 						summary.Failed++
+						if item.fileError != nil {
+							fileErrors = append(fileErrors, item.fileError)
+						}
 					}
 				}
 
@@ -179,11 +188,11 @@ func (app *cliApp) newDifsUploadCommand() *cobra.Command {
 				}
 
 				if summary.Failed > 0 {
-					return runtimeError(fmt.Errorf(
-						"debug file upload failed for %d of %d object(s)",
-						summary.Failed,
-						summary.Total,
-					))
+					return &cliError{
+						exitCode: exitCodeFailure,
+						message:  fmt.Sprintf("debug file upload failed for %d of %d object(s)", summary.Failed, summary.Total),
+						err:      errors.Join(fileErrors...),
+					}
 				}
 				if summary.Uploaded+summary.AlreadyPresent == 0 {
 					return runtimeError(fmt.Errorf(
@@ -264,6 +273,10 @@ func (app *cliApp) uploadSingleTarget(
 	logProgress func(format string, args ...any),
 ) []difsUploadItemResult {
 	objects, err := symbolic.OpenTarget(target, symbolic.DiscoverOptions{})
+	defer closeSymbolicObjects(objects)
+	if err == nil && target.Kind == symbolic.TargetKindPEPair {
+		err = checkPEDebugLink(target.CompanionPath, target.Path)
+	}
 	if err != nil {
 		if shouldSkipOpenError(target, err, strict, explicitFiles) {
 			reason := err.Error()
@@ -284,9 +297,9 @@ func (app *cliApp) uploadSingleTarget(
 			ObjectKind: target.ObjectKind.String(),
 			Status:     difUploadStatusFailed,
 			Error:      errMsg,
+			fileError:  err,
 		}}
 	}
-	defer closeSymbolicObjects(objects)
 
 	results := make([]difsUploadItemResult, 0, len(objects))
 	for _, object := range objects {
@@ -342,6 +355,17 @@ func isNotDebugFileError(err error) bool {
 		errors.Is(err, machodwarf.ErrMissingUUID)
 }
 
+func buildDIFSymcache(object *symbolic.Object) ([]byte, dwarfbuild.Result, error) {
+	data, result, err := dwarfbuild.Build(object.DWARF, object.BuildOptions())
+	if err == nil && (result.UnitsProcessed == 0 || len(data) == 0) {
+		err = dwarfbuild.ErrNoUsableUnits
+	}
+	if err != nil && object.ObjectKind == symcache.ObjectKindPE {
+		err = &pedwarf.FileError{Path: object.OriginalPath, Cause: err}
+	}
+	return data, result, err
+}
+
 func (app *cliApp) uploadSingleObject(
 	ctx context.Context,
 	backend cliBackend,
@@ -355,19 +379,19 @@ func (app *cliApp) uploadSingleObject(
 		DebugID:    object.DebugID,
 		ObjectName: object.ObjectName,
 		ObjectKind: object.ObjectKind.String(),
-		Arch:       object.Arch.String(),
+		Arch:       difArch(object),
 		Status:     difUploadStatusFailed,
 	}
 
 	logProgress(
 		"Processing %s (%s %s, debug_id=%s)...",
 		object.ObjectName,
-		object.ObjectKind.String(),
-		object.Arch.String(),
+		item.ObjectKind,
+		item.Arch,
 		object.DebugID,
 	)
 
-	symcacheBytes, buildResult, buildErr := dwarfbuild.Build(object.DWARF, object.BuildOptions())
+	symcacheBytes, buildResult, buildErr := buildDIFSymcache(object)
 	item.UnitsProcessed = buildResult.UnitsProcessed
 	item.UnitsSkipped = buildResult.UnitsSkipped
 	item.DroppedRecords = buildResult.DroppedRecords
@@ -380,12 +404,8 @@ func (app *cliApp) uploadSingleObject(
 		)
 	}
 	if buildErr != nil {
+		item.fileError = buildErr
 		item.Error = fmt.Sprintf("build symcache for %s: %v", object.ObjectName, buildErr)
-		logProgress("  error: %s", item.Error)
-		return item
-	}
-	if buildResult.UnitsProcessed == 0 || len(symcacheBytes) == 0 {
-		item.Error = fmt.Sprintf("build symcache for %s: %v", object.ObjectName, dwarfbuild.ErrNoUsableUnits)
 		logProgress("  error: %s", item.Error)
 		return item
 	}
@@ -413,8 +433,8 @@ func (app *cliApp) uploadSingleObject(
 		OriginalSHA256: originalSHA256,
 		OriginalSize:   originalSize,
 		CodeID:         object.CodeID,
-		ObjectKind:     object.ObjectKind.String(),
-		Arch:           object.Arch.String(),
+		ObjectKind:     item.ObjectKind,
+		Arch:           item.Arch,
 		Release:        release,
 		ContentLength:  int64(len(symcacheBytes)),
 	}, bytes.NewReader(symcacheBytes))
@@ -576,8 +596,8 @@ func (app *cliApp) newDifsListCommand() *cobra.Command {
 
 	cmd.Flags().StringVar(&project, "project", "", "Filter by project ID or slug")
 	cmd.Flags().StringVar(&release, "release", "", "Filter by release version")
-	cmd.Flags().StringVar(&objectKind, "kind", "", "Filter by binary container format (macho, elf)")
-	cmd.Flags().StringVar(&arch, "arch", "", "Filter by CPU architecture (arm64, amd64, arm, x86)")
+	cmd.Flags().StringVar(&objectKind, "kind", "", "Filter by binary container format (macho, elf, pe)")
+	cmd.Flags().StringVar(&arch, "arch", "", "Filter by CPU architecture (arm64, amd64, arm, x86, x86_64 for PE)")
 	cmd.Flags().IntVar(&limit, "limit", defaultDifsListLimit, "Maximum debug files to return")
 	return cmd
 }
@@ -682,9 +702,9 @@ func (app *cliApp) runDifsRebuild(
 		"Rebuilding symcache for %s (%s %s)...\n",
 		debugID,
 		targetObject.ObjectKind.String(),
-		targetObject.Arch.String(),
+		difArch(targetObject),
 	)
-	symcacheBytes, buildResult, buildErr := dwarfbuild.Build(targetObject.DWARF, targetObject.BuildOptions())
+	symcacheBytes, buildResult, buildErr := buildDIFSymcache(targetObject)
 	if buildResult.UnitsSkipped > 0 || buildResult.DroppedRecords > 0 {
 		_, _ = fmt.Fprintf(
 			stderrOut,
@@ -696,9 +716,6 @@ func (app *cliApp) runDifsRebuild(
 	}
 	if buildErr != nil {
 		return runtimeError(fmt.Errorf("rebuild symcache for %s: %w", debugID, buildErr))
-	}
-	if buildResult.UnitsProcessed == 0 || len(symcacheBytes) == 0 {
-		return runtimeError(fmt.Errorf("rebuild symcache for %s: %w", debugID, dwarfbuild.ErrNoUsableUnits))
 	}
 
 	projectID := projectOverride
@@ -732,7 +749,7 @@ func (app *cliApp) runDifsRebuild(
 		OriginalSize:   originalSize,
 		CodeID:         codeID,
 		ObjectKind:     targetObject.ObjectKind.String(),
-		Arch:           targetObject.Arch.String(),
+		Arch:           difArch(targetObject),
 		Release:        release,
 		ContentLength:  int64(len(symcacheBytes)),
 	}, bytes.NewReader(symcacheBytes))

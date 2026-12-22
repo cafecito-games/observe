@@ -305,11 +305,6 @@ func (st *eventSymbolicationState) acquireImage(imageIndex int, inApp bool) *eve
 		return record
 	}
 
-	if handle, ok := st.handlesByDebugID[debugID]; ok {
-		record.state = imageStateResolved
-		record.handle = handle
-		return record
-	}
 	if st.missingByDebugID[debugID] {
 		record.state = imageStateMissing
 		return record
@@ -320,20 +315,30 @@ func (st *eventSymbolicationState) acquireImage(imageIndex int, inApp bool) *eve
 		return record
 	}
 
-	handle, err := st.symbolicator.cache.Acquire(st.ctx, debugID)
-	if err != nil {
-		if errors.Is(err, difstore.ErrNotFound) {
-			st.missingByDebugID[debugID] = true
-			record.state = imageStateMissing
+	handle, ok := st.handlesByDebugID[debugID]
+	if !ok {
+		var err error
+		handle, err = st.symbolicator.cache.Acquire(st.ctx, debugID)
+		if err != nil {
+			if errors.Is(err, difstore.ErrNotFound) {
+				st.missingByDebugID[debugID] = true
+				return record
+			}
+			st.failedByDebugID[debugID] = true
+			st.hadFailure = true
+			record.state = imageStateFailed
 			return record
 		}
-		st.failedByDebugID[debugID] = true
-		st.hadFailure = true
-		record.state = imageStateFailed
-		return record
+		st.handlesByDebugID[debugID] = handle
 	}
 
-	st.handlesByDebugID[debugID] = handle
+	// A PE image and cache must agree on their container, even if another
+	// image in this event already acquired the same ID. Preserve the legacy
+	// UUID-only matching of non-PE clients that omit or vary the type.
+	kind, _ := symcache.ParseObjectKind(st.debugImages[imageIndex].Type)
+	if reader := handle.Reader(); reader != nil && (reader.ObjectKind() == symcache.ObjectKindPE) != (kind == symcache.ObjectKindPE) {
+		return record
+	}
 	record.state = imageStateResolved
 	record.handle = handle
 	return record
