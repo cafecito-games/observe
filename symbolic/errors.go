@@ -10,15 +10,15 @@ import (
 )
 
 var (
-	// ErrUnrecognizedObject indicates that an explicit input file is neither a
-	// recognized Mach-O nor ELF object.
+	// ErrUnrecognizedObject indicates that an explicit input file is not a
+	// recognized Mach-O, ELF or PE object.
 	ErrUnrecognizedObject = errors.New("symbolic: unrecognized object format")
 
 	// ErrNoObjectsFound indicates that discovery found no usable debug objects.
 	ErrNoObjectsFound = errors.New("symbolic: no usable debug objects found")
 )
 
-// UnrecognizedObjectError reports that a file is not a recognized Mach-O or ELF
+// UnrecognizedObjectError reports that a file is not a recognized Mach-O, ELF or PE
 // object, naming the offending path.
 type UnrecognizedObjectError struct {
 	Path  string
@@ -28,9 +28,9 @@ type UnrecognizedObjectError struct {
 // Error implements error.
 func (e *UnrecognizedObjectError) Error() string {
 	if e.Cause != nil {
-		return fmt.Sprintf("symbolic: %s: not a recognized Mach-O or ELF object: %v", e.Path, e.Cause)
+		return fmt.Sprintf("symbolic: %s: not a recognized Mach-O, ELF or PE object: %v", e.Path, e.Cause)
 	}
-	return fmt.Sprintf("symbolic: %s: not a recognized Mach-O or ELF object", e.Path)
+	return fmt.Sprintf("symbolic: %s: not a recognized Mach-O, ELF or PE object", e.Path)
 }
 
 // Unwrap returns ErrUnrecognizedObject so callers can match with errors.Is.

@@ -4,6 +4,7 @@
 package symcache_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/cafecito-games/observe/symbolic/symcache"
@@ -50,12 +51,19 @@ func TestParseObjectKind(t *testing.T) {
 		{"MACHO", symcache.ObjectKindMachO, true},
 		{"elf", symcache.ObjectKindELF, true},
 		{"ELF", symcache.ObjectKindELF, true},
-		{"pe", symcache.ObjectKindUnknown, false},
+		{"pe", 3, true},
+		{" PE ", 3, true},
+		{"unknown", symcache.ObjectKindUnknown, false},
+		{"object_kind(255)", symcache.ObjectKindUnknown, false},
+		{"pdb", symcache.ObjectKindUnknown, false},
 		{"", symcache.ObjectKindUnknown, false},
 	}
 
 	for _, tc := range cases {
 		got, ok := symcache.ParseObjectKind(tc.input)
+		if ok && got.String() != strings.ToLower(strings.TrimSpace(tc.input)) {
+			t.Fatalf("kind %d = %q, want %q", got, got.String(), tc.input)
+		}
 		if ok != tc.ok || got != tc.want {
 			t.Fatalf("ParseObjectKind(%q) = (%v, %v), want (%v, %v)", tc.input, got, ok, tc.want, tc.ok)
 		}

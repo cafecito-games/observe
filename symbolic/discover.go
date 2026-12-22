@@ -11,12 +11,14 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/cafecito-games/observe/symbolic/elfdwarf"
 	"github.com/cafecito-games/observe/symbolic/machodwarf"
+	"github.com/cafecito-games/observe/symbolic/pedwarf"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
 
@@ -34,22 +36,24 @@ const (
 	TargetKindELF
 	// TargetKindELFPair is a stripped ELF file paired with its .debug companion.
 	TargetKindELFPair
+	// TargetKindPE is a standalone PE image.
+	TargetKindPE
+	// TargetKindPEPair is a stripped PE image paired with its .debug companion.
+	TargetKindPEPair
 )
 
 // Target describes a discovered debug object location on disk without loading
 // its DWARF sections. Pass a Target to OpenTarget to load its Object(s) on
 // demand and release them before opening the next target.
 type Target struct {
-	// Kind identifies whether this target is a dSYM bundle, bare Mach-O,
-	// standalone ELF, or ELF + .debug pair.
+	// Kind identifies a dSYM bundle, standalone file or .debug pair.
 	Kind TargetKind
-	// ObjectKind is the binary container format (Mach-O or ELF).
+	// ObjectKind is the binary container format (Mach-O, ELF or PE).
 	ObjectKind symcache.ObjectKind
 	// Path is the primary filesystem path (bundle directory, bare binary, or
-	// the .debug file for an ELF pair).
+	// the .debug file for a pair).
 	Path string
-	// CompanionPath is the stripped ELF object path for TargetKindELFPair, or
-	// empty for all other target kinds.
+	// CompanionPath is the stripped image path for a pair, otherwise empty.
 	CompanionPath string
 }
 
@@ -61,14 +65,14 @@ type DiscoverOptions struct {
 	Arch symcache.Arch
 }
 
-// Discover opens a dSYM bundle, a bare Mach-O or ELF file, or walks a directory
+// Discover opens a dSYM bundle, a bare object file, or walks a directory
 // to locate all usable debug objects. Results are deterministically ordered.
 func Discover(path string, opts DiscoverOptions) ([]*Object, error) {
 	return DiscoverPaths([]string{path}, opts)
 }
 
 // DiscoverPaths opens one or more paths, supporting any combination of dSYM
-// bundles, bare Mach-O/ELF files, explicit .so + .so.debug pairs, and
+// bundles, bare Mach-O/ELF/PE files, explicit image + .debug pairs, and
 // directories to walk recursively. Results are deterministically ordered.
 func DiscoverPaths(paths []string, opts DiscoverOptions) ([]*Object, error) {
 	targets, err := DiscoverTargets(paths, opts)
@@ -99,7 +103,7 @@ func DiscoverPaths(paths []string, opts DiscoverOptions) ([]*Object, error) {
 }
 
 // DiscoverTargets locates debug object targets across one or more paths
-// (supporting dSYM bundles, bare Mach-O/ELF files, explicit .so + .so.debug
+// (supporting dSYM bundles, bare Mach-O/ELF/PE files, explicit image + .debug
 // pairs, and directories to walk recursively) without opening DWARF sections.
 // Results are deterministically ordered.
 func DiscoverTargets(paths []string, _ DiscoverOptions) ([]Target, error) {
@@ -107,87 +111,109 @@ func DiscoverTargets(paths []string, _ DiscoverOptions) ([]Target, error) {
 		return nil, &NoObjectsFoundError{}
 	}
 
+	// Index all inputs together before pairing. This includes invalid files
+	// from directory walks, so a bad sibling cannot silently break a pair.
+	files := make(map[string]Target)
 	cleaned := make([]string, len(paths))
-	pathSet := make(map[string]struct{}, len(paths))
 	for idx, rawPath := range paths {
-		clean := filepath.Clean(rawPath)
-		cleaned[idx] = clean
-		pathSet[clean] = struct{}{}
-	}
-
-	consumed := make(map[string]struct{}, len(cleaned))
-	var targets []Target
-
-	// First pair any explicitly provided <file> + <file>.debug ELF companions.
-	for _, path := range cleaned {
-		if _, already := consumed[path]; already {
-			continue
-		}
-		debugPath := path + ".debug"
-		if _, hasDebug := pathSet[debugPath]; !hasDebug {
-			continue
-		}
-		if _, already := consumed[debugPath]; already {
-			continue
-		}
-		if isRegularELF(path) && isRegularELF(debugPath) {
-			targets = append(targets, Target{
-				Kind:          TargetKindELFPair,
-				ObjectKind:    symcache.ObjectKindELF,
-				Path:          debugPath,
-				CompanionPath: path,
-			})
-			consumed[path] = struct{}{}
-			consumed[debugPath] = struct{}{}
-		}
-	}
-
-	for _, path := range cleaned {
-		if _, already := consumed[path]; already {
-			continue
-		}
-		consumed[path] = struct{}{}
-
+		path := filepath.Clean(rawPath)
+		cleaned[idx] = path
 		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
 		}
 
-		if info.IsDir() {
-			if machodwarf.IsBundle(path) {
-				targets = append(targets, Target{
-					Kind:       TargetKindBundle,
-					ObjectKind: symcache.ObjectKindMachO,
-					Path:       path,
-				})
-				continue
+		if info.IsDir() && !machodwarf.IsBundle(path) {
+			if err := discoverDirectoryTargets(path, files); err != nil {
+				return nil, err
 			}
-
-			dirTargets, walkErr := discoverDirectoryTargets(path)
-			if walkErr != nil {
-				return nil, walkErr
-			}
-			targets = append(targets, dirTargets...)
 			continue
 		}
-
-		fileTarget, classifyErr := classifyExplicitFile(path)
-		if classifyErr != nil {
-			return nil, classifyErr
+		if _, err := addTarget(files, path, info.IsDir(), true); err != nil {
+			return nil, err
 		}
-		targets = append(targets, fileTarget)
 	}
 
+	targets, err := pairTargets(files)
+	if err != nil {
+		return nil, err
+	}
 	if len(targets) == 0 {
 		return nil, &NoObjectsFoundError{Paths: cleaned}
 	}
-
 	sortTargets(targets)
 	return targets, nil
 }
 
+// Keep the caller's spelling in diagnostics while deduplicating absolute and
+// relative paths. Unrecognized files are ignored only in directory walks.
+func addTarget(files map[string]Target, path string, bundle, explicit bool) (bool, error) {
+	key, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	if previous, ok := files[key]; ok && previous.Kind != 0 {
+		return true, nil
+	}
+	if bundle {
+		files[key] = Target{Kind: TargetKindBundle, ObjectKind: symcache.ObjectKindMachO, Path: path}
+		return true, nil
+	}
+	target, err := classifyExplicitFile(path)
+	if !explicit && errors.Is(err, ErrUnrecognizedObject) {
+		target.Path = path
+		files[key] = target
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	files[key] = target
+	return true, nil
+}
+
+func pairTargets(files map[string]Target) ([]Target, error) {
+	var targets []Target
+	for _, key := range slices.Sorted(maps.Keys(files)) {
+		target, ok := files[key]
+		if !ok {
+			continue
+		}
+		debugKey := key + ".debug"
+		if debug, exists := files[debugKey]; exists {
+			switch {
+			case target.Kind == TargetKindPE || debug.Kind == TargetKindPE:
+				if target.Kind == 0 {
+					return nil, &UnrecognizedObjectError{Path: target.Path}
+				}
+				if debug.Kind == 0 {
+					return nil, &UnrecognizedObjectError{Path: debug.Path}
+				}
+				if target.Kind != debug.Kind {
+					return nil, &pedwarf.FileError{Path: debug.Path, Cause: pedwarf.ErrPairMismatch}
+				}
+				if _, chained := files[debugKey+".debug"]; chained {
+					return nil, &pedwarf.FileError{Path: debug.Path, Cause: pedwarf.ErrAmbiguousPair}
+				}
+				target.Kind = TargetKindPEPair
+			case target.ObjectKind == symcache.ObjectKindELF && debug.ObjectKind == symcache.ObjectKindELF:
+				target.Kind = TargetKindELFPair
+			}
+			if target.Kind == TargetKindPEPair || target.Kind == TargetKindELFPair {
+				target.CompanionPath = target.Path
+				target.Path = debug.Path
+				delete(files, debugKey)
+			}
+		}
+		if target.Kind != 0 {
+			targets = append(targets, target)
+		}
+	}
+	return targets, nil
+}
+
 // OpenTarget opens a single discovered Target and loads its DWARF data. It
-// returns one Object for ELF, thin Mach-O, or single-slice dSYM targets, and
+// returns one Object for PE, ELF, thin Mach-O, or single-slice dSYM targets, and
 // one Object per matching slice for universal (fat) Mach-O targets. Callers
 // must Close every returned Object when finished.
 func OpenTarget(target Target, opts DiscoverOptions) ([]*Object, error) {
@@ -224,129 +250,61 @@ func OpenTarget(target Target, opts DiscoverOptions) ([]*Object, error) {
 		}
 		return []*Object{fromELF(elfObj)}, nil
 
+	case TargetKindPE, TargetKindPEPair:
+		var obj *pedwarf.Object
+		var err error
+		if target.Kind == TargetKindPEPair {
+			obj, err = pedwarf.OpenPair(target.CompanionPath, target.Path)
+		} else {
+			obj, err = pedwarf.Open(target.Path)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []*Object{fromPE(obj, target)}, nil
+
 	default:
 		return nil, &UnrecognizedObjectError{Path: target.Path}
 	}
 }
 
-func discoverDirectoryTargets(root string) ([]Target, error) {
-	var targets []Target
-	var regularFiles []string
-
+func discoverDirectoryTargets(root string, files map[string]Target) error {
+	found := false
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
 			if path != root && machodwarf.IsBundle(path) {
-				targets = append(targets, Target{
-					Kind:       TargetKindBundle,
-					ObjectKind: symcache.ObjectKindMachO,
-					Path:       path,
-				})
+				if _, err := addTarget(files, path, true, false); err != nil {
+					return err
+				}
+				found = true
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if entry.Type().IsRegular() {
-			regularFiles = append(regularFiles, path)
-			return nil
-		}
-		// Follow symlinks to regular files.
-		if entry.Type()&fs.ModeSymlink != 0 {
+		if !entry.Type().IsRegular() {
+			// Follow symlinks only to regular files.
+			if entry.Type()&fs.ModeSymlink == 0 {
+				return nil
+			}
 			info, statErr := os.Stat(path)
-			if statErr == nil && info.Mode().IsRegular() {
-				regularFiles = append(regularFiles, path)
+			if statErr != nil || !info.Mode().IsRegular() {
+				return nil
 			}
 		}
-		return nil
+		recognized, err := addTarget(files, path, false, false)
+		found = found || recognized
+		return err
 	})
 	if walkErr != nil {
-		return nil, walkErr
+		return walkErr
 	}
-
-	slices.Sort(regularFiles)
-	fileSet := make(map[string]struct{}, len(regularFiles))
-	for _, filePath := range regularFiles {
-		fileSet[filePath] = struct{}{}
+	if !found {
+		return &NoObjectsFoundError{Paths: []string{root}}
 	}
-
-	consumed := make(map[string]struct{}, len(regularFiles))
-
-	// Pair <file> and <file>.debug ELF companions discovered in the same directory.
-	for _, filePath := range regularFiles {
-		if _, already := consumed[filePath]; already {
-			continue
-		}
-		debugPath := filePath + ".debug"
-		if _, hasDebug := fileSet[debugPath]; !hasDebug {
-			continue
-		}
-		if _, already := consumed[debugPath]; already {
-			continue
-		}
-		if isRegularELF(filePath) && isRegularELF(debugPath) {
-			targets = append(targets, Target{
-				Kind:          TargetKindELFPair,
-				ObjectKind:    symcache.ObjectKindELF,
-				Path:          debugPath,
-				CompanionPath: filePath,
-			})
-			consumed[filePath] = struct{}{}
-			consumed[debugPath] = struct{}{}
-		}
-	}
-
-	for _, filePath := range regularFiles {
-		if _, already := consumed[filePath]; already {
-			continue
-		}
-		magic, ok, err := readMagic(filePath)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-
-		switch {
-		case elfdwarf.HasELFMagic(magic[:]):
-			valid, _, probeErr := probeELFHeader(filePath)
-			if probeErr != nil {
-				return nil, probeErr
-			}
-			if !valid {
-				continue
-			}
-			targets = append(targets, Target{
-				Kind:       TargetKindELF,
-				ObjectKind: symcache.ObjectKindELF,
-				Path:       filePath,
-			})
-
-		case machodwarf.HasMachOMagic(magic[:]):
-			valid, _, probeErr := probeMachOHeader(filePath, magic)
-			if probeErr != nil {
-				return nil, probeErr
-			}
-			if !valid {
-				// Skip non-Mach-O files sharing 0xcafebabe magic (e.g. Java class files).
-				continue
-			}
-			targets = append(targets, Target{
-				Kind:       TargetKindMachO,
-				ObjectKind: symcache.ObjectKindMachO,
-				Path:       filePath,
-			})
-		}
-	}
-
-	if len(targets) == 0 {
-		return nil, &NoObjectsFoundError{Paths: []string{root}}
-	}
-
-	sortTargets(targets)
-	return targets, nil
+	return nil
 }
 
 func classifyExplicitFile(path string) (Target, error) {
@@ -365,7 +323,10 @@ func classifyExplicitFile(path string) (Target, error) {
 			return Target{}, probeErr
 		}
 		if !valid {
-			return Target{}, &UnrecognizedObjectError{Path: path, Cause: cause}
+			// ELF pairs are identified by magic. Keep that evidence on a
+			// directory walk so OpenPair rejects a damaged sibling instead
+			// of accepting the other half as a standalone image.
+			return Target{ObjectKind: symcache.ObjectKindELF}, &UnrecognizedObjectError{Path: path, Cause: cause}
 		}
 		return Target{
 			Kind:       TargetKindELF,
@@ -386,6 +347,17 @@ func classifyExplicitFile(path string) (Target, error) {
 			ObjectKind: symcache.ObjectKindMachO,
 			Path:       path,
 		}, nil
+
+	case string(magic[:2]) == "MZ":
+		file, err := os.Open(path)
+		if err != nil {
+			return Target{}, err
+		}
+		defer func() { _ = file.Close() }()
+		if !pedwarf.HasSignature(file) {
+			return Target{}, &UnrecognizedObjectError{Path: path, Cause: pedwarf.ErrNotPE}
+		}
+		return Target{Kind: TargetKindPE, ObjectKind: symcache.ObjectKindPE, Path: path}, nil
 
 	default:
 		return Target{}, &UnrecognizedObjectError{Path: path}
@@ -454,15 +426,6 @@ func readMagic(path string) ([4]byte, bool, error) {
 		return magic, false, readErr
 	}
 	return magic, true, nil
-}
-
-func isRegularELF(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	magic, ok, err := readMagic(path)
-	return err == nil && ok && elfdwarf.HasELFMagic(magic[:])
 }
 
 func sortTargets(targets []Target) {

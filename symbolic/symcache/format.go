@@ -99,6 +99,8 @@ const (
 	ObjectKindMachO ObjectKind = 1
 	// ObjectKindELF identifies an ELF debug object.
 	ObjectKindELF ObjectKind = 2
+	// ObjectKindPE identifies a Windows Portable Executable debug object.
+	ObjectKindPE ObjectKind = 3
 )
 
 // String returns a human-readable name for the object kind.
@@ -110,21 +112,22 @@ func (k ObjectKind) String() string {
 		return "macho"
 	case ObjectKindELF:
 		return "elf"
+	case ObjectKindPE:
+		return "pe"
 	default:
 		return fmt.Sprintf("object_kind(%d)", uint8(k))
 	}
 }
 
-// ParseObjectKind parses a canonical object kind name ("macho" or "elf").
+// ParseObjectKind parses a canonical object kind name ("macho", "elf", or "pe").
 func ParseObjectKind(name string) (ObjectKind, bool) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "macho":
-		return ObjectKindMachO, true
-	case "elf":
-		return ObjectKindELF, true
-	default:
-		return ObjectKindUnknown, false
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, kind := range []ObjectKind{ObjectKindMachO, ObjectKindELF, ObjectKindPE} {
+		if name == kind.String() {
+			return kind, true
+		}
 	}
+	return ObjectKindUnknown, false
 }
 
 // Header describes the fixed 64-byte header of a symcache file.
