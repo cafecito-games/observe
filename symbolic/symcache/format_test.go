@@ -53,6 +53,8 @@ func TestParseObjectKind(t *testing.T) {
 		{"ELF", symcache.ObjectKindELF, true},
 		{"pe", 3, true},
 		{" PE ", 3, true},
+		{"unknown", symcache.ObjectKindUnknown, false},
+		{"object_kind(255)", symcache.ObjectKindUnknown, false},
 		{"pdb", symcache.ObjectKindUnknown, false},
 		{"", symcache.ObjectKindUnknown, false},
 	}

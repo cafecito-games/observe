@@ -274,8 +274,9 @@ and PDB path do not participate in identity.
 Resolve each file's RVAs and raw offsets independently. A pair must agree on GUID,
 architecture and preferred image base. File offsets and `SizeOfImage` can change during
 stripping. Reject ambiguous companions, invalid records and missing DWARF with a file error.
-Use `debug/pe` to resolve long COFF section names and read the MinGW DWARF. Pass the absolute
-addresses and `OptionalHeader64.ImageBase` to `dwarfbuild`, which subtracts the base once.
+Use `debug/pe` to resolve long COFF section names and read the uncompressed DWARF produced
+by MinGW. Pass the absolute addresses and `OptionalHeader64.ImageBase` to `dwarfbuild`,
+which subtracts the base once.
 The existing symcache layout records kind `pe` (3) and architecture `amd64`.
 
 ### 5.4 Inline expansion

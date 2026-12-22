@@ -14,6 +14,7 @@ import (
 	"github.com/cafecito-games/observe/symbolic"
 	"github.com/cafecito-games/observe/symbolic/debugid"
 	"github.com/cafecito-games/observe/symbolic/dwarfbuild"
+	"github.com/cafecito-games/observe/symbolic/elfdwarf"
 	"github.com/cafecito-games/observe/symbolic/pedwarf"
 	"github.com/cafecito-games/observe/symbolic/symcache"
 )
@@ -105,6 +106,7 @@ func TestDiscoverPEFailClosed(t *testing.T) {
 	}{
 		{"wrong GUID", stripped, filepath.Join(peDir, "sample.exe"), pedwarf.ErrPairMismatch},
 		{"wrong format", stripped, filepath.Join("testdata", "elf", "libsample.so"), pedwarf.ErrPairMismatch},
+		{"chained companions", stripped, debug, pedwarf.ErrAmbiguousPair},
 		{"two DWARF sources", filepath.Join(peDir, "sample.dll"), debug, pedwarf.ErrAmbiguousPair},
 		{"broken image", filepath.Join("testdata", "elf", "not_an_object.so"), debug, symbolic.ErrUnrecognizedObject},
 		{"broken debug", stripped, filepath.Join("testdata", "elf", "not_an_object.so"), symbolic.ErrUnrecognizedObject},
@@ -121,12 +123,84 @@ func TestDiscoverPEFailClosed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, paths := range [][]string{{dir}, {image, image + ".debug"}} {
+			explicit := []string{image, image + ".debug"}
+			if tc.name == "chained companions" {
+				extra := image + ".debug.debug"
+				if err := os.Link(image+".debug", extra); err != nil {
+					t.Fatal(err)
+				}
+				explicit = append(explicit, extra)
+			}
+			for _, paths := range [][]string{{dir}, explicit} {
 				objects, err := symbolic.DiscoverPaths(paths, symbolic.DiscoverOptions{})
 				if objects != nil || !errors.Is(err, tc.want) || !strings.Contains(err.Error(), image) {
 					t.Fatalf("DiscoverPaths(%v) = %+v, %v, want %v", paths, objects, err, tc.want)
 				}
 			}
 		})
+	}
+}
+
+func TestDiscoverPairWithDamagedELFHeader(t *testing.T) {
+	// The original ELF pairing pass matched magic before probing headers.
+	// An ELF header error must still invalidate the pair on a directory walk.
+	dir := t.TempDir()
+	image := filepath.Join(dir, "sample.so")
+	debug, err := os.ReadFile(filepath.Join("testdata", "elf", "matched", "libsample.so.debug"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(image, debug[:4], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(image+".debug", debug, 0600); err != nil {
+		t.Fatal(err)
+	}
+	objects, err := symbolic.Discover(dir, symbolic.DiscoverOptions{})
+	if objects != nil || !errors.Is(err, elfdwarf.ErrNotELF) {
+		t.Fatalf("broken ELF pair = %+v, %v", objects, err)
+	}
+}
+
+func TestDiscoverTargetKinds(t *testing.T) {
+	peDir := filepath.Join("testdata", "pe")
+	absDir, err := filepath.Abs(peDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, err := symbolic.DiscoverTargets([]string{
+		filepath.Join("testdata", "mixed"),
+		filepath.Join("testdata", "macho", "thin_arm64.macho"),
+		filepath.Join("testdata", "elf", "libsample.so"),
+		peDir, absDir, filepath.Join(absDir, "split", "sample.dll"),
+	}, symbolic.DiscoverOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[symbolic.TargetKind]symcache.ObjectKind{
+		symbolic.TargetKindBundle:  symcache.ObjectKindMachO,
+		symbolic.TargetKindMachO:   symcache.ObjectKindMachO,
+		symbolic.TargetKindELF:     symcache.ObjectKindELF,
+		symbolic.TargetKindELFPair: symcache.ObjectKindELF,
+		symbolic.TargetKindPE:      symcache.ObjectKindPE,
+		symbolic.TargetKindPEPair:  symcache.ObjectKindPE,
+	}
+	if len(targets) != 7 {
+		t.Fatalf("expected 7 targets, got %+v", targets)
+	}
+	for _, target := range targets {
+		if target.ObjectKind != want[target.Kind] {
+			t.Fatalf("unexpected target %+v", target)
+		}
+		objects, err := symbolic.OpenTarget(target, symbolic.DiscoverOptions{})
+		if err != nil || len(objects) != 1 || objects[0].ObjectKind != target.ObjectKind {
+			t.Fatalf("OpenTarget(%+v) = %+v, %v", target, objects, err)
+		}
+		if err := objects[0].Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := symbolic.OpenTarget(symbolic.Target{Kind: 255}, symbolic.DiscoverOptions{}); !errors.Is(err, symbolic.ErrUnrecognizedObject) {
+		t.Fatalf("invalid target returned %v", err)
 	}
 }

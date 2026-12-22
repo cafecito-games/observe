@@ -91,6 +91,7 @@ func TestOpenInvalid(t *testing.T) {
 		{"truncated GUID", put(entry+16, 19), pedwarf.ErrInvalidRSDS},
 		{"truncated age", put(entry+16, 23), pedwarf.ErrInvalidRSDS},
 		{"truncated path", put(entry+16, 24), pedwarf.ErrInvalidRSDS},
+		{"unterminated name", func(b []byte) { b[cv+24] = 1 }, pedwarf.ErrInvalidRSDS},
 		{"bad signature", put(cv, 0), pedwarf.ErrInvalidRSDS},
 		{"zero GUID", func(b []byte) { clear(b[cv+4 : cv+20]) }, pedwarf.ErrInvalidRSDS},
 		{"conflicting records", func(b []byte) {
@@ -106,6 +107,8 @@ func TestOpenInvalid(t *testing.T) {
 				le.PutUint32(b[entry+28*i+24:], uint32(entry+56+25*i))
 			}
 		}, pedwarf.ErrInvalidRSDS},
+		{"overlapping raw data", put(sections+10*40+20, le.Uint32(data[sections+9*40+20:])), pedwarf.ErrNotPE},
+		{"wrapped section RVA", put(sections+10*40+12, 0xfffffff0), pedwarf.ErrNotPE},
 		{"bad section offset", put(buildID+20, 0xfffffff0), pedwarf.ErrNotPE},
 		{"bad debug section offset", put(sections+8*40+20, 0xfffffff0), pedwarf.ErrNotPE},
 		{"compressed section size", func(b []byte) {
@@ -148,6 +151,17 @@ func TestOpenPair(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := mutated(t, companion, tc.change)
 			obj, err := pedwarf.OpenPair(stripped, path)
+			checkError(t, obj, err, path, tc.want)
+
+			path = mutated(t, stripped, tc.change)
+			obj, err = pedwarf.OpenPair(path, companion)
+			if tc.want == pedwarf.ErrPairMismatch {
+				// A mismatch names both inputs and is reported against the companion.
+				if err == nil || !strings.Contains(err.Error(), path) {
+					t.Fatalf("missing image path: %v", err)
+				}
+				path = companion
+			}
 			checkError(t, obj, err, path, tc.want)
 		})
 	}

@@ -161,7 +161,8 @@ func addTarget(files map[string]Target, path string, bundle, explicit bool) (boo
 	}
 	target, err := classifyExplicitFile(path)
 	if !explicit && errors.Is(err, ErrUnrecognizedObject) {
-		files[key] = Target{Path: path}
+		target.Path = path
+		files[key] = target
 		return false, nil
 	}
 	if err != nil {
@@ -195,7 +196,7 @@ func pairTargets(files map[string]Target) ([]Target, error) {
 					return nil, &pedwarf.FileError{Path: debug.Path, Cause: pedwarf.ErrAmbiguousPair}
 				}
 				target.Kind = TargetKindPEPair
-			case target.Kind == TargetKindELF && debug.Kind == TargetKindELF:
+			case target.ObjectKind == symcache.ObjectKindELF && debug.ObjectKind == symcache.ObjectKindELF:
 				target.Kind = TargetKindELFPair
 			}
 			if target.Kind == TargetKindPEPair || target.Kind == TargetKindELFPair {
@@ -322,7 +323,10 @@ func classifyExplicitFile(path string) (Target, error) {
 			return Target{}, probeErr
 		}
 		if !valid {
-			return Target{}, &UnrecognizedObjectError{Path: path, Cause: cause}
+			// ELF pairs are identified by magic. Keep that evidence on a
+			// directory walk so OpenPair rejects a damaged sibling instead
+			// of accepting the other half as a standalone image.
+			return Target{ObjectKind: symcache.ObjectKindELF}, &UnrecognizedObjectError{Path: path, Cause: cause}
 		}
 		return Target{
 			Kind:       TargetKindELF,

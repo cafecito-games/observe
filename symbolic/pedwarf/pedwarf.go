@@ -5,12 +5,14 @@
 package pedwarf
 
 import (
+	"cmp"
 	"debug/dwarf"
 	"debug/pe"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/cafecito-games/observe/symbolic/debugid"
@@ -93,10 +95,8 @@ func readImage(file *os.File, stripped bool) (*Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, section := range image.Sections {
-		if section.Size != 0 && (section.Offset < header.SizeOfHeaders || uint64(section.Offset)+uint64(section.Size) > uint64(stat.Size())) {
-			return nil, fmt.Errorf("%w: invalid bounds for %s", ErrNotPE, section.Name)
-		}
+	if err := validateSections(image, header, uint64(stat.Size())); err != nil {
+		return nil, err
 	}
 	guid, err := readGUID(file, image, header)
 	if err != nil {
@@ -118,6 +118,35 @@ func readImage(file *os.File, stripped bool) (*Object, error) {
 		return nil, fmt.Errorf("%w: %v", ErrNoDWARF, err)
 	}
 	return obj, nil
+}
+
+// Validate both address spaces in wide arithmetic. The objcopy companion
+// has virtual sections without raw data, and raw order can differ from RVA order.
+func validateSections(image *pe.File, header *pe.OptionalHeader64, fileSize uint64) error {
+	virtualEnd := uint64(header.SizeOfHeaders)
+	for _, s := range image.Sections {
+		start := uint64(s.VirtualAddress)
+		end := start + uint64(s.VirtualSize)
+		if start < virtualEnd || end > uint64(header.SizeOfImage) {
+			return fmt.Errorf("%w: invalid virtual bounds for %s", ErrNotPE, s.Name)
+		}
+		virtualEnd = end
+	}
+	sections := slices.Clone(image.Sections)
+	slices.SortFunc(sections, func(a, b *pe.Section) int { return cmp.Compare(a.Offset, b.Offset) })
+	rawEnd := uint64(header.SizeOfHeaders)
+	for _, s := range sections {
+		if s.Size == 0 {
+			continue
+		}
+		start := uint64(s.Offset)
+		end := start + uint64(s.Size)
+		if start < rawEnd || end > fileSize {
+			return fmt.Errorf("%w: invalid file bounds for %s", ErrNotPE, s.Name)
+		}
+		rawEnd = end
+	}
+	return nil
 }
 
 func validateDWARF(image *pe.File) error {

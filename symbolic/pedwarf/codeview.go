@@ -22,28 +22,20 @@ const (
 // fileOffset maps the whole interval to exactly one file-backed section.
 // Neither PE file-alignment padding nor virtual zero-fill holds debug data.
 func fileOffset(image *pe.File, rva, size uint32) (int64, error) {
-	var offset int64
 	for _, s := range image.Sections {
 		if rva < s.VirtualAddress {
 			continue
 		}
 		delta := rva - s.VirtualAddress
-		if uint64(delta)+uint64(size) > uint64(min(s.Size, s.VirtualSize)) {
-			continue
+		if uint64(delta)+uint64(size) <= uint64(min(s.Size, s.VirtualSize)) {
+			return int64(s.Offset) + int64(delta), nil
 		}
-		if offset != 0 {
-			return 0, fmt.Errorf("%w: ambiguous RVA %#x", ErrInvalidRSDS, rva)
-		}
-		offset = int64(s.Offset) + int64(delta)
 	}
-	if offset == 0 {
-		return 0, fmt.Errorf("%w: unmapped RVA %#x (size %d)", ErrInvalidRSDS, rva, size)
-	}
-	return offset, nil
+	return 0, fmt.Errorf("%w: unmapped RVA %#x (size %d)", ErrInvalidRSDS, rva, size)
 }
 
 func readGUID(file io.ReaderAt, image *pe.File, header *pe.OptionalHeader64) ([debugid.ByteLen]byte, error) {
-	var guid [debugid.ByteLen]byte
+	var guid, zero [debugid.ByteLen]byte
 	dir := header.DataDirectory[pe.IMAGE_DIRECTORY_ENTRY_DEBUG]
 	if dir == (pe.DataDirectory{}) {
 		return guid, ErrMissingRSDS
@@ -82,12 +74,12 @@ func readGUID(file io.ReaderAt, image *pe.File, header *pe.OptionalHeader64) ([d
 			return guid, fmt.Errorf("%w: unterminated CodeView name", ErrInvalidRSDS)
 		}
 		candidate := [debugid.ByteLen]byte(record[4:])
-		if candidate == ([debugid.ByteLen]byte{}) || (guid != ([debugid.ByteLen]byte{}) && guid != candidate) {
+		if candidate == zero || (guid != zero && guid != candidate) {
 			return guid, fmt.Errorf("%w: zero or conflicting GUID", ErrInvalidRSDS)
 		}
 		guid = candidate
 	}
-	if guid == ([debugid.ByteLen]byte{}) {
+	if guid == zero {
 		return guid, ErrMissingRSDS
 	}
 	return guid, nil

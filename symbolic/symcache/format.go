@@ -121,16 +121,13 @@ func (k ObjectKind) String() string {
 
 // ParseObjectKind parses a canonical object kind name ("macho", "elf", or "pe").
 func ParseObjectKind(name string) (ObjectKind, bool) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "macho":
-		return ObjectKindMachO, true
-	case "elf":
-		return ObjectKindELF, true
-	case "pe":
-		return ObjectKindPE, true
-	default:
-		return ObjectKindUnknown, false
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, kind := range []ObjectKind{ObjectKindMachO, ObjectKindELF, ObjectKindPE} {
+		if name == kind.String() {
+			return kind, true
+		}
 	}
+	return ObjectKindUnknown, false
 }
 
 // Header describes the fixed 64-byte header of a symcache file.

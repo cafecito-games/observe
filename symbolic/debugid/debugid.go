@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -107,25 +108,10 @@ func FromELFBuildID(buildID []byte) ([ByteLen]byte, string, error) {
 // FromWindowsGUID converts the mixed-endian bytes of a Windows GUID to
 // canonical UUID order. The CodeView age is separate from this identifier.
 func FromWindowsGUID(guid [ByteLen]byte) ([ByteLen]byte, string) {
-	var raw [ByteLen]byte
-	// Field 1: 4-byte little-endian -> big-endian UUID bytes [0:4].
-	raw[0] = guid[3]
-	raw[1] = guid[2]
-	raw[2] = guid[1]
-	raw[3] = guid[0]
-
-	// Field 2: 2-byte little-endian -> big-endian UUID bytes [4:6].
-	raw[4] = guid[5]
-	raw[5] = guid[4]
-
-	// Field 3: 2-byte little-endian -> big-endian UUID bytes [6:8].
-	raw[6] = guid[7]
-	raw[7] = guid[6]
-
-	// Field 4: 8-byte big-endian -> UUID bytes [8:16].
-	copy(raw[8:16], guid[8:16])
-
-	return raw, Format(raw)
+	slices.Reverse(guid[:4])
+	slices.Reverse(guid[4:6])
+	slices.Reverse(guid[6:8])
+	return guid, Format(guid)
 }
 
 // FormatCodeID formats raw code identifier bytes (such as a full ELF GNU build
