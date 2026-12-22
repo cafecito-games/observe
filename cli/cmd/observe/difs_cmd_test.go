@@ -245,6 +245,10 @@ func newFakeDifsServer(t *testing.T, token string) *fakeDifsServer {
 			}
 
 			q := r.URL.Query()
+			if reader.ObjectKind() == symcache.ObjectKindPE {
+				assert.Equal(t, "pe", q.Get("object_kind"))
+				assert.Equal(t, "x86_64", q.Get("arch"))
+			}
 			fake.mu.Lock()
 			existing, exists := fake.files[debugID]
 			created := !exists

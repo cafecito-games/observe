@@ -278,6 +278,9 @@ Use `debug/pe` to resolve long COFF section names and read the uncompressed DWAR
 by MinGW. Pass the absolute addresses and `OptionalHeader64.ImageBase` to `dwarfbuild`,
 which subtracts the base once.
 The existing symcache layout records kind `pe` (3) and architecture `amd64`.
+DIF upload and list metadata use the MinGW spelling `x86_64` for this architecture.
+When a stripped image has a `.gnu_debuglink`, the CLI checks the companion basename and
+CRC before upload. A PE cache resolves only images with type `pe` and the same UUID.
 
 ### 5.4 Inline expansion
 
@@ -386,7 +389,7 @@ CREATE TABLE debug_files (
     debug_id          TEXT PRIMARY KEY,   -- normalized lowercase UUID
     project_id        TEXT NOT NULL,
     code_id           TEXT NOT NULL DEFAULT '',
-    object_kind       TEXT NOT NULL,      -- macho | elf
+    object_kind       TEXT NOT NULL,      -- macho | elf | pe
     arch              TEXT NOT NULL,
     object_name       TEXT NOT NULL,
     original_size     INTEGER NOT NULL,
