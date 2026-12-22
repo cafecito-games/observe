@@ -282,8 +282,8 @@ func validateFilesSection(source io.ReaderAt, header Header) error {
 	}
 	stringsSize := uint64(header.StringsSize)
 	entriesPerChunk := uint32(validationChunkBytes / FileEntrySize)
-	chunk := make([]byte, int(entriesPerChunk)*FileEntrySize)
-	var stringScratch []byte
+	chunk := make([]byte, validationChunkBytes)
+	paths := make([]validationSpan, min(entriesPerChunk, header.FilesCount))
 
 	for start := uint32(0); start < header.FilesCount; start += entriesPerChunk {
 		batch := min(entriesPerChunk, header.FilesCount-start)
@@ -297,9 +297,10 @@ func validateFilesSection(source io.ReaderAt, header Header) error {
 			if uint64(record.pathOffset)+uint64(record.pathLength) > stringsSize {
 				return fmt.Errorf("%w: file %d path [%d, +%d) exceeds strings size %d", ErrStringOutOfBounds, start+item, record.pathOffset, record.pathLength, stringsSize)
 			}
-			if err := validateUTF8Span(source, header.StringsOffset, record.pathOffset, record.pathLength, &stringScratch); err != nil {
-				return fmt.Errorf("%w: file %d path", err, start+item)
-			}
+			paths[item] = validationSpan{record.pathOffset, record.pathOffset + record.pathLength, start + item}
+		}
+		if index, err := validateUTF8Spans(source, header.StringsOffset, paths[:batch], chunk); err != nil {
+			return fmt.Errorf("%w: file %d path", err, index)
 		}
 	}
 	return nil
@@ -312,8 +313,8 @@ func validateFuncsSection(source io.ReaderAt, header Header) error {
 	stringsSize := uint64(header.StringsSize)
 	parents := make([]uint32, header.FuncsCount)
 	entriesPerChunk := uint32(validationChunkBytes / FuncEntrySize)
-	chunk := make([]byte, int(entriesPerChunk)*FuncEntrySize)
-	var stringScratch []byte
+	chunk := make([]byte, validationChunkBytes)
+	names := make([]validationSpan, min(entriesPerChunk, header.FuncsCount))
 
 	for start := uint32(0); start < header.FuncsCount; start += entriesPerChunk {
 		batch := min(entriesPerChunk, header.FuncsCount-start)
@@ -328,9 +329,7 @@ func validateFuncsSection(source io.ReaderAt, header Header) error {
 			if uint64(record.nameOffset)+uint64(record.nameLength) > stringsSize {
 				return fmt.Errorf("%w: function %d name [%d, +%d) exceeds strings size %d", ErrStringOutOfBounds, funcIndex, record.nameOffset, record.nameLength, stringsSize)
 			}
-			if err := validateUTF8Span(source, header.StringsOffset, record.nameOffset, record.nameLength, &stringScratch); err != nil {
-				return fmt.Errorf("%w: function %d name", err, funcIndex)
-			}
+			names[item] = validationSpan{record.nameOffset, record.nameOffset + record.nameLength, funcIndex}
 			if record.parent != NoParent && record.parent >= header.FuncsCount {
 				return fmt.Errorf("%w: function %d parent %d >= %d", ErrInvalidParent, funcIndex, record.parent, header.FuncsCount)
 			}
@@ -339,26 +338,98 @@ func validateFuncsSection(source io.ReaderAt, header Header) error {
 			}
 			parents[funcIndex] = record.parent
 		}
+		if index, err := validateUTF8Spans(source, header.StringsOffset, names[:batch], chunk); err != nil {
+			return fmt.Errorf("%w: function %d name", err, index)
+		}
 	}
 
 	return detectParentCycles(parents)
 }
 
-func validateUTF8Span(source io.ReaderAt, stringsOffset uint32, offset uint32, length uint32, scratch *[]byte) error {
-	if length == 0 {
-		return nil
+// validationSpan holds a bounds-checked string interval and its original record index.
+type validationSpan struct {
+	start, end, index uint32
+}
+
+// validateUTF8Spans reuses one decoded record chunk as string scratch. Ordering
+// the references by offset groups distant repeats without breaking contiguous
+// runs of new names. Never read across a gap between referenced spans.
+func validateUTF8Spans(source io.ReaderAt, stringsOffset uint32, spans []validationSpan, scratch []byte) (uint32, error) {
+	slices.SortFunc(spans, func(a, b validationSpan) int {
+		if c := cmp.Compare(a.start, b.start); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.end, b.end)
+	})
+	spans = slices.CompactFunc(spans, func(a, b validationSpan) bool {
+		return a.start == b.start && a.end == b.end
+	})
+
+	for len(spans) > 0 {
+		first := spans[0]
+		start, end := first.start, first.end
+		if start == end {
+			spans = spans[1:]
+			continue
+		}
+		offset := int64(stringsOffset) + int64(start)
+		if end-start > uint32(len(scratch)) {
+			if err := validateLongString(source, offset, end-start, scratch); err != nil {
+				return first.index, err
+			}
+			spans = spans[1:]
+			continue
+		}
+
+		count := 1
+		for count < len(spans) {
+			next := spans[count]
+			if next.start > end || next.end-start > uint32(len(scratch)) {
+				break
+			}
+			end = max(end, next.end)
+			count++
+		}
+		if err := readExactAt(source, scratch[:end-start], offset); err != nil {
+			return first.index, err
+		}
+		// A valid run can still contain a reference that cuts a rune in half.
+		for _, span := range spans[:count] {
+			if !utf8.Valid(scratch[span.start-start : span.end-start]) {
+				return span.index, ErrInvalidUTF8
+			}
+		}
+		spans = spans[count:]
 	}
-	needed := int(length)
-	if cap(*scratch) < needed {
-		*scratch = make([]byte, needed)
-	}
-	buffer := (*scratch)[:needed]
-	fileOffset := int64(stringsOffset) + int64(offset)
-	if err := readExactAt(source, buffer, fileOffset); err != nil {
-		return err
-	}
-	if !utf8.Valid(buffer) {
-		return ErrInvalidUTF8
+	return 0, nil
+}
+
+func validateLongString(source io.ReaderAt, offset int64, remaining uint32, scratch []byte) error {
+	carry := 0
+	for remaining > 0 {
+		n := min(remaining, uint32(len(scratch)-carry))
+		chunk := scratch[:carry+int(n)]
+		if err := readExactAt(source, chunk[carry:], offset); err != nil {
+			return err
+		}
+		offset += int64(n)
+		remaining -= n
+
+		// Only an incomplete final rune may carry into the next chunk.
+		end := len(chunk)
+		if remaining > 0 {
+			last := end - 1
+			for last > 0 && !utf8.RuneStart(chunk[last]) {
+				last--
+			}
+			if !utf8.FullRune(chunk[last:]) {
+				end = last
+			}
+		}
+		if !utf8.Valid(chunk[:end]) {
+			return ErrInvalidUTF8
+		}
+		carry = copy(scratch, chunk[end:])
 	}
 	return nil
 }
