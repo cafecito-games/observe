@@ -35,6 +35,19 @@ public struct IssuesView: View {
         }
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(ObserveTab.issues.title)
+        #if os(macOS)
+            // macOS places issue search in the unified toolbar (⌘F-focusable) instead of an inline header field.
+            .observeSearchable(
+                text: Binding(
+                    get: { store.searchText },
+                    set: { store.updateSearch($0) }
+                ),
+                prompt: "Search titles and culprits"
+            )
+            .onSubmit(of: .search) {
+                Task { await store.submitSearch() }
+            }
+        #endif
         .overlay(alignment: .bottom) {
             bannerOverlay
         }
@@ -189,6 +202,9 @@ public struct IssuesView: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     swipeButtons(for: issue)
                 }
+                .contextMenu {
+                    swipeButtons(for: issue)
+                }
             }
 
             IssueListFooterView(
@@ -208,11 +224,13 @@ public struct IssuesView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(ObserveColors.backgroundPrimary)
-        .refreshable {
+        .observeRefreshable {
             await store.refresh()
         }
     }
+}
 
+extension IssuesView {
     @ViewBuilder
     private func swipeButtons(for issue: IssueGroup) -> some View {
         ForEach(IssueStatusAction.availableActions(for: issue.status), id: \.self) { action in

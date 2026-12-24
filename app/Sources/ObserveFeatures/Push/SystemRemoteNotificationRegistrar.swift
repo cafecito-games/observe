@@ -15,7 +15,7 @@ import ObserveKit
 public struct SystemRemoteNotificationRegistrar: RemoteNotificationRegistering, Sendable {
     /// System Settings deep link opening the macOS Notifications settings pane.
     internal static let macOSNotificationSettingsURLString =
-        "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        ObserveSystemSettingsOpener.macOSNotificationSettingsURLString
 
     public init() {}
 
@@ -39,23 +39,7 @@ public struct SystemRemoteNotificationRegistrar: RemoteNotificationRegistering, 
 
     @MainActor
     public func openNotificationSettings() async -> Bool {
-        #if canImport(UIKit)
-            return await Self.openFirstSupportedURL(
-                candidates: [
-                    UIApplication.openNotificationSettingsURLString,
-                    UIApplication.openSettingsURLString,
-                ],
-                canOpenURL: { UIApplication.shared.canOpenURL($0) },
-                openURL: { await UIApplication.shared.open($0) }
-            )
-        #elseif canImport(AppKit)
-            return Self.openNotificationSettingsURL(
-                urlString: Self.macOSNotificationSettingsURLString,
-                openURL: { NSWorkspace.shared.open($0) }
-            )
-        #else
-            return false
-        #endif
+        await ObserveSystemSettingsOpener.shared.openNotificationSettings()
     }
 
     @MainActor

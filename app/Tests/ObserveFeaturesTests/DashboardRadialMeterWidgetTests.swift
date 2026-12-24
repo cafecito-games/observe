@@ -7,7 +7,6 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("Dashboard Radial Meter Presentation")
 struct DashboardRadialMeterWidgetTests {
@@ -216,14 +215,14 @@ struct DashboardRadialMeterWidgetTests {
         #expect(logModel.meter.formattedValue == "4" && logModel.meter.formattedRatio == "40%")
         #expect(abs(logModel.meter.fillFraction - 0.4) < 1e-12)
 
-        let compactHost = UIHostingController(
+        let compactHost = ObserveHostingController(
             rootView: MeterWidgetView(title: "Error logs", rowHeight: .compact, outcome: logOutcome)
         )
         compactHost.view.frame = CGRect(x: 0, y: 0, width: 220, height: 110)
         compactHost.view.layoutIfNeeded()
         #expect(compactHost.view.bounds.width == 220)
 
-        let regularHost = UIHostingController(
+        let regularHost = ObserveHostingController(
             rootView: MeterWidgetView(title: "Error logs", rowHeight: .medium, outcome: logOutcome)
         )
         regularHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 200)

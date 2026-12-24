@@ -54,7 +54,7 @@ internal struct MetricAlertDraftSheet: View {
             }
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle(creationResult == nil ? "Create alert" : "Alert created")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .interactiveDismissDisabled(isSubmitting)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

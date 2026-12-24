@@ -131,6 +131,7 @@ public final class SystemDashboardBrightnessController: DashboardBrightnessContr
             }
             return 0.5
         #else
+            // Reviewed omission: macOS has no public display brightness API; Glance dims via an overlay.
             return 0.5
         #endif
     }
@@ -146,6 +147,7 @@ public final class SystemDashboardBrightnessController: DashboardBrightnessContr
             }
             screen.brightness = CGFloat(clamped)
         #else
+            // Reviewed omission: macOS dims Glance via a 45% black overlay in DashboardGlanceView.
             _ = clamped
         #endif
     }

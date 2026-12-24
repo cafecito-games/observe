@@ -94,7 +94,7 @@ extension DashboardCommitController {
         publishTransportStatus = nil
 
         let byClause = record.updatedBy.isEmpty ? "" : " by \(record.updatedBy)"
-        let localNote = sourceWasLocal ? " Your local copy remains on this iPad." : ""
+        let localNote = sourceWasLocal ? " Your local copy remains on this \(ObserveDeviceNoun.current)." : ""
         let message = "Published rev \(record.revision)\(byClause).\(localNote)"
         let success = DashboardCommitSuccess.published(
             catalogID: publishedID,
@@ -215,7 +215,7 @@ extension DashboardCommitController {
             phase = .indeterminateOutcome(
                 message:
                     "Could not verify whether your publish succeeded (\(observeError.localizedDescription)). "
-                    + "Your edits are preserved and can be saved on this iPad.",
+                    + "Your edits are preserved and can be saved on this \(ObserveDeviceNoun.current).",
                 latestServerRecord: nil
             )
             onAnnouncement?("Publish outcome indeterminate.")

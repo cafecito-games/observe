@@ -160,27 +160,7 @@ public struct DashboardFormulaEditorView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-            TextField("e.g. errors / total * 100", text: $draftExpression, axis: .vertical)
-                .lineLimit(2...5)
-                .textFieldStyle(.roundedBorder)
-                .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .accessibilityLabel(label)
-                .accessibilityHint("Arithmetic expression referencing declared queries or formulas.")
-                .onChange(of: draftExpression) { _, newValue in
-                    onCommitExpression(newValue)
-                    scheduleLiveAnalysis(for: newValue)
-                }
-                .onChange(of: expression) { _, externalValue in
-                    if externalValue != draftExpression {
-                        draftExpression = externalValue
-                        scheduleLiveAnalysis(for: externalValue)
-                    }
-                }
-                .onChange(of: symbols) { _, _ in
-                    scheduleLiveAnalysis(for: draftExpression)
-                }
+            formulaInputField
 
             if !draftExpression.isEmpty {
                 syntaxPreview
@@ -370,6 +350,46 @@ public struct DashboardFormulaEditorView: View {
                     self.completions = snapshot.completions
                 }
             }
+        }
+    }
+}
+
+extension DashboardFormulaEditorView {
+    private var formulaInputField: some View {
+        Group {
+            #if canImport(AppKit) && !canImport(UIKit)
+                ObserveASCIITextField(
+                    placeholder: "e.g. errors / total * 100",
+                    text: $draftExpression,
+                    isMonospaced: true,
+                    isMultiline: true,
+                    fontSize: 12,
+                    accessibilityLabelText: label,
+                    accessibilityHintText: "Arithmetic expression referencing declared queries or formulas."
+                )
+                .frame(minHeight: 44)
+            #else
+                TextField("e.g. errors / total * 100", text: $draftExpression, axis: .vertical)
+                    .lineLimit(2...5)
+                    .textFieldStyle(.roundedBorder)
+                    .font(ObserveTypography.code)
+                    .observePlainTextEntry()
+                    .accessibilityLabel(label)
+                    .accessibilityHint("Arithmetic expression referencing declared queries or formulas.")
+            #endif
+        }
+        .onChange(of: draftExpression) { _, newValue in
+            onCommitExpression(newValue)
+            scheduleLiveAnalysis(for: newValue)
+        }
+        .onChange(of: expression) { _, externalValue in
+            if externalValue != draftExpression {
+                draftExpression = externalValue
+                scheduleLiveAnalysis(for: externalValue)
+            }
+        }
+        .onChange(of: symbols) { _, _ in
+            scheduleLiveAnalysis(for: draftExpression)
         }
     }
 }

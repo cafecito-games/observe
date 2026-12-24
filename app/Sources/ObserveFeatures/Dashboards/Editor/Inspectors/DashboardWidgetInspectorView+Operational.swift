@@ -71,8 +71,7 @@ extension DashboardWidgetInspectorView {
                     )
                 )
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .frame(minHeight: 110)
                 .padding(ObserveSpacing.xs)
                 .background(
@@ -378,8 +377,7 @@ extension DashboardWidgetInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel(field.displayName)
         }
     }

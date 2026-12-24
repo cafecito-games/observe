@@ -30,9 +30,9 @@ internal struct TimeSeriesAnnotationPopoverView: View {
                     eventRow(event)
                 }
             }
-            .listStyle(.insetGrouped)
+            .observeGroupedListStyle()
             .navigationTitle(headerTitle)
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done", action: onDismiss)

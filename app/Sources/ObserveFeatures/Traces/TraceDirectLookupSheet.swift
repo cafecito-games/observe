@@ -78,7 +78,7 @@ internal struct TraceDirectLookupSheet: View {
             .padding(ObserveSpacing.xl)
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Open Trace by ID")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -91,8 +91,7 @@ internal struct TraceDirectLookupSheet: View {
                 isInputFocused = true
             }
         }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
+        .observeSheetSizing(.compactForm)
     }
 
     private func submitLookup() {

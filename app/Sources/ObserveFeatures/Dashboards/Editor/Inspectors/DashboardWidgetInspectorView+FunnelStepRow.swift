@@ -104,8 +104,7 @@ extension DashboardWidgetInspectorView {
                 )
             )
             .textFieldStyle(.roundedBorder)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .font(ObserveTypography.code)
             .frame(maxWidth: 140)
             .accessibilityLabel("Stage \(index + 1) identifier")
@@ -217,8 +216,7 @@ extension DashboardWidgetInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Stage \(index + 1) formula")
 
             let namedFormulas = session.draft.formulas.sorted { $0.name < $1.name }

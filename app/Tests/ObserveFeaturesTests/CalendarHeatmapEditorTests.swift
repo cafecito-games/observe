@@ -6,7 +6,6 @@ import ObserveKit
 import ObserveTestKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -105,7 +104,7 @@ struct CalendarHeatmapEditorTests {
         }
 
         let inspector = DashboardWidgetInspectorView(session: session, widgetID: widgetID)
-        let controller = UIHostingController(rootView: inspector)
+        let controller = ObserveHostingController(rootView: inspector)
         controller.view.frame = CGRect(x: 0, y: 0, width: 380, height: 640)
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()

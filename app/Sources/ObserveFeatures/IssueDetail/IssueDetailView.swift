@@ -50,15 +50,16 @@ public struct IssueDetailView: View {
         contentBody
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Issue")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 if let shareSummary = store.shareSummary {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .primaryAction) {
                         ShareLink(item: shareSummary) {
                             Image(systemName: "square.and.arrow.up")
                                 .foregroundStyle(ObserveColors.textSecondary)
                         }
                         .accessibilityLabel("Share issue")
+                        .help("Share Issue")
                     }
                 }
             }
@@ -160,7 +161,7 @@ public struct IssueDetailView: View {
             .padding(.top, ObserveSpacing.md)
             .padding(.bottom, hasOverlayBanner ? 96 : ObserveSpacing.xxl)
         }
-        .refreshable {
+        .observeRefreshable {
             await store.refresh()
         }
     }

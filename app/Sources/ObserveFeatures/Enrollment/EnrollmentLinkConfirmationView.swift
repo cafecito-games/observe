@@ -11,9 +11,9 @@ import SwiftUI
 /// the single-use code.
 @MainActor
 public struct EnrollmentLinkConfirmationView: View {
-    @Bindable private var store: EnrollmentStore
-    private let bannerGuidance: ObserveErrorGuidance?
-    private let onCancel: (() -> Void)?
+    @Bindable internal var store: EnrollmentStore
+    internal let bannerGuidance: ObserveErrorGuidance?
+    internal let onCancel: (() -> Void)?
 
     public init(
         store: EnrollmentStore,
@@ -26,6 +26,14 @@ public struct EnrollmentLinkConfirmationView: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+            macOSBody
+        #else
+            iOSBody
+        #endif
+    }
+
+    private var iOSBody: some View {
         VStack(spacing: 0) {
             headerBar
 
@@ -126,7 +134,7 @@ public struct EnrollmentLinkConfirmationView: View {
         }
     }
 
-    private func serverDetailsCard(for payload: EnrollmentQRPayload) -> some View {
+    internal func serverDetailsCard(for payload: EnrollmentQRPayload) -> some View {
         VStack(spacing: 0) {
             detailRow(
                 label: "Server URL",
@@ -225,7 +233,7 @@ public struct EnrollmentLinkConfirmationView: View {
         .padding(.vertical, ObserveSpacing.md)
     }
 
-    private func warningCallout(title: String, message: String, footnote: String? = nil) -> some View {
+    internal func warningCallout(title: String, message: String, footnote: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
             HStack(alignment: .top, spacing: ObserveSpacing.sm) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -260,7 +268,9 @@ public struct EnrollmentLinkConfirmationView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.lg, style: .continuous))
     }
+}
 
+extension EnrollmentLinkConfirmationView {
     private var expiredOrMissingLinkCard: some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
             Text("Enrolment link unavailable")
@@ -286,9 +296,7 @@ public struct EnrollmentLinkConfirmationView: View {
             .fill(ObserveColors.borderSubtle)
             .frame(height: 1)
     }
-}
 
-extension EnrollmentLinkConfirmationView {
     private var footerActions: some View {
         VStack(spacing: ObserveSpacing.md) {
             if store.scannedPayload != nil {
@@ -332,9 +340,15 @@ extension EnrollmentLinkConfirmationView {
                 .buttonStyle(.plain)
 
                 if onCancel != nil {
-                    Button("Scan QR code instead") { store.returnToScanner() }
-                        .font(ObserveTypography.bodySemibold)
-                        .foregroundStyle(ObserveColors.accentText)
+                    #if os(iOS)
+                        Button("Scan QR code instead") { store.returnToScanner() }
+                            .font(ObserveTypography.bodySemibold)
+                            .foregroundStyle(ObserveColors.accentText)
+                    #else
+                        Button("Enter server details") { store.openManualEntry() }
+                            .font(ObserveTypography.bodySemibold)
+                            .foregroundStyle(ObserveColors.accentText)
+                    #endif
                 } else {
                     Button("Enter URL and token") { store.openManualEntry() }
                         .font(ObserveTypography.bodySemibold)
@@ -348,15 +362,20 @@ extension EnrollmentLinkConfirmationView {
         .background(ObserveColors.backgroundPrimary)
     }
 
-    private func handleCancelAction() {
+    internal func handleCancelAction() {
         if let onCancel {
             onCancel()
         } else {
-            store.returnToScanner()
+            #if os(iOS)
+                store.returnToScanner()
+            #else
+                // macOS has no scanner step; cancelling returns to the enrollment setup view.
+                store.openManualEntry()
+            #endif
         }
     }
 
-    private func handleGuidanceAction(_ guidance: ObserveErrorGuidance) {
+    internal func handleGuidanceAction(_ guidance: ObserveErrorGuidance) {
         if store.hasPendingPersistence {
             store.retryPendingPersistence()
             return

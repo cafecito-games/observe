@@ -105,8 +105,7 @@ public struct DashboardIdentityFormSheet: View {
 
                     TextField("Storage name (e.g. checkout-health)", text: $storageName)
                         .font(ObserveTypography.code)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .observePlainTextEntry()
                         .accessibilityLabel("Storage name")
                         .onChange(of: storageName) { _, newName in
                             submitErrorMessage = nil
@@ -152,7 +151,7 @@ public struct DashboardIdentityFormSheet: View {
                 }
             }
             .navigationTitle(navigationTitle)
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)
@@ -222,7 +221,7 @@ public struct DashboardPublishedDeleteSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(ObserveColors.backgroundPrimary)
             .navigationTitle("Delete Published Board")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onDismiss)
@@ -324,7 +323,8 @@ public struct DashboardPublishedDeleteSheet: View {
 
             Text(
                 state.hasSameNameOtherSource
-                    ? "Deletes ONLY the published server board. Your local copy on this iPad will not be touched."
+                    ? "Deletes ONLY the published server board. "
+                        + "Your local copy on this \(ObserveDeviceNoun.current) will not be touched."
                     : "Deletes this published dashboard from the server for everyone using this server."
             )
             .font(ObserveTypography.bodySecondary)

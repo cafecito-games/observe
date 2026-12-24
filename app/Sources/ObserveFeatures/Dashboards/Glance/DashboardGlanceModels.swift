@@ -69,7 +69,7 @@ public enum DashboardGlanceValidationError: Error, LocalizedError, Sendable, Has
         case .missingDocument:
             return "Cannot enter Glance mode until the dashboard document has finished loading."
         case .compactWidthUnsupported:
-            return "Glance mode is available only on regular-width iPad layouts."
+            return "Glance mode is available only on regular-width layouts."
         case .emptySectionID:
             return "Cannot enter Glance mode: glance.sections contains an empty section identifier."
         case .unknownSectionIDs(let ids):

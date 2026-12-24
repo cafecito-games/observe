@@ -41,15 +41,22 @@ internal struct MetricSavedQueriesSheet: View {
                                     Label("Delete", systemImage: "trash")
                                 }
                             }
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    onDelete(record.id)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
                         }
                     }
-                    .listStyle(.insetGrouped)
+                    .observeGroupedListStyle()
                     .scrollContentBackground(.hidden)
                 }
             }
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Saved Queries")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") {
@@ -160,7 +167,7 @@ internal struct MetricSaveQuerySheet: View {
             .scrollContentBackground(.hidden)
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Save Query")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

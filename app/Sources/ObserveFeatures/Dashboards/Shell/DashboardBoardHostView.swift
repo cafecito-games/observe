@@ -12,7 +12,7 @@ import SwiftUI
 @MainActor
 public struct DashboardBoardHostView: View {
     @Environment(\.openURL) private var openURL
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.observeHorizontalSizeClass) private var horizontalSizeClass
 
     public let boardID: DashboardCatalogID
     private let context: ObserveShellContext
@@ -55,7 +55,7 @@ public struct DashboardBoardHostView: View {
             }
         )
         .navigationTitle(navigationTitle(for: store))
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
         .alert(
             "Unable to start Glance mode",
             isPresented: Binding(

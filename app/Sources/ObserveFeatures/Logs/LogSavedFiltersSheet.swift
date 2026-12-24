@@ -89,6 +89,19 @@ internal struct LogSavedFiltersSheet: View {
                                         }
                                         .tint(ObserveColors.accent)
                                     }
+                                    .contextMenu {
+                                        Button {
+                                            renamingRecord = record
+                                        } label: {
+                                            Label("Rename", systemImage: "pencil")
+                                        }
+
+                                        Button(role: .destructive) {
+                                            store.deleteSavedFilter(id: record.id)
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
                                     .accessibilityAction(named: "Rename") {
                                         renamingRecord = record
                                     }
@@ -111,24 +124,37 @@ internal struct LogSavedFiltersSheet: View {
                                                 Label("Delete", systemImage: "trash")
                                             }
                                         }
+                                        .contextMenu {
+                                            Button(role: .destructive) {
+                                                store.deleteSavedFilter(id: record.id)
+                                            } label: {
+                                                Label("Delete", systemImage: "trash")
+                                            }
+                                        }
                                 }
                             } header: {
                                 Text("Unreadable Saved Filters")
                             } footer: {
-                                let footerText =
-                                    "These records cannot be recalled because their payload format "
-                                    + "is unsupported or damaged. Swipe to delete."
+                                #if os(macOS)
+                                    let footerText =
+                                        "These records cannot be recalled because their payload format "
+                                        + "is unsupported or damaged. Choose Delete to remove."
+                                #else
+                                    let footerText =
+                                        "These records cannot be recalled because their payload format "
+                                        + "is unsupported or damaged. Swipe to delete."
+                                #endif
                                 Text(footerText)
                             }
                         }
                     }
-                    .listStyle(.insetGrouped)
+                    .observeGroupedListStyle()
                     .scrollContentBackground(.hidden)
                 }
             }
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Saved Filters")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") {
@@ -149,8 +175,7 @@ internal struct LogSavedFiltersSheet: View {
                 LogRenameSavedFilterSheet(store: store, record: record)
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .observeSheetSizing(.form)
         .onAppear {
             store.loadSavedFilters()
         }
@@ -260,10 +285,11 @@ internal struct LogSaveFilterSheet: View {
                     }
                 }
             }
+            .observeGroupedFormStyle()
             .scrollContentBackground(.hidden)
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Save Filter")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -279,7 +305,7 @@ internal struct LogSaveFilterSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .observeSheetSizing(.form, showDragIndicatorOnIOS: false)
     }
 
     private func performSave() {
@@ -301,76 +327,6 @@ internal struct LogSaveFilterSheet: View {
                 .font(ObserveTypography.codeCompact)
                 .foregroundStyle(ObserveColors.textPrimary)
                 .multilineTextAlignment(.trailing)
-        }
-    }
-}
-
-/// Sheet renaming an existing saved log filter while preserving its snapshot and creation timestamp.
-@MainActor
-internal struct LogRenameSavedFilterSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Bindable private var store: LogTailStore
-    let record: SavedLogFilterRecord
-
-    @State private var title: String
-    @State private var inlineError: String?
-
-    init(store: LogTailStore, record: SavedLogFilterRecord) {
-        self.store = store
-        self.record = record
-        self._title = State(initialValue: record.title)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Filter Name") {
-                    TextField(record.snapshot?.defaultTitle ?? record.title, text: $title)
-                        .font(ObserveTypography.body)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                        .submitLabel(.done)
-                        .onSubmit {
-                            performRename()
-                        }
-                }
-                .listRowBackground(ObserveColors.surfaceCard)
-
-                if let inlineError {
-                    Section {
-                        Label(inlineError, systemImage: "exclamationmark.triangle")
-                            .font(ObserveTypography.caption)
-                            .foregroundStyle(ObserveSeverity.critical.color)
-                            .listRowBackground(ObserveSeverity.critical.surfaceColor)
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Rename Filter")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        performRename()
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
-
-    private func performRename() {
-        if store.renameSavedFilter(id: record.id, title: title) != nil {
-            inlineError = nil
-            dismiss()
-        } else {
-            inlineError = store.savedFiltersPersistenceError ?? "Unable to rename saved filter."
         }
     }
 }

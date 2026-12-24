@@ -11,7 +11,7 @@ import SwiftUI
 /// controls, unobtrusive unavailable-alert status cues, and deterministic full-screen alert takeover.
 @MainActor
 public struct DashboardGlanceView: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.observeHorizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -43,10 +43,24 @@ public struct DashboardGlanceView: View {
                 .ignoresSafeArea()
 
             activeContent
+
+            #if os(macOS)
+                // macOS has no public display brightness API; apply a 45% non-interactive dim overlay (spec §4.6).
+                Color.black
+                    .opacity(controller.isDimmed ? 0.45 : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .animation(
+                        reduceMotion ? nil : .easeInOut(duration: 0.6),
+                        value: controller.isDimmed
+                    )
+                    .accessibilityHidden(true)
+            #endif
         }
         .environment(\.dashboardPresentationMode, .glance)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if os(iOS)
+            // Reviewed omission on macOS: desktop windows have no iOS status bar.
             .statusBarHidden(true)
         #endif
         .onKeyPress(.escape) {

@@ -181,8 +181,7 @@ extension DashboardWidgetInspectorView {
                 )
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel(config.label)
 
                 if !config.candidates.isEmpty {

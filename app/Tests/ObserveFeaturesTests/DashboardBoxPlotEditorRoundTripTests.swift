@@ -7,7 +7,6 @@ import ObserveKit
 import ObserveTestKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -105,7 +104,7 @@ struct DashboardBoxPlotEditorRoundTripTests {
         }
         #expect(previewData == fixture)
 
-        let host = UIHostingController(rootView: DashboardWidgetLivePreviewView(controller: controller))
+        let host = ObserveHostingController(rootView: DashboardWidgetLivePreviewView(controller: controller))
         host.view.frame = CGRect(x: 0, y: 0, width: 520, height: 280)
         host.view.layoutIfNeeded()
         #expect(host.view.bounds.width == 520)

@@ -61,7 +61,7 @@ public final class DashboardEditSceneController {
         self.catalogStore = catalogStore
         self.services = services
         self.rendererRegistry = rendererRegistry
-        self.announcer = announcer ?? UIKitDashboardAccessibilityAnnouncer()
+        self.announcer = announcer ?? SystemDashboardAccessibilityAnnouncer.makeDefault()
         self.onReenrollmentRequired = onReenrollmentRequired
         self.lifecycleController = DashboardLifecycleController(
             catalogStore: catalogStore,

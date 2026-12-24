@@ -38,12 +38,7 @@ struct EnrollmentDeepLinkTests {
             createdAt: Date(timeIntervalSince1970: 1_765_200_000)
         )
         let fakeService = FakeEnrollmentService(response: .success(claim))
-        let cameraProvider = EnrollmentStubCameraProvider(initialStatus: .notDetermined, requestResult: true)
-        let shellStore = makeShellStore(
-            harness: harness,
-            enrollmentService: fakeService,
-            cameraProvider: cameraProvider
-        )
+        let shellStore = makeFirstRunShellStore(harness: harness, enrollmentService: fakeService)
 
         #expect(shellStore.rootRoute == .enrollment(notice: nil))
         let previousPresentationID = shellStore.enrollmentPresentationID
@@ -66,7 +61,9 @@ struct EnrollmentDeepLinkTests {
         await enrollmentStore.onAppear()
 
         #expect(enrollmentStore.step == .linkConfirmation)
-        #expect(enrollmentStore.cameraAuthorization == .notDetermined)
+        #if os(iOS)
+            #expect(enrollmentStore.cameraAuthorization == .notDetermined)
+        #endif
         #expect(enrollmentStore.scannedPayload?.serverURL.absoluteString == "https://observe.lhr:8081")
         #expect(enrollmentStore.scannedPayload?.label == "prod")
         #expect(
@@ -287,27 +284,61 @@ struct EnrollmentDeepLinkTests {
         shellStore.presentAddServerSheet()
         #expect(shellStore.pendingDeepLinkEnrollment == nil)
         let store = shellStore.makeEnrollmentStore()
-        #expect(store.step == .scanner)
+        #expect(store.step == EnrollmentStore.defaultInitialStep)
         #expect(store.scannedPayload == nil)
     }
 }
 
 extension EnrollmentDeepLinkTests {
     @MainActor
-    private func makeShellStore(
+    private func makeFirstRunShellStore(
         harness: ShellTestHarness,
-        enrollmentService: FakeEnrollmentService,
-        cameraProvider: EnrollmentStubCameraProvider = EnrollmentStubCameraProvider(initialStatus: .denied)
+        enrollmentService: FakeEnrollmentService
     ) -> ObserveAppShellStore {
-        ObserveAppShellStore(
-            profileStore: harness.profileStore,
-            serviceSessionFactory: harness.sessionFactory,
-            localDashboardRepositoryProvider: { harness.localDashboardRepository },
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: enrollmentService),
-            cameraAuthorizationProvider: cameraProvider,
-            pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
-            remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
-            userDefaults: harness.userDefaults
-        )
+        #if os(iOS)
+            return makeShellStore(
+                harness: harness,
+                enrollmentService: enrollmentService,
+                cameraProvider: EnrollmentStubCameraProvider(initialStatus: .notDetermined, requestResult: true)
+            )
+        #else
+            return makeShellStore(harness: harness, enrollmentService: enrollmentService)
+        #endif
     }
+
+    #if os(iOS)
+        @MainActor
+        private func makeShellStore(
+            harness: ShellTestHarness,
+            enrollmentService: FakeEnrollmentService,
+            cameraProvider: EnrollmentStubCameraProvider = EnrollmentStubCameraProvider(initialStatus: .denied)
+        ) -> ObserveAppShellStore {
+            ObserveAppShellStore(
+                profileStore: harness.profileStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: { harness.localDashboardRepository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: enrollmentService),
+                cameraAuthorizationProvider: cameraProvider,
+                pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
+                remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
+                userDefaults: harness.userDefaults
+            )
+        }
+    #else
+        @MainActor
+        private func makeShellStore(
+            harness: ShellTestHarness,
+            enrollmentService: FakeEnrollmentService
+        ) -> ObserveAppShellStore {
+            ObserveAppShellStore(
+                profileStore: harness.profileStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: { harness.localDashboardRepository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: enrollmentService),
+                pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
+                remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
+                userDefaults: harness.userDefaults
+            )
+        }
+    #endif
 }

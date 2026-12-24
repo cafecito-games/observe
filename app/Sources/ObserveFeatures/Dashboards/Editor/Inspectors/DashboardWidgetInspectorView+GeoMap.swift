@@ -69,8 +69,7 @@ extension DashboardWidgetInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Region dimension")
         }
     }

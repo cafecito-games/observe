@@ -80,8 +80,7 @@ extension DashboardWidgetInspectorView {
         )
         .font(ObserveTypography.codeCompact)
         .textFieldStyle(.roundedBorder)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
+        .observePlainTextEntry()
 
         TextField(
             "Heading label (optional)",
@@ -143,8 +142,7 @@ extension DashboardWidgetInspectorView {
         )
         .font(ObserveTypography.codeCompact)
         .textFieldStyle(.roundedBorder)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
+        .observePlainTextEntry()
 
         Picker(
             "Aggregation Order",
@@ -224,8 +222,7 @@ extension DashboardWidgetInspectorView {
         )
         .font(ObserveTypography.codeCompact)
         .textFieldStyle(.roundedBorder)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
+        .observePlainTextEntry()
 
         Toggle(
             "Show cell sparkline",

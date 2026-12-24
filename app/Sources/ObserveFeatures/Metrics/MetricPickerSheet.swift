@@ -36,16 +36,15 @@ internal struct MetricPickerSheet: View {
                         .buttonStyle(.plain)
                         .listRowBackground(ObserveColors.surfaceCard)
                     }
-                    .listStyle(.insetGrouped)
+                    .observeGroupedListStyle()
                     .scrollContentBackground(.hidden)
                 }
             }
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Select Metric")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(
+            .observeNavigationTitleDisplayMode(.inline)
+            .observeSearchable(
                 text: $store.metricSearchText,
-                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "Search metrics, type, or unit"
             )
             .toolbar {
@@ -56,6 +55,7 @@ internal struct MetricPickerSheet: View {
                 }
             }
         }
+        .observeSheetSizing(.metricPicker, showDragIndicatorOnIOS: false)
     }
 
     private func metricRow(_ metric: MetricNameInfo) -> some View {
@@ -210,13 +210,13 @@ internal struct MetricWhereFilterSheet: View {
                             }
                         }
                     }
-                    .listStyle(.insetGrouped)
+                    .observeGroupedListStyle()
                     .scrollContentBackground(.hidden)
                 }
             }
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Add Where Filter")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

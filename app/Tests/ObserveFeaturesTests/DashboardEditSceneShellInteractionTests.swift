@@ -7,7 +7,6 @@ import ObserveKit
 import ObserveTestKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -152,7 +151,7 @@ struct DashboardEditSceneShellInteractionTests {
     }
 
     private func renderHostedSize<V: View>(_ view: V) -> CGSize {
-        let host = UIHostingController(rootView: view)
+        let host = ObserveHostingController(rootView: view)
         return host.sizeThatFits(in: CGSize(width: 400, height: 600))
     }
 

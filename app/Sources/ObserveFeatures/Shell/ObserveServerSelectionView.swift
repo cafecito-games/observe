@@ -65,15 +65,15 @@ internal struct ObserveServerSelectionView: View {
             .scrollContentBackground(.hidden)
             .background(ObserveColors.backgroundSecondary)
             .navigationTitle("Servers")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("Close") {
                         dismiss()
                     }
                 }
 
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     NavigationLink("Manage") {
                         ObserveServerManagementView(shellStore: shellStore)
                     }
@@ -157,18 +157,21 @@ private struct ObserveServerManagementView: View {
     var body: some View {
         List {
             Section {
-                Text("Remove saved servers from this iPhone. This does not contact or modify the server.")
-                    .font(ObserveTypography.bodySecondary)
-                    .foregroundStyle(ObserveColors.textTertiary)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(
-                        EdgeInsets(
-                            top: ObserveSpacing.sm,
-                            leading: 0,
-                            bottom: ObserveSpacing.sm,
-                            trailing: 0
-                        )
+                Text(
+                    "Remove saved servers from this \(ObserveDeviceNoun.current). "
+                        + "This does not contact or modify the server."
+                )
+                .font(ObserveTypography.bodySecondary)
+                .foregroundStyle(ObserveColors.textTertiary)
+                .listRowBackground(Color.clear)
+                .listRowInsets(
+                    EdgeInsets(
+                        top: ObserveSpacing.sm,
+                        leading: 0,
+                        bottom: ObserveSpacing.sm,
+                        trailing: 0
                     )
+                )
             }
 
             Section {
@@ -217,13 +220,20 @@ private struct ObserveServerManagementView: View {
                             Label("Remove", systemImage: "trash")
                         }
                     }
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            pendingRemoval = profile
+                        } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                    }
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .background(ObserveColors.backgroundSecondary)
         .navigationTitle("Manage Servers")
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
         .alert(item: $pendingRemoval) { profile in
             Alert(
                 title: Text("Remove “\(profile.displayName)”?"),
@@ -280,7 +290,8 @@ private struct ObserveServerManagementView: View {
 
     private func removalConfirmationMessage(for profile: ServerProfileSnapshot) -> String {
         let base =
-            "Its saved profile and credentials will be removed from this iPhone. The server itself is not changed."
+            "Its saved profile and credentials will be removed from this \(ObserveDeviceNoun.current). "
+            + "The server itself is not changed."
         guard profile.id == shellStore.activeServer?.id, shellStore.enrolledProfiles.count > 1 else {
             return base
         }

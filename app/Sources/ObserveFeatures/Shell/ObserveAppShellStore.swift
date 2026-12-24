@@ -40,8 +40,11 @@ public final class ObserveAppShellStore {
     internal let localDashboardRepositoryProvider: @MainActor () throws -> any LocalDashboardRepository
     @ObservationIgnored
     private let enrollmentClientFactory: any EnrollmentClientFactory
-    @ObservationIgnored
-    private let cameraAuthorizationProvider: any CameraAuthorizationProviding
+    #if os(iOS)
+        // Reviewed omission on macOS: camera QR scanning is iOS-only.
+        @ObservationIgnored
+        private let cameraAuthorizationProvider: any CameraAuthorizationProviding
+    #endif
     @ObservationIgnored
     public let gitHubWebAuthSessionPerformer: any GitHubWebAuthSessionPerforming
     @ObservationIgnored
@@ -61,61 +64,117 @@ public final class ObserveAppShellStore {
     @ObservationIgnored
     internal let reenrollmentTaskBag = ReenrollmentTaskBag()
 
-    public init(
-        profileStore: ServerProfileStore,
-        serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
-        localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
-            try SwiftDataLocalDashboardRepository.openSharedPersistent()
-        },
-        enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
-        cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
-        gitHubWebAuthSessionPerformer: any GitHubWebAuthSessionPerforming = SystemGitHubWebAuthSessionPerformer(),
-        pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
-        remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
-        pushEnvironment: PushEnvironment = .currentBuildDefault,
-        pushBridge: ObservePushBridge = ObservePushBridge(),
-        userDefaults: UserDefaults = .standard
-    ) {
-        let preferences = ObserveShellPreferencesStore(userDefaults: userDefaults)
-        let restoredTab = preferences.loadLastSelectedTab()
-        let restoredTimeRange = preferences.loadLastTimeRange()
-        let coordinator = PushNotificationCoordinator(
-            notificationCenter: pushNotificationCenter,
-            remoteRegistrar: remoteNotificationRegistrar,
-            userDefaults: userDefaults,
-            environment: pushEnvironment
-        )
+    #if os(iOS)
+        public init(
+            profileStore: ServerProfileStore,
+            serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
+            localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
+                try SwiftDataLocalDashboardRepository.openSharedPersistent()
+            },
+            enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
+            cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
+            gitHubWebAuthSessionPerformer: any GitHubWebAuthSessionPerforming = SystemGitHubWebAuthSessionPerformer(),
+            pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
+            remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
+            pushEnvironment: PushEnvironment = .currentBuildDefault,
+            pushBridge: ObservePushBridge = ObservePushBridge(),
+            userDefaults: UserDefaults = .standard
+        ) {
+            let preferences = ObserveShellPreferencesStore(userDefaults: userDefaults)
+            let restoredTab = preferences.loadLastSelectedTab()
+            let restoredTimeRange = preferences.loadLastTimeRange()
+            let coordinator = PushNotificationCoordinator(
+                notificationCenter: pushNotificationCenter,
+                remoteRegistrar: remoteNotificationRegistrar,
+                userDefaults: userDefaults,
+                environment: pushEnvironment
+            )
 
-        self.profileStore = profileStore
-        self.serviceSessionFactory = serviceSessionFactory
-        self.localDashboardRepositoryProvider = localDashboardRepositoryProvider
-        self.enrollmentClientFactory = enrollmentClientFactory
-        self.cameraAuthorizationProvider = cameraAuthorizationProvider
-        self.gitHubWebAuthSessionPerformer = gitHubWebAuthSessionPerformer
-        self.preferencesStore = preferences
-        self.pushBridge = pushBridge
-        self.pushCoordinator = coordinator
-        self.selectedTimeRange = restoredTimeRange
-        self.router = AppRouter(selectedTab: restoredTab)
-        self.enrolledProfiles = []
-        self.activeServer = nil
-        self.activeSession = nil
-        self.dashboardSession = nil
-        self.serverSessionToken = UUID()
-        self.enrollmentPresentationID = UUID()
-        self.canCancelRootEnrollment = false
-        self.rootRoute = .enrollment(notice: nil)
+            self.profileStore = profileStore
+            self.serviceSessionFactory = serviceSessionFactory
+            self.localDashboardRepositoryProvider = localDashboardRepositoryProvider
+            self.enrollmentClientFactory = enrollmentClientFactory
+            self.cameraAuthorizationProvider = cameraAuthorizationProvider
+            self.gitHubWebAuthSessionPerformer = gitHubWebAuthSessionPerformer
+            self.preferencesStore = preferences
+            self.pushBridge = pushBridge
+            self.pushCoordinator = coordinator
+            self.selectedTimeRange = restoredTimeRange
+            self.router = AppRouter(selectedTab: restoredTab)
+            self.enrolledProfiles = []
+            self.activeServer = nil
+            self.activeSession = nil
+            self.dashboardSession = nil
+            self.serverSessionToken = UUID()
+            self.enrollmentPresentationID = UUID()
+            self.canCancelRootEnrollment = false
+            self.rootRoute = .enrollment(notice: nil)
 
-        self.router.setOnTabSelected { [weak preferences] selectedTab in
-            preferences?.saveLastSelectedTab(selectedTab)
+            self.router.setOnTabSelected { [weak preferences] selectedTab in
+                preferences?.saveLastSelectedTab(selectedTab)
+            }
+
+            // Resolve the launch route and any buffered cold-launch push notification synchronously
+            // so the very first render lands directly on Alert Detail with zero flash of Dashboards.
+            let launchNotification = pushBridge.consumeBufferedLaunchNotification()
+            resolveInitialLaunchState(launchNotification: launchNotification)
+            bindPushInfrastructure()
         }
+    #else
+        public init(
+            profileStore: ServerProfileStore,
+            serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
+            localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
+                try SwiftDataLocalDashboardRepository.openSharedPersistent()
+            },
+            enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
+            gitHubWebAuthSessionPerformer: any GitHubWebAuthSessionPerforming = SystemGitHubWebAuthSessionPerformer(),
+            pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
+            remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
+            pushEnvironment: PushEnvironment = .currentBuildDefault,
+            pushBridge: ObservePushBridge = ObservePushBridge(),
+            userDefaults: UserDefaults = .standard
+        ) {
+            let preferences = ObserveShellPreferencesStore(userDefaults: userDefaults)
+            let restoredTab = preferences.loadLastSelectedTab()
+            let restoredTimeRange = preferences.loadLastTimeRange()
+            let coordinator = PushNotificationCoordinator(
+                notificationCenter: pushNotificationCenter,
+                remoteRegistrar: remoteNotificationRegistrar,
+                userDefaults: userDefaults,
+                environment: pushEnvironment
+            )
 
-        // Resolve the launch route and any buffered cold-launch push notification synchronously
-        // so the very first render lands directly on Alert Detail with zero flash of Dashboards.
-        let launchNotification = pushBridge.consumeBufferedLaunchNotification()
-        resolveInitialLaunchState(launchNotification: launchNotification)
-        bindPushInfrastructure()
-    }
+            self.profileStore = profileStore
+            self.serviceSessionFactory = serviceSessionFactory
+            self.localDashboardRepositoryProvider = localDashboardRepositoryProvider
+            self.enrollmentClientFactory = enrollmentClientFactory
+            self.gitHubWebAuthSessionPerformer = gitHubWebAuthSessionPerformer
+            self.preferencesStore = preferences
+            self.pushBridge = pushBridge
+            self.pushCoordinator = coordinator
+            self.selectedTimeRange = restoredTimeRange
+            self.router = AppRouter(selectedTab: restoredTab)
+            self.enrolledProfiles = []
+            self.activeServer = nil
+            self.activeSession = nil
+            self.dashboardSession = nil
+            self.serverSessionToken = UUID()
+            self.enrollmentPresentationID = UUID()
+            self.canCancelRootEnrollment = false
+            self.rootRoute = .enrollment(notice: nil)
+
+            self.router.setOnTabSelected { [weak preferences] selectedTab in
+                preferences?.saveLastSelectedTab(selectedTab)
+            }
+
+            // Resolve the launch route and any buffered cold-launch push notification synchronously
+            // so the very first render lands directly on Alert Detail with zero flash of Dashboards.
+            let launchNotification = pushBridge.consumeBufferedLaunchNotification()
+            resolveInitialLaunchState(launchNotification: launchNotification)
+            bindPushInfrastructure()
+        }
+    #endif
 
     /// Service container bound to the currently active server profile, if enrolled and authenticated.
     public var activeServices: ObserveServiceContainer? {
@@ -152,12 +211,20 @@ public final class ObserveAppShellStore {
 
     /// Creates a fresh ``EnrollmentStore`` wired to this shell's factories and profile persistence.
     public func makeEnrollmentStore() -> EnrollmentStore {
-        EnrollmentStore(
-            enrollmentClientFactory: enrollmentClientFactory,
-            profileStore: profileStore,
-            cameraAuthorizationProvider: cameraAuthorizationProvider,
-            initialDeepLink: pendingDeepLinkEnrollment
-        )
+        #if os(iOS)
+            return EnrollmentStore(
+                enrollmentClientFactory: enrollmentClientFactory,
+                profileStore: profileStore,
+                cameraAuthorizationProvider: cameraAuthorizationProvider,
+                initialDeepLink: pendingDeepLinkEnrollment
+            )
+        #else
+            return EnrollmentStore(
+                enrollmentClientFactory: enrollmentClientFactory,
+                profileStore: profileStore,
+                initialDeepLink: pendingDeepLinkEnrollment
+            )
+        #endif
     }
 
     /// Builds the dependency context passed into each tab root and typed route destination.
@@ -173,7 +240,9 @@ public final class ObserveAppShellStore {
             dashboardSession: dashboardSession
         )
     }
+}
 
+extension ObserveAppShellStore {
     /// Switches the active server to `profileID`, updating persisted selection, building a fresh
     /// service container for that server's credentials, resetting all five navigation stacks, and
     /// invalidating all caches on the outgoing server's service container.

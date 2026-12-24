@@ -7,7 +7,6 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("PieWidgetPresentationBuilder Formula, Log & View Hosting")
 struct PieWidgetFormulaAndLogTests {
@@ -195,9 +194,9 @@ struct PieWidgetFormulaAndLogTests {
 
         for sizeClass in [UserInterfaceSizeClass.compact, UserInterfaceSizeClass.regular] {
             let width: CGFloat = sizeClass == .regular ? 520 : 320
-            let controller = UIHostingController(
+            let controller = ObserveHostingController(
                 rootView: PieWidgetView(title: "HTTP status classes", outcome: outcome)
-                    .environment(\.horizontalSizeClass, sizeClass)
+                    .observeTestHorizontalSizeClass(sizeClass)
             )
             controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 340)
             controller.view.setNeedsLayout()

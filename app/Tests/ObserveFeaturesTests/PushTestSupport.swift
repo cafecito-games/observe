@@ -111,18 +111,32 @@ internal final class PushShellHarness {
 
     func makeShellStore() -> ObserveAppShellStore {
         let repository = localDashboardRepository
-        return ObserveAppShellStore(
-            profileStore: profileStore,
-            serviceSessionFactory: sessionFactory,
-            localDashboardRepositoryProvider: { repository },
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
-            pushNotificationCenter: notificationCenter,
-            remoteNotificationRegistrar: remoteRegistrar,
-            pushEnvironment: pushEnvironment,
-            pushBridge: pushBridge,
-            userDefaults: userDefaults
-        )
+        #if os(iOS)
+            return ObserveAppShellStore(
+                profileStore: profileStore,
+                serviceSessionFactory: sessionFactory,
+                localDashboardRepositoryProvider: { repository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+                pushNotificationCenter: notificationCenter,
+                remoteNotificationRegistrar: remoteRegistrar,
+                pushEnvironment: pushEnvironment,
+                pushBridge: pushBridge,
+                userDefaults: userDefaults
+            )
+        #else
+            return ObserveAppShellStore(
+                profileStore: profileStore,
+                serviceSessionFactory: sessionFactory,
+                localDashboardRepositoryProvider: { repository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                pushNotificationCenter: notificationCenter,
+                remoteNotificationRegistrar: remoteRegistrar,
+                pushEnvironment: pushEnvironment,
+                pushBridge: pushBridge,
+                userDefaults: userDefaults
+            )
+        #endif
     }
 
     static func makeFiringPayload(

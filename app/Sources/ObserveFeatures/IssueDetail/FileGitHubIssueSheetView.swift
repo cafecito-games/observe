@@ -28,9 +28,9 @@ public struct FileGitHubIssueSheetView: View {
             contentBody
                 .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
                 .navigationTitle("File GitHub Issue")
-                .navigationBarTitleDisplayMode(.inline)
+                .observeNavigationTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .cancellationAction) {
                         Button(isTerminalPhase ? "Done" : "Cancel") {
                             onDismiss()
                         }
@@ -42,6 +42,7 @@ public struct FileGitHubIssueSheetView: View {
                     await store.load()
                 }
         }
+        .observeSheetSizing(.gitHubIssue, showDragIndicatorOnIOS: false)
     }
 
     private var isTerminalPhase: Bool {

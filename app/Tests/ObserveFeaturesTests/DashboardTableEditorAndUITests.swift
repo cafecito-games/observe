@@ -6,7 +6,6 @@ import ObserveKit
 import ObserveTestKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -191,7 +190,7 @@ struct DashboardTableEditorAndUITests {
                 isCompactWidth: isCompact,
                 onOpenMetricScope: { _ in }
             )
-            let controller = UIHostingController(rootView: view)
+            let controller = ObserveHostingController(rootView: view)
             controller.view.frame = CGRect(origin: .zero, size: size)
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()
@@ -201,7 +200,7 @@ struct DashboardTableEditorAndUITests {
         let session = try DashboardEditSession(publishedRecord: record)
         let tableWidgetID = try #require(session.draft.sections.first?.rows.first?.widgets.first?.id)
         let inspector = DashboardWidgetInspectorView(session: session, widgetID: tableWidgetID)
-        let inspectorController = UIHostingController(rootView: ScrollView { inspector })
+        let inspectorController = ObserveHostingController(rootView: ScrollView { inspector })
         inspectorController.view.frame = CGRect(x: 0, y: 0, width: 380, height: 700)
         inspectorController.view.setNeedsLayout()
         inspectorController.view.layoutIfNeeded()

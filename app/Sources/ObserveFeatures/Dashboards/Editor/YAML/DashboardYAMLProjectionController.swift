@@ -3,7 +3,6 @@
 
 import Foundation
 import Observation
-import UIKit
 
 /// Active authoring surface tab in iPad dashboard edit mode (`Board` canvas vs read-only `YAML`).
 public enum DashboardEditTab: String, Sendable, Hashable, CaseIterable, Identifiable {
@@ -147,7 +146,7 @@ public final class DashboardYAMLProjectionController {
         self.clipboardWriter =
             clipboardWriter
             ?? { text in
-                UIPasteboard.general.string = text
+                SystemObservePasteboard.shared.writeString(text)
             }
     }
 

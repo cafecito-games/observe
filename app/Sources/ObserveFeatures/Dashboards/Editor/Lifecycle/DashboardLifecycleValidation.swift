@@ -161,7 +161,8 @@ public enum DashboardLifecycleValidation: Sendable {
             storageNameError =
                 "Use 1–64 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit."
         } else if catalogEntries.contains(where: { $0.source == .local && $0.dashboardName == storageName }) {
-            storageNameError = "A local dashboard named '\(storageName)' already exists on this iPad."
+            storageNameError =
+                "A local dashboard named '\(storageName)' already exists on this \(ObserveDeviceNoun.current)."
         } else {
             storageNameError = nil
         }

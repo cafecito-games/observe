@@ -171,13 +171,24 @@ internal struct IssueListFooterView: View {
     }
 
     private var footerHintText: String {
-        switch status {
-        case .unresolved:
-            return "Swipe a row to resolve or ignore"
-        case .resolved:
-            return "Swipe a row to reopen or ignore"
-        case .ignored:
-            return "Swipe a row to reopen or resolve"
-        }
+        #if os(macOS)
+            switch status {
+            case .unresolved:
+                return "Right-click a row to resolve or ignore"
+            case .resolved:
+                return "Right-click a row to reopen or ignore"
+            case .ignored:
+                return "Right-click a row to reopen or resolve"
+            }
+        #else
+            switch status {
+            case .unresolved:
+                return "Swipe a row to resolve or ignore"
+            case .resolved:
+                return "Swipe a row to reopen or ignore"
+            case .ignored:
+                return "Swipe a row to reopen or resolve"
+            }
+        #endif
     }
 }

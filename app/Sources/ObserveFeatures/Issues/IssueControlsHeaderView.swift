@@ -35,8 +35,11 @@ internal struct IssueControlsHeaderView: View {
                     .padding(.horizontal, ObserveSpacing.xl)
             }
 
-            searchField
-                .padding(.horizontal, ObserveSpacing.xl)
+            #if !os(macOS)
+                // On macOS, IssuesView places search in the unified window toolbar via `.observeSearchable`.
+                searchField
+                    .padding(.horizontal, ObserveSpacing.xl)
+            #endif
 
             statusSegmentedControl
                 .padding(.horizontal, ObserveSpacing.xl)
@@ -77,8 +80,7 @@ internal struct IssueControlsHeaderView: View {
             )
             .font(ObserveTypography.body)
             .foregroundStyle(ObserveColors.textPrimary)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+            .observePlainTextEntry()
             .submitLabel(.search)
             .onSubmit(onSubmitSearch)
 

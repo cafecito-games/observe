@@ -153,8 +153,7 @@ extension DashboardWidgetInspectorView {
                 )
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Widget project override")
             }
         }
@@ -170,8 +169,7 @@ extension DashboardWidgetInspectorView {
                 TextField("Inherit board range", text: $rangeDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Widget range override")
                     .onChange(of: rangeDraft) { _, newValue in commitRange(newValue) }
             }
@@ -276,8 +274,7 @@ extension DashboardWidgetInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Inline metric name")
         }
     }

@@ -108,8 +108,7 @@ public struct GitHubRepositoryPickerView: View {
             TextField("Filter repositories (owner/repo)", text: $searchText)
                 .font(ObserveTypography.body)
                 .foregroundStyle(ObserveColors.textPrimary)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                .observePlainTextEntry()
 
             if !searchText.isEmpty {
                 Button {

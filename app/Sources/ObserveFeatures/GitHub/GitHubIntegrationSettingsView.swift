@@ -31,9 +31,9 @@ public struct GitHubIntegrationSettingsView: View {
             contentBody
                 .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
                 .navigationTitle("GitHub Integration")
-                .navigationBarTitleDisplayMode(.inline)
+                .observeNavigationTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
                             onDismiss()
                         }
@@ -84,7 +84,7 @@ public struct GitHubIntegrationSettingsView: View {
                 .padding(.top, ObserveSpacing.lg)
                 .padding(.bottom, ObserveSpacing.xxl)
             }
-            .refreshable {
+            .observeRefreshable {
                 await store.load()
             }
         }

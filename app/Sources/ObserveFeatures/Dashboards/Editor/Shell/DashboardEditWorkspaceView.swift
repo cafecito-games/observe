@@ -170,7 +170,7 @@ public struct DashboardEditWorkspaceView: View {
             Button {
                 _ = commitController.saveLocal(uncommittedControlErrors: context.uncommittedControlErrors)
             } label: {
-                Text("Save on this iPad only")
+                Text("Save on this \(ObserveDeviceNoun.current) only")
                     .font(ObserveTypography.bodySemibold)
                     .frame(maxWidth: .infinity)
             }

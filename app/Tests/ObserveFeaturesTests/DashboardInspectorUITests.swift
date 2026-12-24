@@ -6,7 +6,6 @@ import ObserveKit
 import ObserveTestKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -18,7 +17,7 @@ struct DashboardInspectorUITests {
         sizeCategory: ContentSizeCategory = .large
     ) -> CGSize {
         let root = view.environment(\.sizeCategory, sizeCategory)
-        let controller = UIHostingController(rootView: root)
+        let controller = ObserveHostingController(rootView: root)
         controller.view.frame = CGRect(x: 0, y: 0, width: 340, height: 840)
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()

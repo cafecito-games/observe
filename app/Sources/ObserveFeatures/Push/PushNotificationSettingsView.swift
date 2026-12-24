@@ -38,9 +38,9 @@ public struct PushNotificationSettingsView: View {
             }
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Alert Notifications")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         coordinator.dismissNotificationSettings()
                     }

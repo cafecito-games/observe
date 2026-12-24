@@ -46,35 +46,40 @@ struct DashboardWidgetShowcaseTests {
         #expect(missingTypes.isEmpty, "Showcase missing widget types: \(missingTypes.map(\.rawValue).sorted())")
     }
 
-    @Test("Opt-in showcase renderer writes all 14 Dark and Light PNGs when OBSERVE_SHOWCASE_OUTPUT_DIR is set")
-    func renderAllShowcaseImagesWhenConfigured() throws {
-        guard let outputDirectory = ShowcaseImageRenderer.configuredOutputDirectory() else {
-            return
-        }
-
-        let boards = Self.allBoards()
-        let registry = DashboardWidgetRendererRegistry.allWidgets()
-        var artifacts: [ShowcaseRenderArtifact] = []
-
-        for board in boards {
-            for appearance in ShowcaseAppearance.allCases {
-                let artifact = try ShowcaseImageRenderer.renderBoard(
-                    board,
-                    appearance: appearance,
-                    registry: registry,
-                    outputDirectory: outputDirectory
-                )
-                #expect(FileManager.default.fileExists(atPath: artifact.fileURL.path))
-                #expect(artifact.byteCount > 10_000)
-                #expect(artifact.pixelWidth == Int(board.canvasWidth * ShowcaseImageRenderer.renderScale))
-                #expect(artifact.pixelHeight > 400)
-                #expect(artifact.hasVisualVariance, "Rendered image \(artifact.fileURL.lastPathComponent) was blank")
-                artifacts.append(artifact)
+    #if os(iOS)
+        // Reviewed omission on macOS: showcase PNG rendering targets iOS Simulator
+        // (`task app:render-showcase`).
+        @Test("Opt-in showcase renderer writes all 14 Dark and Light PNGs when OBSERVE_SHOWCASE_OUTPUT_DIR is set")
+        func renderAllShowcaseImagesWhenConfigured() throws {
+            guard let outputDirectory = ShowcaseImageRenderer.configuredOutputDirectory() else {
+                return
             }
-        }
 
-        #expect(artifacts.count == 14)
-    }
+            let boards = Self.allBoards()
+            let registry = DashboardWidgetRendererRegistry.allWidgets()
+            var artifacts: [ShowcaseRenderArtifact] = []
+
+            for board in boards {
+                for appearance in ShowcaseAppearance.allCases {
+                    let artifact = try ShowcaseImageRenderer.renderBoard(
+                        board,
+                        appearance: appearance,
+                        registry: registry,
+                        outputDirectory: outputDirectory
+                    )
+                    #expect(FileManager.default.fileExists(atPath: artifact.fileURL.path))
+                    #expect(artifact.byteCount > 10_000)
+                    #expect(artifact.pixelWidth == Int(board.canvasWidth * ShowcaseImageRenderer.renderScale))
+                    #expect(artifact.pixelHeight > 400)
+                    #expect(
+                        artifact.hasVisualVariance, "Rendered image \(artifact.fileURL.lastPathComponent) was blank")
+                    artifacts.append(artifact)
+                }
+            }
+
+            #expect(artifacts.count == 14)
+        }
+    #endif
 
     private func assertValidWidgetContent(
         entry: ShowcaseWidgetEntry,

@@ -12,16 +12,25 @@ public enum ObserveShellLayoutMode: Sendable, Hashable {
     /// `EXPLORE` destinations (Issues, Logs, Metrics, Traces) and the active stack in detail.
     case regularSplitView
 
-    /// Resolves the shell layout mode for the given horizontal size class (iPhone-first when unspecified).
+    /// Resolves the shell layout mode for the given horizontal size class.
+    ///
+    /// Always resolves to ``regularSplitView`` on macOS regardless of input size class; uses
+    /// iPhone-first `.compactTabs` fallback when unspecified on iOS.
     public static func resolve(horizontalSizeClass: UserInterfaceSizeClass?) -> ObserveShellLayoutMode {
-        switch horizontalSizeClass {
-        case .regular:
+        #if os(macOS)
+            // macOS always uses the regular split-view shell; compact tab shell is iOS-only.
+            _ = horizontalSizeClass
             return .regularSplitView
-        case .compact,
-            .none:
-            return .compactTabs
-        @unknown default:
-            return .compactTabs
-        }
+        #else
+            switch horizontalSizeClass {
+            case .regular:
+                return .regularSplitView
+            case .compact,
+                .none:
+                return .compactTabs
+            @unknown default:
+                return .compactTabs
+            }
+        #endif
     }
 }

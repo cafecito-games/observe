@@ -65,7 +65,7 @@ public struct DashboardConflictResolutionSheet: View {
             }
             .background(ObserveColors.backgroundPrimary)
             .navigationTitle("Publish Conflict (409)")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)
@@ -189,7 +189,7 @@ public struct DashboardConflictResolutionSheet: View {
 
             Divider()
 
-            Button("Save on This iPad Instead", action: onSaveLocalInstead)
+            Button("Save on This \(ObserveDeviceNoun.current) Instead", action: onSaveLocalInstead)
                 .font(ObserveTypography.bodySecondary)
         }
     }
@@ -272,7 +272,7 @@ public struct DashboardValidationFindingsSheet: View {
                 }
             }
             .navigationTitle("Validation Errors (422)")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", action: onDismiss)
@@ -326,7 +326,7 @@ public struct DashboardIndeterminateOutcomeSheet: View {
                     .foregroundStyle(ObserveColors.textPrimary)
 
                 VStack(spacing: ObserveSpacing.sm) {
-                    Button("Save on This iPad", action: onSaveLocal)
+                    Button("Save on This \(ObserveDeviceNoun.current)", action: onSaveLocal)
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
 
@@ -346,7 +346,7 @@ public struct DashboardIndeterminateOutcomeSheet: View {
             .padding(ObserveSpacing.lg)
             .background(ObserveColors.backgroundPrimary)
             .navigationTitle("Check Server Result")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Keep Editing", action: onDismiss)

@@ -9,7 +9,6 @@ import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("Dashboard Operational Widgets — Safe Note Markdown")
 struct DashboardOperationalNoteWidgetTests {
@@ -232,13 +231,13 @@ struct DashboardOperationalRegistryHostingTests {
         dynamicType: DynamicTypeSize = .large,
         presentationMode: DashboardPresentationMode = .viewer
     ) {
-        let host = UIHostingController(
+        let host = ObserveHostingController(
             rootView: DashboardViewerView(
                 store: store,
                 rendererRegistry: registry,
                 navigation: navigation
             )
-            .environment(\.horizontalSizeClass, compact ? .compact : .regular)
+            .observeTestHorizontalSizeClass(compact ? .compact : .regular)
             .environment(\.dynamicTypeSize, dynamicType)
             .environment(\.dashboardPresentationMode, presentationMode)
         )

@@ -76,8 +76,7 @@ extension DashboardBoardInspectorView {
             TextField("All projects", text: $projectDraft)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Default project")
                 .onChange(of: projectDraft) { _, newValue in
                     try? session.setProject(newValue)
@@ -98,8 +97,7 @@ extension DashboardBoardInspectorView {
                 TextField(DashboardDocument.defaultRange, text: $rangeDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Default range")
                     .onChange(of: rangeDraft) { _, newValue in commitRange(newValue) }
 
@@ -120,8 +118,7 @@ extension DashboardBoardInspectorView {
                 TextField(DashboardDocument.defaultRefresh, text: $refreshDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Auto-refresh interval")
                     .onChange(of: refreshDraft) { _, newValue in commitRefresh(newValue) }
 
@@ -133,7 +130,7 @@ extension DashboardBoardInspectorView {
     internal func glanceCard(allDiagnostics: [DashboardInspectorDiagnostic]) -> some View {
         DashboardInspectorSectionCard(
             title: "Glance Mode",
-            subtitle: "Chromeless wall-mounted iPad presentation."
+            subtitle: "Chromeless full-screen \(ObserveDeviceNoun.current) presentation."
         ) {
             glanceSectionsField(allDiagnostics: allDiagnostics)
             glanceDimAfterField(allDiagnostics: allDiagnostics)
@@ -183,8 +180,7 @@ extension DashboardBoardInspectorView {
             TextField("e.g. 22:00", text: $dimAfterDraft)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Glance dim after time")
                 .onChange(of: dimAfterDraft) { _, newValue in commitDimAfter(newValue) }
         }

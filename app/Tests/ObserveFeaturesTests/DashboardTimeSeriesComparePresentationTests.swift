@@ -7,7 +7,6 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("Dashboard Time Series Compare — Alignment & Group Pairing")
 struct TimeSeriesComparePresentationTests {

@@ -59,6 +59,7 @@ public struct ObserveMainShellView: View {
                     }
                 )
                 .id(shellStore.enrollmentPresentationID)
+                .observeSheetSizing(.enrollment, showDragIndicatorOnIOS: false)
             }
         )
         .background(
@@ -116,7 +117,7 @@ public struct ObserveMainShellView: View {
 
 @MainActor
 internal struct ObserveAdaptiveShellContentView: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.observeHorizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -173,18 +174,9 @@ internal struct ObserveAdaptiveShellContentView: View {
                 router.reconcileSelectedDashboard(against: context.dashboardSession.catalogStore)
                 context.dashboardSession.pruneRemovedBoardStores(keeping: router.selectedDashboardID)
             }
-            .fullScreenCover(
-                isPresented: Binding(
-                    get: { glanceController.isPresented },
-                    set: { presented in
-                        if !presented {
-                            glanceController.exit(reason: .userClose)
-                        }
-                    }
-                )
-            ) {
-                DashboardGlanceView(
-                    controller: glanceController,
+            .modifier(
+                ObserveGlancePresentationModifier(
+                    glanceController: glanceController,
                     serverURL: context.activeServer.baseURL,
                     rendererRegistry: screenRegistry.dashboardRendererRegistry,
                     navigation: DashboardNavigationActions(
@@ -197,7 +189,7 @@ internal struct ObserveAdaptiveShellContentView: View {
                         context.handleReenrollmentRequired(for: error)
                     }
                 )
-            }
+            )
             .modifier(
                 ObserveDashboardLifecycleModalsModifier(
                     context: context,
@@ -209,12 +201,17 @@ internal struct ObserveAdaptiveShellContentView: View {
 
     @ViewBuilder
     private var adaptiveShell: some View {
-        switch layoutMode {
-        case .compactTabs:
-            compactTabShell
-        case .regularSplitView:
+        #if os(iOS)
+            switch layoutMode {
+            case .compactTabs:
+                compactTabShell
+            case .regularSplitView:
+                regularSplitViewShell
+            }
+        #else
+            // Unreachable compact shell: macOS always resolves ObserveShellLayoutMode.regularSplitView.
             regularSplitViewShell
-        }
+        #endif
     }
 
     private func reconcileLayoutMode(to nextMode: ObserveShellLayoutMode) {
@@ -222,41 +219,45 @@ internal struct ObserveAdaptiveShellContentView: View {
         lastLayoutMode = nextMode
     }
 
-    private var compactTabShell: some View {
-        ZStack {
-            TabView(selection: $router.selectedTab) {
-                ForEach(ObserveTab.allCases) { tab in
-                    tabStack(for: tab)
-                        .tabItem {
-                            Label(tab.title, systemImage: tab.systemImage)
+    #if os(iOS)
+        // Reviewed omission on macOS: compact TabView shell is unreachable because macOS always
+        // resolves ObserveShellLayoutMode.regularSplitView.
+        private var compactTabShell: some View {
+            ZStack {
+                TabView(selection: $router.selectedTab) {
+                    ForEach(ObserveTab.allCases) { tab in
+                        tabStack(for: tab)
+                            .tabItem {
+                                Label(tab.title, systemImage: tab.systemImage)
+                            }
+                            .tag(tab)
+                    }
+                }
+                .tint(ObserveColors.accent)
+
+                if editSceneController.isCompactWidthPaused, let editContext = editSceneController.activeContext {
+                    DashboardCompactWidthPauseView(
+                        title: editContext.session.draft.title,
+                        isDirty: editContext.session.isDirty,
+                        canSaveLocal: editContext.canCommitLocally,
+                        onSaveLocal: {
+                            editSceneController.chooseSaveLocalAndExit()
+                        },
+                        onDiscardAndView: {
+                            editSceneController.chooseDiscardAndExit()
                         }
-                        .tag(tab)
+                    )
                 }
             }
-            .tint(ObserveColors.accent)
-
-            if editSceneController.isCompactWidthPaused, let editContext = editSceneController.activeContext {
-                DashboardCompactWidthPauseView(
-                    title: editContext.session.draft.title,
-                    isDirty: editContext.session.isDirty,
-                    canSaveLocal: editContext.canCommitLocally,
-                    onSaveLocal: {
-                        editSceneController.chooseSaveLocalAndExit()
-                    },
-                    onDiscardAndView: {
-                        editSceneController.chooseDiscardAndExit()
-                    }
-                )
-            }
         }
-    }
+    #endif
 
     private var regularSplitViewShell: some View {
         NavigationSplitView(columnVisibility: $splitViewVisibility) {
             if let editContext = editSceneController.activeContext {
                 DashboardWidgetPaletteView(controller: editContext.canvasController)
                     .navigationTitle("Widgets")
-                    .navigationBarTitleDisplayMode(.inline)
+                    .observeNavigationTitleDisplayMode(.inline)
             } else {
                 DashboardSidebarView(
                     context: context,
@@ -380,7 +381,7 @@ internal struct ObserveAdaptiveShellContentView: View {
 
     @ToolbarContentBuilder
     private var serverSwitcherToolbarItem: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .primaryAction) {
             ObserveServerSwitcherView(shellStore: context.shellStore)
         }
     }

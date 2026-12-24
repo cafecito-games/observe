@@ -8,7 +8,6 @@ import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -265,7 +264,7 @@ struct DashboardViewerWidgetStatesTests {
         store.onAppear()
         await store.waitForActiveRefresh()
 
-        let iPadHost = UIHostingController(
+        let iPadHost = ObserveHostingController(
             rootView: DashboardViewerView(
                 store: store,
                 serverURL: URL(string: "https://observe.internal:8081"),
@@ -273,15 +272,15 @@ struct DashboardViewerWidgetStatesTests {
                 navigation: DashboardNavigationActions(router: AppRouter()),
                 onEnterGlance: {}
             )
-            .environment(\.horizontalSizeClass, .regular)
+            .observeTestHorizontalSizeClass(.regular)
         )
         iPadHost.view.frame = CGRect(x: 0, y: 0, width: 1_024, height: 768)
         iPadHost.view.layoutIfNeeded()
         #expect(iPadHost.view.bounds.width == 1_024)
 
-        let iPhoneHost = UIHostingController(
+        let iPhoneHost = ObserveHostingController(
             rootView: DashboardViewerView(store: store, rendererRegistry: combined)
-                .environment(\.horizontalSizeClass, .compact)
+                .observeTestHorizontalSizeClass(.compact)
                 .environment(\.dynamicTypeSize, .accessibility5)
         )
         iPhoneHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)

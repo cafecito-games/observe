@@ -46,8 +46,7 @@ internal struct DashboardInspectorTokenListControl: View {
                 TextField(addPlaceholder, text: $pendingItem)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Add item to \(label)")
                     .onSubmit { addPendingItem() }
                 Button("Add") { addPendingItem() }

@@ -152,8 +152,7 @@ internal struct DashboardInspectorAnnotationsEditor: View {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Annotation \(index + 1) label field")
         }
     }

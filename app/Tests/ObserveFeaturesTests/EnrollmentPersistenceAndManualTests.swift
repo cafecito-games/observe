@@ -18,8 +18,7 @@ struct EnrollmentPersistenceAndManualTests {
         let credentialStore = InMemoryCredentialStore()
         let store = try EnrollmentTestFixtures.makeStore(
             service: FakeEnrollmentService.empty(),
-            credentialStore: credentialStore,
-            cameraStatus: .denied
+            credentialStore: credentialStore
         )
         store.openManualEntry()
 
@@ -79,11 +78,14 @@ struct EnrollmentPersistenceAndManualTests {
 
         let container = try ObserveModelContainerFactory.makeContainer(inMemory: true)
         let credentialStore = InMemoryCredentialStore()
-        let store = EnrollmentStore(
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: fakeService),
-            profileStore: ServerProfileStore(modelContainer: container, credentialStore: credentialStore),
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .authorized),
-            deviceDisplayName: "On-Call iPhone"
+        let initialProfileStore = ServerProfileStore(
+            modelContainer: container,
+            credentialStore: credentialStore
+        )
+        let store = EnrollmentTestFixtures.makeStore(
+            service: fakeService,
+            profileStore: initialProfileStore,
+            deviceDisplayName: "On-Call \(ObserveDeviceNoun.current)"
         )
 
         let firstSummary = try await enrolQR(EnrollmentTestFixtures.prodQRPayload, using: store)
@@ -96,10 +98,9 @@ struct EnrollmentPersistenceAndManualTests {
             modelContainer: container,
             credentialStore: credentialStore
         )
-        let relaunchedStore = EnrollmentStore(
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: fakeService),
-            profileStore: relaunchedProfileStore,
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .authorized)
+        let relaunchedStore = EnrollmentTestFixtures.makeStore(
+            service: fakeService,
+            profileStore: relaunchedProfileStore
         )
         await relaunchedStore.onAppear()
 
@@ -140,13 +141,12 @@ struct EnrollmentPersistenceAndManualTests {
 
         let store = try EnrollmentTestFixtures.makeStore(
             service: fakeService,
-            credentialStore: credentialStore,
-            cameraStatus: .authorized
+            credentialStore: credentialStore
         )
         store.handleScannedQRString(EnrollmentTestFixtures.prodQRPayload)
         await store.claimScannedPayload()
 
-        #expect(store.step == .scanner)
+        #expect(store.step == EnrollmentStore.defaultInitialStep)
         #expect(store.enrolledProfiles.isEmpty)
         #expect(store.scannedPayload == nil)
         #expect(store.hasPendingPersistence)
@@ -182,14 +182,24 @@ struct EnrollmentPersistenceAndManualTests {
             var errorDescription: String? { "Disk full while opening SwiftData store." }
         }
 
-        let rootView = ObserveRootView(
-            credentialStore: InMemoryCredentialStore(),
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
-            persistentContainerProvider: {
-                throw PersistentStoreOpenError()
-            }
-        )
+        #if os(iOS)
+            let rootView = ObserveRootView(
+                credentialStore: InMemoryCredentialStore(),
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+                persistentContainerProvider: {
+                    throw PersistentStoreOpenError()
+                }
+            )
+        #else
+            let rootView = ObserveRootView(
+                credentialStore: InMemoryCredentialStore(),
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                persistentContainerProvider: {
+                    throw PersistentStoreOpenError()
+                }
+            )
+        #endif
 
         #expect(!rootView.isStorageAvailable)
         #expect(rootView.storageErrorMessage == "Disk full while opening SwiftData store.")
@@ -199,8 +209,7 @@ struct EnrollmentPersistenceAndManualTests {
     @MainActor
     func constructsEnrollmentViews() throws {
         let store = try EnrollmentTestFixtures.makeStore(
-            service: FakeEnrollmentService.empty(),
-            cameraStatus: .denied
+            service: FakeEnrollmentService.empty()
         )
         let summary = EnrolledServerSummary(
             profileID: "p1",
@@ -223,7 +232,9 @@ struct EnrollmentPersistenceAndManualTests {
         )
 
         #expect(String(describing: type(of: EnrollmentFlowView(store: store))) == "EnrollmentFlowView")
-        #expect(String(describing: type(of: EnrollmentScannerView(store: store))) == "EnrollmentScannerView")
+        #if os(iOS)
+            #expect(String(describing: type(of: EnrollmentScannerView(store: store))) == "EnrollmentScannerView")
+        #endif
         #expect(String(describing: type(of: ManualEnrollView(store: store))) == "ManualEnrollView")
         #expect(
             String(
@@ -248,151 +259,4 @@ struct EnrollmentPersistenceAndManualTests {
 
 private struct EnrollmentTestFailure: Error {
     let message: String
-}
-
-internal enum EnrollmentTestFixtures {
-    static let prodFingerprintHex =
-        "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    static let stagingFingerprintHex =
-        "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-
-    static let prodQRPayload =
-        "observe://enroll?code=7QK4-M2PD-X9VT"
-        + "&fp=sha256%3A0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        + "&label=prod"
-        + "&url=https%3A%2F%2Fobserve.lhr%3A8081"
-
-    static let stagingQRPayload =
-        "observe://enroll?code=9ZX8-K4LM-Q2WR"
-        + "&fp=sha256%3Afedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-        + "&label=staging"
-        + "&url=https%3A%2F%2Fstaging.observe.example.com%3A8443"
-
-    @MainActor
-    static func makeStore(
-        service: any EnrollmentService,
-        credentialStore: any CredentialStore = InMemoryCredentialStore(),
-        cameraStatus: CameraAuthorizationStatus,
-        requestResult: Bool = false
-    ) throws -> EnrollmentStore {
-        let container = try ObserveModelContainerFactory.makeContainer(inMemory: true)
-        let profileStore = ServerProfileStore(
-            modelContainer: container,
-            credentialStore: credentialStore
-        )
-        return EnrollmentStore(
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: service),
-            profileStore: profileStore,
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(
-                initialStatus: cameraStatus,
-                requestResult: requestResult
-            ),
-            deviceDisplayName: "On-Call iPhone"
-        )
-    }
-
-    static func twoServerFakeService(prodToken: String, stagingToken: String) -> FakeEnrollmentService {
-        let service = FakeEnrollmentService()
-        service.enqueueResponse(
-            .success(
-                EnrollmentClaim(
-                    deviceID: "dev_prod_1",
-                    displayName: "On-Call iPhone",
-                    token: prodToken,
-                    grants: [.query, .issueStatus, .alertPush],
-                    createdAt: Date(timeIntervalSince1970: 1_765_200_000)
-                )
-            )
-        )
-        service.enqueueResponse(
-            .success(
-                EnrollmentClaim(
-                    deviceID: "dev_staging_2",
-                    displayName: "On-Call iPhone",
-                    token: stagingToken,
-                    grants: [.query, .issueStatus],
-                    createdAt: Date(timeIntervalSince1970: 1_765_200_120)
-                )
-            )
-        )
-        return service
-    }
-}
-
-internal struct EnrollmentStubCameraProvider: CameraAuthorizationProviding, Sendable {
-    let initialStatus: CameraAuthorizationStatus
-    let requestResult: Bool
-
-    init(initialStatus: CameraAuthorizationStatus, requestResult: Bool = false) {
-        self.initialStatus = initialStatus
-        self.requestResult = requestResult
-    }
-
-    func authorizationStatus() -> CameraAuthorizationStatus {
-        initialStatus
-    }
-
-    func requestAccess() async -> Bool {
-        requestResult
-    }
-}
-
-internal final class EnrollmentSpyKeychainClient: KeychainClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [String: Data] = [:]
-    private var lastAccessibility: String?
-
-    var lastRecordedAccessibility: String? {
-        lock.withLock { lastAccessibility }
-    }
-
-    func add(_ attributes: [String: Any]) -> OSStatus {
-        let account = attributes[kSecAttrAccount as String] as? String
-        let accessibility = attributes[kSecAttrAccessible as String] as? String
-        let data = attributes[kSecValueData as String] as? Data
-        return lock.withLock {
-            lastAccessibility = accessibility
-            guard let account, let data else {
-                return errSecParam
-            }
-            if items[account] != nil {
-                return errSecDuplicateItem
-            }
-            items[account] = data
-            return errSecSuccess
-        }
-    }
-
-    func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: AnyObject?) {
-        guard let account = query[kSecAttrAccount as String] as? String else {
-            return (errSecParam, nil)
-        }
-        guard let found = lock.withLock({ items[account] }) else {
-            return (errSecItemNotFound, nil)
-        }
-        return (errSecSuccess, found as NSData)
-    }
-
-    func update(_ query: [String: Any], attributesToUpdate: [String: Any]) -> OSStatus {
-        let account = query[kSecAttrAccount as String] as? String
-        let accessibility = attributesToUpdate[kSecAttrAccessible as String] as? String
-        let data = attributesToUpdate[kSecValueData as String] as? Data
-        return lock.withLock {
-            lastAccessibility = accessibility
-            guard let account, let data, items[account] != nil else {
-                return errSecItemNotFound
-            }
-            items[account] = data
-            return errSecSuccess
-        }
-    }
-
-    func delete(_ query: [String: Any]) -> OSStatus {
-        guard let account = query[kSecAttrAccount as String] as? String else {
-            return errSecParam
-        }
-        return lock.withLock {
-            items.removeValue(forKey: account) != nil ? errSecSuccess : errSecItemNotFound
-        }
-    }
 }

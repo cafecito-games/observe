@@ -88,10 +88,10 @@ internal struct TraceMultiValueFacetPickerView: View {
             }
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
         .toolbar {
             if !selectedValues.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     Button("Clear") {
                         selectedValues = []
                     }
@@ -120,8 +120,7 @@ internal struct TraceMultiValueFacetPickerView: View {
         HStack(spacing: ObserveSpacing.sm) {
             TextField(valuePlaceholder, text: $customValue)
                 .font(ObserveTypography.code)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                .observePlainTextEntry()
                 .submitLabel(.done)
                 .onSubmit(addCustomValue)
                 .onChange(of: customValue) { _, _ in
@@ -228,8 +227,7 @@ internal struct TraceSingleValueFacetPickerView: View {
                 HStack(spacing: ObserveSpacing.sm) {
                     TextField(valuePlaceholder, text: $customValue)
                         .font(ObserveTypography.code)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .observePlainTextEntry()
                         .submitLabel(.done)
                         .onSubmit(applyCustomValue)
                         .onChange(of: customValue) { _, _ in
@@ -260,7 +258,7 @@ internal struct TraceSingleValueFacetPickerView: View {
             }
         }
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
     }
 
     private func applyCustomValue() {

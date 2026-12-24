@@ -64,6 +64,6 @@ public struct MetricsQueryPlaceholderView: View {
             title: scope.metricName ?? "Metric Query",
             syncsWithShellTimeRange: false
         )
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
     }
 }

@@ -270,8 +270,7 @@ internal struct DashboardCreateSectionSheet: View {
                         }
 
                     TextField("Section ID (e.g. checkout-health)", text: $sectionID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .observePlainTextEntry()
                         .onChange(of: sectionID) { _, newValue in
                             let suggested = session.suggestedSectionID(from: title)
                             if !newValue.isEmpty, newValue != suggested {
@@ -355,8 +354,7 @@ internal struct DashboardRenameSectionSheet: View {
                 Section("Section") {
                     TextField("Title", text: $title)
                     TextField("Section ID", text: $sectionID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .observePlainTextEntry()
                 }
 
                 if let errorMessage {

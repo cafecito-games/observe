@@ -97,7 +97,7 @@ public struct MetricsView: View {
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(title)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 savedQueriesToolbarButton
             }
         }
@@ -209,7 +209,7 @@ public struct MetricsView: View {
             .padding(.top, ObserveSpacing.xs)
             .padding(.bottom, ObserveSpacing.lg)
         }
-        .refreshable {
+        .observeRefreshable {
             await store.refresh()
         }
         .safeAreaInset(edge: .bottom) {

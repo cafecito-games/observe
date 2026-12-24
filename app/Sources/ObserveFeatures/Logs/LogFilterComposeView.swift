@@ -92,7 +92,7 @@ internal struct LogFilterComposeView: View {
         .scrollContentBackground(.hidden)
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(field.displayKey)
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Apply", action: applyDraft)
@@ -197,8 +197,7 @@ extension LogFilterComposeView {
                 text: $valueText
             )
             .font(ObserveTypography.code)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+            .observePlainTextEntry()
             .submitLabel(.done)
             .onSubmit {
                 if canApply {

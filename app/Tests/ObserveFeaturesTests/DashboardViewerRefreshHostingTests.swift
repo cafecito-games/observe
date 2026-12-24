@@ -8,7 +8,6 @@ import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -79,12 +78,12 @@ struct DashboardViewerRefreshHostingTests {
 
         let viewerBefore = HostedRefreshSnapshot.hostViewSize(
             DashboardViewerView(store: env.store, rendererRegistry: env.registry)
-                .environment(\.horizontalSizeClass, .regular),
+                .observeTestHorizontalSizeClass(.regular),
             frame: CGRect(x: 0, y: 0, width: 1_024, height: 768)
         )
         let glanceBefore = HostedRefreshSnapshot.hostViewSize(
             DashboardGlanceView(controller: glanceController, rendererRegistry: env.registry)
-                .environment(\.horizontalSizeClass, .regular),
+                .observeTestHorizontalSizeClass(.regular),
             frame: CGRect(x: 0, y: 0, width: 1_024, height: 768)
         )
 
@@ -95,12 +94,12 @@ struct DashboardViewerRefreshHostingTests {
 
         let viewerDuring = HostedRefreshSnapshot.hostViewSize(
             DashboardViewerView(store: env.store, rendererRegistry: env.registry)
-                .environment(\.horizontalSizeClass, .regular),
+                .observeTestHorizontalSizeClass(.regular),
             frame: CGRect(x: 0, y: 0, width: 1_024, height: 768)
         )
         let glanceDuring = HostedRefreshSnapshot.hostViewSize(
             DashboardGlanceView(controller: glanceController, rendererRegistry: env.registry)
-                .environment(\.horizontalSizeClass, .regular),
+                .observeTestHorizontalSizeClass(.regular),
             frame: CGRect(x: 0, y: 0, width: 1_024, height: 768)
         )
 
@@ -246,7 +245,7 @@ private struct HostedRefreshSnapshot {
         frame: CGRect,
         unboundedHeight: Bool = false
     ) -> CGSize {
-        let controller = UIHostingController(rootView: view)
+        let controller = ObserveHostingController(rootView: view)
         controller.view.frame = frame
         controller.view.layoutIfNeeded()
         let targetSize = CGSize(

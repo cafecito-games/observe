@@ -130,18 +130,32 @@ struct DashboardShellSessionLifecycleTests {
         defer { harness.cleanup() }
         _ = try Self.enrollProd(in: harness)
 
-        let shellStore = ObserveAppShellStore(
-            profileStore: harness.profileStore,
-            serviceSessionFactory: harness.sessionFactory,
-            localDashboardRepositoryProvider: {
-                throw LocalStoreFailure()
-            },
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
-            pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
-            remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
-            userDefaults: harness.userDefaults
-        )
+        #if os(iOS)
+            let shellStore = ObserveAppShellStore(
+                profileStore: harness.profileStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: {
+                    throw LocalStoreFailure()
+                },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+                pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
+                remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
+                userDefaults: harness.userDefaults
+            )
+        #else
+            let shellStore = ObserveAppShellStore(
+                profileStore: harness.profileStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: {
+                    throw LocalStoreFailure()
+                },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
+                remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
+                userDefaults: harness.userDefaults
+            )
+        #endif
 
         let session = try #require(shellStore.dashboardSession)
         #expect(session.catalogStore.catalogState.isFailed)

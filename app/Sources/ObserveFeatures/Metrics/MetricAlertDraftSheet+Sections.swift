@@ -61,7 +61,7 @@ extension MetricAlertDraftSheet {
                     TextField("Value", text: $thresholdText)
                         .font(ObserveTypography.statValue)
                         .foregroundStyle(ObserveColors.textPrimary)
-                        .keyboardType(.decimalPad)
+                        .observeKeyboard(.decimalPad)
                         .multilineTextAlignment(.trailing)
                         .focused($focusedField, equals: .threshold)
                         .frame(maxWidth: 150)
@@ -191,8 +191,7 @@ extension MetricAlertDraftSheet {
                         .font(ObserveTypography.body)
                         .foregroundStyle(ObserveColors.textPrimary)
                         .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .observePlainTextEntry()
                         .focused($focusedField, equals: .name)
                 }
                 divider

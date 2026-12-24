@@ -37,7 +37,7 @@ public struct DashboardPublishConfirmationSheet: View {
                     if preview.sourceWasLocal {
                         Text(
                             "Publishing creates a shared server board and keeps your local copy "
-                                + "separately on this iPad until you choose to delete it."
+                                + "separately on this \(ObserveDeviceNoun.current) until you choose to delete it."
                         )
                         .font(ObserveTypography.caption)
                         .foregroundStyle(ObserveColors.textSecondary)
@@ -47,7 +47,7 @@ public struct DashboardPublishConfirmationSheet: View {
             }
             .background(ObserveColors.backgroundPrimary)
             .navigationTitle("Confirm Publish")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)

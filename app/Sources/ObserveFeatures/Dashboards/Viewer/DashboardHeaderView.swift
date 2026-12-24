@@ -273,7 +273,7 @@ internal struct DashboardHeaderView: View {
         .buttonStyle(.plain)
         .keyboardShortcut("e", modifiers: .command)
         .accessibilityLabel("Edit dashboard")
-        .accessibilityHint("Opens iPad dashboard edit mode")
+        .accessibilityHint("Opens dashboard edit mode")
         .accessibilityIdentifier("dashboard-viewer-edit-button")
     }
 }

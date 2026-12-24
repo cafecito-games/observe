@@ -111,13 +111,13 @@ internal struct ObserveDashboardLifecycleModalsModifier: ViewModifier {
                     .font(ObserveTypography.detailTitle)
                     .foregroundStyle(ObserveColors.severityCritical)
                 Text(
-                    "Deletes '\(entry.title)' (\(entry.dashboardName)) from this iPad only. "
+                    "Deletes '\(entry.title)' (\(entry.dashboardName)) from this \(ObserveDeviceNoun.current) only. "
                         + "Any published or built-in dashboard with the same name is untouched."
                 )
                 .font(ObserveTypography.body)
                 .foregroundStyle(ObserveColors.textPrimary)
                 Spacer(minLength: 0)
-                Button("Delete from This iPad", role: .destructive) {
+                Button("Delete from This \(ObserveDeviceNoun.current)", role: .destructive) {
                     try? editSceneController.confirmDeleteLocalBoard(entry: entry, router: router)
                 }
                 .buttonStyle(.borderedProminent)
@@ -127,7 +127,7 @@ internal struct ObserveDashboardLifecycleModalsModifier: ViewModifier {
             .padding(ObserveSpacing.lg)
             .background(ObserveColors.backgroundPrimary)
             .navigationTitle("Delete Local Board")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { editSceneController.dismissActiveModal() }
@@ -160,7 +160,7 @@ internal struct ObserveDashboardLifecycleModalsModifier: ViewModifier {
             .padding(ObserveSpacing.lg)
             .background(ObserveColors.backgroundPrimary)
             .navigationTitle("Reset On call")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { editSceneController.dismissActiveModal() }

@@ -23,15 +23,26 @@ struct ObserveAppShellStoreTests {
         #expect(store.activeServices == nil)
         #expect(!store.canCancelRootEnrollment)
 
-        let rootView = ObserveRootView(
-            modelContainer: harness.modelContainer,
-            credentialStore: harness.credentialStore,
-            serviceSessionFactory: harness.sessionFactory,
-            localDashboardRepositoryProvider: { harness.localDashboardRepository },
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
-            userDefaults: harness.userDefaults
-        )
+        #if os(iOS)
+            let rootView = ObserveRootView(
+                modelContainer: harness.modelContainer,
+                credentialStore: harness.credentialStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: { harness.localDashboardRepository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+                userDefaults: harness.userDefaults
+            )
+        #else
+            let rootView = ObserveRootView(
+                modelContainer: harness.modelContainer,
+                credentialStore: harness.credentialStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: { harness.localDashboardRepository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                userDefaults: harness.userDefaults
+            )
+        #endif
         #expect(rootView.isStorageAvailable)
         #expect(rootView.initialRootRoute == .enrollment(notice: nil))
     }
@@ -61,15 +72,26 @@ struct ObserveAppShellStoreTests {
         #expect(created.token == "obs_dev_prod_token_1111111111")
         #expect(created.pinnedFingerprint == EnrollmentTestFixtures.prodFingerprintHex)
 
-        let rootView = ObserveRootView(
-            modelContainer: harness.modelContainer,
-            credentialStore: harness.credentialStore,
-            serviceSessionFactory: harness.sessionFactory,
-            localDashboardRepositoryProvider: { harness.localDashboardRepository },
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
-            userDefaults: harness.userDefaults
-        )
+        #if os(iOS)
+            let rootView = ObserveRootView(
+                modelContainer: harness.modelContainer,
+                credentialStore: harness.credentialStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: { harness.localDashboardRepository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+                userDefaults: harness.userDefaults
+            )
+        #else
+            let rootView = ObserveRootView(
+                modelContainer: harness.modelContainer,
+                credentialStore: harness.credentialStore,
+                serviceSessionFactory: harness.sessionFactory,
+                localDashboardRepositoryProvider: { harness.localDashboardRepository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                userDefaults: harness.userDefaults
+            )
+        #endif
         #expect(rootView.isStorageAvailable)
         #expect(rootView.initialRootRoute == .mainShell(activeServerID: prodID))
     }
@@ -242,8 +264,14 @@ struct ObserveAppShellStoreTests {
 
     @Test("Compact and regular horizontal size classes resolve to TabView and NavigationSplitView")
     func adaptiveLayoutModeResolution() {
-        #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: .compact) == .compactTabs)
-        #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: .regular) == .regularSplitView)
-        #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: nil) == .compactTabs)
+        #if os(macOS)
+            #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: .compact) == .regularSplitView)
+            #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: .regular) == .regularSplitView)
+            #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: nil) == .regularSplitView)
+        #else
+            #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: .compact) == .compactTabs)
+            #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: .regular) == .regularSplitView)
+            #expect(ObserveShellLayoutMode.resolve(horizontalSizeClass: nil) == .compactTabs)
+        #endif
     }
 }

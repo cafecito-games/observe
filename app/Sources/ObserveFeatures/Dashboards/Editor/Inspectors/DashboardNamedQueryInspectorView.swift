@@ -225,8 +225,7 @@ extension DashboardNamedQueryInspectorView {
                 TextField("New query name", text: $newQueryName)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("New named query name")
                     .onSubmit { addQuery() }
 

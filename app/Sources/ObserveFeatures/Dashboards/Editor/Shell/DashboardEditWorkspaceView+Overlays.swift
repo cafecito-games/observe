@@ -215,7 +215,7 @@ internal struct DashboardEditWorkspaceSheetsModifier: ViewModifier {
             return "Discarding restores this board to its last saved state."
         case .doneWithChanges, nil:
             return
-                "Save on this iPad keeps your edits locally without publishing to the server, "
+                "Save on this \(ObserveDeviceNoun.current) keeps your edits locally without publishing to the server, "
                 + "or discard to revert."
         }
     }
@@ -227,7 +227,7 @@ internal struct DashboardEditWorkspaceSheetsModifier: ViewModifier {
             Button("Discard Changes", role: .destructive) { sceneController.confirmDiscard() }
             Button("Keep Editing", role: .cancel) { sceneController.chooseKeepEditing() }
         case .doneWithChanges:
-            Button("Save on This iPad") { sceneController.chooseSaveLocalAndExit() }
+            Button("Save on This \(ObserveDeviceNoun.current)") { sceneController.chooseSaveLocalAndExit() }
                 .disabled(!context.canCommitLocally)
             Button("Discard Changes", role: .destructive) { sceneController.chooseDiscardAndExit() }
             Button("Keep Editing", role: .cancel) { sceneController.chooseKeepEditing() }

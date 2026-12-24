@@ -97,8 +97,7 @@ public struct DashboardWidgetPaletteView<VariablesFooter: View>: View {
             TextField("Filter widgets", text: $searchQuery)
                 .font(ObserveTypography.bodySecondary)
                 .foregroundStyle(ObserveColors.textPrimary)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                .observePlainTextEntry()
                 .accessibilityLabel("Search widget palette")
 
             if !searchQuery.isEmpty {

@@ -8,7 +8,6 @@ import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -90,7 +89,7 @@ struct DashboardNoteHostingAndRoundTripTests {
         )
 
         for draft in [hostileDraft, safeDraft] {
-            let host = UIHostingController(rootView: DashboardEditDefaultWidgetPreviewView(widget: draft))
+            let host = ObserveHostingController(rootView: DashboardEditDefaultWidgetPreviewView(widget: draft))
             host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
             host.view.layoutIfNeeded()
             #expect(host.view.bounds.width == 320)
@@ -225,13 +224,13 @@ struct DashboardNoteHostingAndRoundTripTests {
         )
         await store.refresh()
 
-        let viewerHost = UIHostingController(
+        let viewerHost = ObserveHostingController(
             rootView: DashboardViewerView(
                 store: store,
                 rendererRegistry: DashboardWidgetRendererRegistry.operationalWidgets(),
                 navigation: DashboardNavigationActions(router: AppRouter())
             )
-            .environment(\.horizontalSizeClass, .compact)
+            .observeTestHorizontalSizeClass(.compact)
             .environment(\.dynamicTypeSize, .accessibility5)
         )
         viewerHost.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
@@ -241,12 +240,12 @@ struct DashboardNoteHostingAndRoundTripTests {
 
     @MainActor
     private func verifyHostedNoteView(document: DashboardNoteDocument, spec: NoteHostingSpec) {
-        let host = UIHostingController(
+        let host = ObserveHostingController(
             rootView: DashboardNoteWidgetView(
                 document: document,
                 presentationMode: spec.presentationMode
             )
-            .environment(\.horizontalSizeClass, spec.compact ? .compact : .regular)
+            .observeTestHorizontalSizeClass(spec.compact ? .compact : .regular)
             .environment(\.dynamicTypeSize, spec.dynamicType)
             .environment(\.colorScheme, spec.colorScheme)
             .environment(\.dashboardPresentationMode, spec.presentationMode)

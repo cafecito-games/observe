@@ -5,7 +5,6 @@ import Foundation
 import ObserveKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -175,7 +174,7 @@ struct DashboardAnnotationsEditorRoundTripTests {
             serverDiagnostics: [],
             onResizeWidget: { _ in }
         )
-        let controller = UIHostingController(rootView: view)
+        let controller = ObserveHostingController(rootView: view)
         controller.view.frame = CGRect(x: 0, y: 0, width: 340, height: 840)
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()

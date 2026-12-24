@@ -145,7 +145,7 @@ public struct DashboardCompactWidthPauseView: View {
 
             HStack(spacing: ObserveSpacing.sm) {
                 if isDirty {
-                    Button("Save on This iPad", action: onSaveLocal)
+                    Button("Save on This \(ObserveDeviceNoun.current)", action: onSaveLocal)
                         .buttonStyle(.borderedProminent)
                         .tint(ObserveColors.accent)
                         .disabled(!canSaveLocal)

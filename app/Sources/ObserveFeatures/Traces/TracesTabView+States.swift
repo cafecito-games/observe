@@ -115,7 +115,7 @@ extension TracesTabView {
             .padding(.horizontal, ObserveSpacing.xl)
             .padding(.bottom, ObserveSpacing.xxl)
         }
-        .refreshable {
+        .observeRefreshable {
             await store.refresh()
         }
     }
@@ -261,7 +261,7 @@ extension TracesTabView {
             .padding(.horizontal, ObserveSpacing.xl)
             .padding(.bottom, ObserveSpacing.xxl)
         }
-        .refreshable {
+        .observeRefreshable {
             await store.refresh()
         }
     }

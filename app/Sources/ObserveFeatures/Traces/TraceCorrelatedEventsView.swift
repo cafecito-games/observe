@@ -55,7 +55,7 @@ internal struct TraceCorrelatedEventsView: View {
             .padding(.top, ObserveSpacing.sm)
             .padding(.bottom, ObserveSpacing.lg)
         }
-        .refreshable {
+        .observeRefreshable {
             await onRefresh()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

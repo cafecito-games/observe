@@ -29,12 +29,20 @@ struct EnrollmentStoreTests {
         let container = try ObserveModelContainerFactory.makeContainer(inMemory: true)
         let profileStore = ServerProfileStore(modelContainer: container, credentialStore: keychainStore)
 
-        let store = EnrollmentStore(
-            enrollmentClientFactory: factory,
-            profileStore: profileStore,
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .authorized),
-            deviceDisplayName: "On-Call iPhone"
-        )
+        #if os(iOS)
+            let store = EnrollmentStore(
+                enrollmentClientFactory: factory,
+                profileStore: profileStore,
+                cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .authorized),
+                deviceDisplayName: "On-Call iPhone"
+            )
+        #else
+            let store = EnrollmentStore(
+                enrollmentClientFactory: factory,
+                profileStore: profileStore,
+                deviceDisplayName: "On-Call Mac"
+            )
+        #endif
         await store.onAppear()
         store.handleScannedQRString(EnrollmentTestFixtures.prodQRPayload)
         await store.claimScannedPayload()
@@ -60,8 +68,7 @@ struct EnrollmentStoreTests {
     @MainActor
     func malformedAndForeignQRRejected() throws {
         let store = try EnrollmentTestFixtures.makeStore(
-            service: FakeEnrollmentService.empty(),
-            cameraStatus: .authorized
+            service: FakeEnrollmentService.empty()
         )
 
         store.handleScannedQRString("https://example.com/not-observe")
@@ -84,14 +91,13 @@ struct EnrollmentStoreTests {
         )
         let store = try EnrollmentTestFixtures.makeStore(
             service: service,
-            credentialStore: credentialStore,
-            cameraStatus: .authorized
+            credentialStore: credentialStore
         )
 
         store.handleScannedQRString(EnrollmentTestFixtures.prodQRPayload)
         await store.claimScannedPayload()
 
-        #expect(store.step == .scanner)
+        #expect(store.step == EnrollmentStore.defaultInitialStep)
         #expect(store.errorGuidance?.kind == .invalidEnrollmentCode)
         #expect(store.errorGuidance?.message == "This code is no longer valid — generate a new one.")
         #expect(store.enrolledProfiles.isEmpty)
@@ -104,12 +110,12 @@ struct EnrollmentStoreTests {
         let service = FakeEnrollmentService.failing(
             with: .unreachable(message: "A server with the specified hostname could not be found.")
         )
-        let store = try EnrollmentTestFixtures.makeStore(service: service, cameraStatus: .authorized)
+        let store = try EnrollmentTestFixtures.makeStore(service: service)
 
         store.handleScannedQRString(EnrollmentTestFixtures.prodQRPayload)
         await store.claimScannedPayload()
 
-        #expect(store.step == .scanner)
+        #expect(store.step == EnrollmentStore.defaultInitialStep)
         #expect(store.errorGuidance?.kind == .unreachableServer(hostDisplay: "observe.lhr:8081"))
         #expect(store.errorGuidance?.title.contains("observe.lhr:8081") == true)
         #expect(store.errorGuidance?.message.contains("observe.lhr:8081") == true)
@@ -126,12 +132,12 @@ struct EnrollmentStoreTests {
                 actual: EnrollmentTestFixtures.stagingFingerprintHex
             )
         )
-        let store = try EnrollmentTestFixtures.makeStore(service: service, cameraStatus: .authorized)
+        let store = try EnrollmentTestFixtures.makeStore(service: service)
 
         store.handleScannedQRString(EnrollmentTestFixtures.prodQRPayload)
         await store.claimScannedPayload()
 
-        #expect(store.step == .scanner)
+        #expect(store.step == EnrollmentStore.defaultInitialStep)
         #expect(store.errorGuidance?.requiresReenrollment == true)
         #expect(store.errorGuidance?.title.localizedCaseInsensitiveContains("re-enrol") == true)
         #expect(store.errorGuidance?.message.localizedCaseInsensitiveContains("re-enrol") == true)
@@ -142,31 +148,33 @@ struct EnrollmentStoreTests {
         }
     }
 
-    @Test("Denied camera permission offers camera-blocked state leading straight into manual entry")
-    @MainActor
-    func deniedCameraPermissionRoutesToManualEntry() async throws {
-        let deniedStore = try EnrollmentTestFixtures.makeStore(
-            service: FakeEnrollmentService.empty(),
-            cameraStatus: .denied
-        )
-        await deniedStore.onAppear()
+    #if os(iOS)
+        @Test("Denied camera permission offers camera-blocked state leading straight into manual entry")
+        @MainActor
+        func deniedCameraPermissionRoutesToManualEntry() async throws {
+            let deniedStore = try EnrollmentTestFixtures.makeStore(
+                service: FakeEnrollmentService.empty(),
+                cameraStatus: .denied
+            )
+            await deniedStore.onAppear()
 
-        #expect(deniedStore.cameraAuthorization == .denied)
-        #expect(deniedStore.isCameraBlockedOrUnavailable)
-        #expect(!deniedStore.isScannerActive)
+            #expect(deniedStore.cameraAuthorization == .denied)
+            #expect(deniedStore.isCameraBlockedOrUnavailable)
+            #expect(!deniedStore.isScannerActive)
 
-        deniedStore.openManualEntry()
-        #expect(deniedStore.step == .manualEntry)
+            deniedStore.openManualEntry()
+            #expect(deniedStore.step == .manualEntry)
 
-        let promptStore = try EnrollmentTestFixtures.makeStore(
-            service: FakeEnrollmentService.empty(),
-            cameraStatus: .notDetermined,
-            requestResult: false
-        )
-        await promptStore.onAppear()
-        #expect(promptStore.cameraAuthorization == .denied)
-        #expect(promptStore.isCameraBlockedOrUnavailable)
-    }
+            let promptStore = try EnrollmentTestFixtures.makeStore(
+                service: FakeEnrollmentService.empty(),
+                cameraStatus: .notDetermined,
+                requestResult: false
+            )
+            await promptStore.onAppear()
+            #expect(promptStore.cameraAuthorization == .denied)
+            #expect(promptStore.isCameraBlockedOrUnavailable)
+        }
+    #endif
 
     @MainActor
     private func verifyClaimConfirmation(

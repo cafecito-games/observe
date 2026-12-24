@@ -218,9 +218,8 @@ internal struct DashboardInspectorFiniteDoubleField: View {
             TextField(placeholder, text: $draftText)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .keyboardType(.numbersAndPunctuation)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observeKeyboard(.numbersAndPunctuation)
+                .observePlainTextEntry()
                 .accessibilityLabel(label)
                 .onChange(of: draftText) { _, newValue in
                     validateAndMaybeCommit(newValue)
@@ -322,9 +321,8 @@ internal struct DashboardInspectorNonNegativeIntField: View {
             TextField(placeholder, text: $draftText)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .keyboardType(.numberPad)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observeKeyboard(.numberPad)
+                .observePlainTextEntry()
                 .accessibilityLabel(label)
                 .onChange(of: draftText) { _, newValue in
                     validateAndMaybeCommit(newValue)

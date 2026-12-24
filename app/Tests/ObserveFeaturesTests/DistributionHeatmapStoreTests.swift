@@ -8,7 +8,6 @@ import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -166,7 +165,7 @@ struct DistributionHeatmapStoreTests {
                 widthMode: widthMode,
                 outcome: outcome
             )
-            let host = UIHostingController(rootView: view)
+            let host = ObserveHostingController(rootView: view)
             host.view.frame = CGRect(x: 0, y: 0, width: widthMode == .compact ? 340 : 620, height: 280)
             host.view.layoutIfNeeded()
             #expect(host.view.bounds.width > 0)

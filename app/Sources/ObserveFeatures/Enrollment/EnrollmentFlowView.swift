@@ -30,11 +30,20 @@ public struct EnrollmentFlowView: View {
         Group {
             switch store.step {
             case .scanner:
-                EnrollmentScannerView(
-                    store: store,
-                    bannerGuidance: bannerGuidance,
-                    onCancel: onCancel
-                )
+                #if os(iOS)
+                    EnrollmentScannerView(
+                        store: store,
+                        bannerGuidance: bannerGuidance,
+                        onCancel: onCancel
+                    )
+                #else
+                    // macOS never enters `.scanner`; fall back defensively to ManualEnrollView.
+                    ManualEnrollView(
+                        store: store,
+                        bannerGuidance: bannerGuidance,
+                        onCancel: onCancel
+                    )
+                #endif
             case .linkConfirmation:
                 EnrollmentLinkConfirmationView(
                     store: store,
@@ -42,7 +51,11 @@ public struct EnrollmentFlowView: View {
                     onCancel: onCancel
                 )
             case .manualEntry:
-                ManualEnrollView(store: store)
+                ManualEnrollView(
+                    store: store,
+                    bannerGuidance: bannerGuidance,
+                    onCancel: onCancel
+                )
             case .confirmed(let summary):
                 EnrollDoneView(
                     summary: summary,
@@ -58,10 +71,13 @@ public struct EnrollmentFlowView: View {
         .task {
             await store.onAppear()
         }
-        .task(id: store.step) {
-            if store.step == .scanner {
-                await store.resolveCameraAuthorization()
+        #if os(iOS)
+            // Reviewed omission on macOS: camera scanning is excluded on macOS.
+            .task(id: store.step) {
+                if store.step == .scanner {
+                    await store.resolveCameraAuthorization()
+                }
             }
-        }
+        #endif
     }
 }

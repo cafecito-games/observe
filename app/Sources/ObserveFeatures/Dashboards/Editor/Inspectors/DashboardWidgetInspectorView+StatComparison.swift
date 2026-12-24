@@ -187,8 +187,7 @@ extension DashboardWidgetInspectorView {
                 TextField("e.g. 24h", text: $compareOffsetDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Comparison offset duration")
                     .onChange(of: compareOffsetDraft) { _, newValue in commitCompareOffset(newValue) }
             }
