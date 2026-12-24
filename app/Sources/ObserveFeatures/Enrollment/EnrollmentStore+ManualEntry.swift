@@ -127,6 +127,14 @@ private enum ManualEnrollmentValidator {
         do {
             normalizedURL = try ObserveServerURLValidator.normalize(rawServerURL, httpsRequirement: .enrolment)
         } catch let error as ObserveServerURLValidationError {
+            #if os(macOS)
+                if error == .insecureSchemeForEnrollment {
+                    throw ManualInputValidationError(
+                        message: "Enrollment requires an https:// server URL. "
+                            + "Over http the device token would be sent in cleartext."
+                    )
+                }
+            #endif
             throw ManualInputValidationError(message: error.errorDescription ?? "Server URL is invalid.")
         }
 

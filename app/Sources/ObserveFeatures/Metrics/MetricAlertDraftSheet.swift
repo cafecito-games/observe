@@ -44,27 +44,23 @@ internal struct MetricAlertDraftSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let creationResult {
-                    successView(result: creationResult)
-                } else {
-                    editor
-                }
-            }
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle(creationResult == nil ? "Create alert" : "Alert created")
-            .observeNavigationTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(isSubmitting)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(creationResult == nil ? "Cancel" : "Done") {
-                        dismiss()
-                    }
-                    .disabled(isSubmitting)
-                }
+        Group {
+            if let creationResult {
+                successView(result: creationResult)
+            } else {
+                editor
             }
         }
+        .interactiveDismissDisabled(isSubmitting)
+        .observeSheetChrome(
+            title: creationResult == nil ? "Create alert" : "Alert created",
+            cancellation: ObserveSheetAction(
+                creationResult == nil ? "Cancel" : "Done",
+                isDisabled: isSubmitting
+            ) {
+                dismiss()
+            }
+        )
         .task {
             await loadDestinations()
         }

@@ -24,25 +24,17 @@ public struct FileGitHubIssueSheetView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            contentBody
-                .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-                .navigationTitle("File GitHub Issue")
-                .observeNavigationTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(isTerminalPhase ? "Done" : "Cancel") {
-                            onDismiss()
-                        }
-                        .font(ObserveTypography.body)
-                        .foregroundStyle(ObserveColors.textSecondary)
-                    }
+        contentBody
+            .observeSheetChrome(
+                title: "File GitHub Issue",
+                cancellation: ObserveSheetAction(isTerminalPhase ? "Done" : "Cancel") {
+                    onDismiss()
                 }
-                .task {
-                    await store.load()
-                }
-        }
-        .observeSheetSizing(.gitHubIssue, showDragIndicatorOnIOS: false)
+            )
+            .task {
+                await store.load()
+            }
+            .observeSheetSizing(.gitHubIssue, showDragIndicatorOnIOS: false)
     }
 
     private var isTerminalPhase: Bool {

@@ -32,39 +32,29 @@ public struct DashboardPasteYAMLSheetView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            VStack(spacing: ObserveSpacing.md) {
-                guidanceBanner
-                yamlInputSection
-                statusSection
-            }
-            .padding(ObserveSpacing.lg)
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Paste YAML")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        controller.cancel()
-                        onDismiss()
-                    }
-                }
-                ToolbarItemGroup(placement: .confirmationAction) {
-                    Button("Validate") {
-                        replaceErrorMessage = nil
-                        Task {
-                            await controller.validateCandidate()
-                        }
-                    }
-                    .disabled(!controller.canValidate)
-
-                    Button("Replace Board") {
-                        performAtomicReplace()
-                    }
-                    .disabled(!controller.canConfirmReplace)
-                }
-            }
+        VStack(spacing: ObserveSpacing.md) {
+            guidanceBanner
+            yamlInputSection
+            statusSection
         }
+        .padding(.horizontal, 20)
+        .padding(.bottom, ObserveSpacing.md)
+        .observeSheetChrome(
+            title: "Paste YAML",
+            cancellation: ObserveSheetAction("Cancel") {
+                controller.cancel()
+                onDismiss()
+            },
+            secondary: ObserveSheetAction("Validate", isDisabled: !controller.canValidate) {
+                replaceErrorMessage = nil
+                Task {
+                    await controller.validateCandidate()
+                }
+            },
+            confirmation: ObserveSheetAction("Replace Board", isDisabled: !controller.canConfirmReplace) {
+                performAtomicReplace()
+            }
+        )
         .observeSheetSizing(.pasteYAML, showDragIndicatorOnIOS: false)
     }
 

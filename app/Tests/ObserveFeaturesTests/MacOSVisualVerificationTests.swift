@@ -243,14 +243,14 @@ struct MacOSVisualVerificationTests {
                     windowTitle: "Logs"
                 )
             )
-            let sheetSize = CGSize(width: 560, height: 520)
+            let sheetSize = CGSize(width: 560, height: 480)
             let sheetImage = try MacOSVisualVerificationRenderer.renderMacOSWindow(
                 sheetView,
                 options: MacWindowRenderOptions(
                     size: sheetSize,
                     appearanceName: appearance.appearanceName,
                     windowTitle: "Saved Filters",
-                    hideTrafficLights: true
+                    isBorderlessSheet: true
                 )
             )
             let composite = try MacOSVisualVerificationRenderer.compositeSheet(

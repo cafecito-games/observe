@@ -21,36 +21,28 @@ public struct PushNotificationSettingsView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: ObserveSpacing.lg) {
-                    statusBanner
+        ScrollView {
+            VStack(alignment: .leading, spacing: ObserveSpacing.lg) {
+                statusBanner
 
-                    registrationCard
+                registrationCard
 
-                    if let errorMessage = coordinator.lastErrorMessage {
-                        errorCard(message: errorMessage)
-                    }
-                }
-                .padding(.horizontal, ObserveSpacing.xl)
-                .padding(.top, ObserveSpacing.lg)
-                .padding(.bottom, ObserveSpacing.xxl)
-            }
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Alert Notifications")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        coordinator.dismissNotificationSettings()
-                    }
-                    .font(ObserveTypography.bodySemibold)
-                    .foregroundStyle(ObserveColors.accentText)
+                if let errorMessage = coordinator.lastErrorMessage {
+                    errorCard(message: errorMessage)
                 }
             }
-            .task {
-                await coordinator.refreshAuthorizationAndSync()
+            .padding(.horizontal, ObserveSpacing.xl)
+            .padding(.top, ObserveSpacing.lg)
+            .padding(.bottom, ObserveSpacing.xxl)
+        }
+        .observeSheetChrome(
+            title: "Alert Notifications",
+            cancellation: ObserveSheetAction("Done") {
+                coordinator.dismissNotificationSettings()
             }
+        )
+        .task {
+            await coordinator.refreshAuthorizationAndSync()
         }
     }
 

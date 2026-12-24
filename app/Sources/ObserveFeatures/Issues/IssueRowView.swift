@@ -73,7 +73,11 @@ public struct IssueRowView: View {
 
                     HStack(spacing: ObserveSpacing.sm) {
                         Text(metadataLine)
-                            .font(ObserveTypography.caption)
+                            #if os(macOS)
+                                .font(ObserveTypography.bodySecondary)
+                            #else
+                                .font(ObserveTypography.caption)
+                            #endif
                             .foregroundStyle(ObserveColors.textSecondary)
                             .lineLimit(1)
 
@@ -96,7 +100,9 @@ public struct IssueRowView: View {
                             .fixedSize()
                         }
                     }
-                    .padding(.top, ObserveSpacing.xxs)
+                    #if !os(macOS)
+                        .padding(.top, ObserveSpacing.xxs)
+                    #endif
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -105,7 +111,11 @@ public struct IssueRowView: View {
                     .padding(.top, ObserveSpacing.xs)
             }
             .padding(.horizontal, ObserveSpacing.xl)
-            .padding(.vertical, ObserveSpacing.md)
+            #if os(macOS)
+                .padding(.vertical, ObserveSpacing.sm)
+            #else
+                .padding(.vertical, ObserveSpacing.md)
+            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

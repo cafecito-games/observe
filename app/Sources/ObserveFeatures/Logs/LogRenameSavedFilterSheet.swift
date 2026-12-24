@@ -22,47 +22,38 @@ internal struct LogRenameSavedFilterSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Filter Name") {
-                    TextField(record.snapshot?.defaultTitle ?? record.title, text: $title)
-                        .font(ObserveTypography.body)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                        .submitLabel(.done)
-                        .onSubmit {
-                            performRename()
-                        }
-                }
-                .listRowBackground(ObserveColors.surfaceCard)
-
-                if let inlineError {
-                    Section {
-                        Label(inlineError, systemImage: "exclamationmark.triangle")
-                            .font(ObserveTypography.caption)
-                            .foregroundStyle(ObserveSeverity.critical.color)
-                            .listRowBackground(ObserveSeverity.critical.surfaceColor)
-                    }
-                }
-            }
-            .observeGroupedFormStyle()
-            .scrollContentBackground(.hidden)
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Rename Filter")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+        Form {
+            Section("Filter Name") {
+                TextField(record.snapshot?.defaultTitle ?? record.title, text: $title)
+                    .font(ObserveTypography.body)
+                    .foregroundStyle(ObserveColors.textPrimary)
+                    .submitLabel(.done)
+                    .onSubmit {
                         performRename()
                     }
-                    .fontWeight(.semibold)
+            }
+            .observeSheetListRowBackground()
+
+            if let inlineError {
+                Section {
+                    Label(inlineError, systemImage: "exclamationmark.triangle")
+                        .font(ObserveTypography.caption)
+                        .foregroundStyle(ObserveSeverity.critical.color)
+                        .listRowBackground(ObserveSeverity.critical.surfaceColor)
                 }
             }
         }
+        .observeGroupedFormStyle()
+        .scrollContentBackground(.hidden)
+        .observeSheetChrome(
+            title: "Rename Filter",
+            cancellation: ObserveSheetAction("Cancel") {
+                dismiss()
+            },
+            confirmation: ObserveSheetAction("Save") {
+                performRename()
+            }
+        )
         .observeSheetSizing(.compactForm, showDragIndicatorOnIOS: false)
     }
 

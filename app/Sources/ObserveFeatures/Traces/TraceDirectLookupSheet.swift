@@ -37,31 +37,31 @@ internal struct TraceDirectLookupSheet: View {
     }
 
     internal var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: ObserveSpacing.lg) {
-                Text(
-                    "Jump directly to a distributed trace waterfall by its trace ID. "
-                        + "Your active trace filters stay unchanged."
-                )
-                .font(ObserveTypography.bodySecondary)
-                .foregroundStyle(ObserveColors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: ObserveSpacing.lg) {
+            Text(
+                "Jump directly to a distributed trace waterfall by its trace ID. "
+                    + "Your active trace filters stay unchanged."
+            )
+            .font(ObserveTypography.bodySecondary)
+            .foregroundStyle(ObserveColors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
 
-                ObserveTelemetrySearchField(
-                    text: inputBinding,
-                    prompt: "Paste or enter trace ID…",
-                    systemImage: "number",
-                    isMonospaced: true,
-                    submitLabel: .go,
-                    validation: fieldValidation,
-                    accessibilityLabel: "Trace ID",
-                    clearAccessibilityLabel: "Clear trace ID",
-                    accessibilityHint: "Opens the matching trace waterfall directly",
-                    focus: $isInputFocused,
-                    onSubmit: submitLookup
-                )
-                .accessibilityIdentifier("trace-direct-lookup-field")
+            ObserveTelemetrySearchField(
+                text: inputBinding,
+                prompt: "Paste or enter trace ID…",
+                systemImage: "number",
+                isMonospaced: true,
+                submitLabel: .go,
+                validation: fieldValidation,
+                accessibilityLabel: "Trace ID",
+                clearAccessibilityLabel: "Clear trace ID",
+                accessibilityHint: "Opens the matching trace waterfall directly",
+                focus: $isInputFocused,
+                onSubmit: submitLookup
+            )
+            .accessibilityIdentifier("trace-direct-lookup-field")
 
+            #if !os(macOS)
                 Button(action: submitLookup) {
                     Text("Open Trace")
                         .font(ObserveTypography.bodySemibold)
@@ -72,26 +72,34 @@ internal struct TraceDirectLookupSheet: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("trace-direct-lookup-submit")
+            #endif
 
-                Spacer(minLength: 0)
-            }
-            .padding(ObserveSpacing.xl)
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Open Trace by ID")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        store.resetDirectTraceIDLookup()
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                isInputFocused = true
-            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, ObserveSpacing.md)
+        .observeSheetChrome(
+            title: "Open Trace by ID",
+            cancellation: ObserveSheetAction("Cancel") {
+                store.resetDirectTraceIDLookup()
+                dismiss()
+            },
+            confirmation: macOSOpenTraceAction
+        )
+        .onAppear {
+            isInputFocused = true
         }
         .observeSheetSizing(.compactForm)
+    }
+
+    private var macOSOpenTraceAction: ObserveSheetAction? {
+        #if os(macOS)
+            return ObserveSheetAction("Open Trace") {
+                submitLookup()
+            }
+        #else
+            return nil
+        #endif
     }
 
     private func submitLookup() {

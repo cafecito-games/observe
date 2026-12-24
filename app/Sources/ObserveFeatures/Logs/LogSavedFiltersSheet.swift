@@ -32,152 +32,179 @@ internal struct LogSavedFiltersSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if hasNoVisibleSavedContent {
-                    let subtitle =
-                        "Save your current log search, severity levels, predicates, "
-                        + "and window for one-tap recall on this device."
-                    ObserveEmptyStateView(
-                        systemImage: "bookmark",
-                        title: "No saved log filters",
-                        subtitle: subtitle,
-                        actionTitle: store.canSaveFilters ? "Save current filter" : nil,
-                        onAction: store.canSaveFilters ? { isPresentingSaveCurrent = true } : nil
-                    )
-                } else {
-                    List {
-                        if let errorMessage = store.savedFiltersPersistenceError {
-                            Section {
-                                VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-                                    Label("Saved filters unavailable", systemImage: "exclamationmark.triangle")
-                                        .font(ObserveTypography.captionSemibold)
-                                        .foregroundStyle(ObserveSeverity.critical.color)
-                                    Text(errorMessage)
-                                        .font(ObserveTypography.caption)
-                                        .foregroundStyle(ObserveColors.textSecondary)
-                                }
-                                .padding(.vertical, ObserveSpacing.xxs)
-                                .listRowBackground(ObserveSeverity.critical.surfaceColor)
-                            }
-                        }
-
-                        if !store.savedFilters.isEmpty {
-                            Section("Saved Filters") {
-                                ForEach(store.savedFilters) { record in
-                                    Button {
-                                        if store.recallSavedFilter(record) {
-                                            onRecalled()
-                                            dismiss()
-                                        }
-                                    } label: {
-                                        savedFilterRow(record)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .listRowBackground(ObserveColors.surfaceCard)
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        Button(role: .destructive) {
-                                            store.deleteSavedFilter(id: record.id)
-                                        } label: {
-                                            Label("Delete", systemImage: "trash")
-                                        }
-
-                                        Button {
-                                            renamingRecord = record
-                                        } label: {
-                                            Label("Rename", systemImage: "pencil")
-                                        }
-                                        .tint(ObserveColors.accent)
-                                    }
-                                    .contextMenu {
-                                        Button {
-                                            renamingRecord = record
-                                        } label: {
-                                            Label("Rename", systemImage: "pencil")
-                                        }
-
-                                        Button(role: .destructive) {
-                                            store.deleteSavedFilter(id: record.id)
-                                        } label: {
-                                            Label("Delete", systemImage: "trash")
-                                        }
-                                    }
-                                    .accessibilityAction(named: "Rename") {
-                                        renamingRecord = record
-                                    }
-                                    .accessibilityAction(named: "Delete") {
-                                        store.deleteSavedFilter(id: record.id)
-                                    }
-                                }
-                            }
-                        }
-
-                        if !store.unreadableSavedFilters.isEmpty {
-                            Section {
-                                ForEach(store.unreadableSavedFilters) { record in
-                                    unreadableFilterRow(record)
-                                        .listRowBackground(ObserveSeverity.warning.surfaceColor)
-                                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                            Button(role: .destructive) {
-                                                store.deleteSavedFilter(id: record.id)
-                                            } label: {
-                                                Label("Delete", systemImage: "trash")
-                                            }
-                                        }
-                                        .contextMenu {
-                                            Button(role: .destructive) {
-                                                store.deleteSavedFilter(id: record.id)
-                                            } label: {
-                                                Label("Delete", systemImage: "trash")
-                                            }
-                                        }
-                                }
-                            } header: {
-                                Text("Unreadable Saved Filters")
-                            } footer: {
-                                #if os(macOS)
-                                    let footerText =
-                                        "These records cannot be recalled because their payload format "
-                                        + "is unsupported or damaged. Choose Delete to remove."
-                                #else
-                                    let footerText =
-                                        "These records cannot be recalled because their payload format "
-                                        + "is unsupported or damaged. Swipe to delete."
-                                #endif
-                                Text(footerText)
-                            }
-                        }
-                    }
-                    .observeGroupedListStyle()
-                    .scrollContentBackground(.hidden)
+        sheetContent
+            .observeSheetChrome(
+                title: "Saved Filters",
+                cancellation: ObserveSheetAction("Done") {
+                    dismiss()
+                },
+                confirmation: ObserveSheetAction(
+                    saveActionTitle,
+                    isDisabled: !store.canSaveFilters
+                ) {
+                    isPresentingSaveCurrent = true
                 }
-            }
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Saved Filters")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Save Current") {
-                        isPresentingSaveCurrent = true
-                    }
-                    .disabled(!store.canSaveFilters)
-                }
-            }
+            )
             .sheet(isPresented: $isPresentingSaveCurrent) {
                 LogSaveFilterSheet(store: store)
             }
             .sheet(item: $renamingRecord) { record in
                 LogRenameSavedFilterSheet(store: store, record: record)
             }
+            .observeSheetSizing(.form)
+            .onAppear {
+                store.loadSavedFilters()
+            }
+    }
+
+    private var saveActionTitle: String {
+        #if os(macOS)
+            return "Save Current Filter…"
+        #else
+            return "Save Current"
+        #endif
+    }
+
+    @ViewBuilder
+    private var sheetContent: some View {
+        if hasNoVisibleSavedContent {
+            let subtitle =
+                "Save your current log search, severity levels, predicates, "
+                + "and window for one-tap recall on this \(ObserveDeviceNoun.current)."
+            ObserveEmptyStateView(
+                systemImage: "bookmark",
+                title: "No saved log filters",
+                subtitle: subtitle,
+                actionTitle: store.canSaveFilters ? "Save current filter" : nil,
+                onAction: store.canSaveFilters ? { isPresentingSaveCurrent = true } : nil
+            )
+        } else {
+            List {
+                if let errorMessage = store.savedFiltersPersistenceError {
+                    Section {
+                        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                            Label("Saved filters unavailable", systemImage: "exclamationmark.triangle")
+                                .font(ObserveTypography.captionSemibold)
+                                .foregroundStyle(ObserveSeverity.critical.color)
+                            Text(errorMessage)
+                                .font(ObserveTypography.caption)
+                                .foregroundStyle(ObserveColors.textSecondary)
+                        }
+                        .padding(.vertical, ObserveSpacing.xxs)
+                        .listRowBackground(ObserveSeverity.critical.surfaceColor)
+                    }
+                }
+
+                if !store.savedFilters.isEmpty {
+                    savedFiltersSection
+                }
+
+                if !store.unreadableSavedFilters.isEmpty {
+                    unreadableSavedFiltersSection
+                }
+            }
+            .observeGroupedListStyle()
+            .scrollContentBackground(.hidden)
+            .background(ObserveColors.backgroundPrimary)
         }
-        .observeSheetSizing(.form)
-        .onAppear {
-            store.loadSavedFilters()
+    }
+
+    @ViewBuilder
+    private var savedFiltersSection: some View {
+        #if os(macOS)
+            // macOS omits the duplicate section header because the sheet title already reads "Saved Filters".
+            Section {
+                savedFilterRows
+            }
+        #else
+            Section("Saved Filters") {
+                savedFilterRows
+            }
+        #endif
+    }
+
+    private var savedFilterRows: some View {
+        ForEach(store.savedFilters) { record in
+            Button {
+                if store.recallSavedFilter(record) {
+                    onRecalled()
+                    dismiss()
+                }
+            } label: {
+                savedFilterRow(record)
+            }
+            .buttonStyle(.plain)
+            .observeSheetListRowBackground()
+            .listRowSeparatorTint(ObserveColors.borderSubtle)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button(role: .destructive) {
+                    store.deleteSavedFilter(id: record.id)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+
+                Button {
+                    renamingRecord = record
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                .tint(ObserveColors.accent)
+            }
+            .contextMenu {
+                Button {
+                    renamingRecord = record
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+
+                Button(role: .destructive) {
+                    store.deleteSavedFilter(id: record.id)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+            .accessibilityAction(named: "Rename") {
+                renamingRecord = record
+            }
+            .accessibilityAction(named: "Delete") {
+                store.deleteSavedFilter(id: record.id)
+            }
+        }
+    }
+
+    private var unreadableSavedFiltersSection: some View {
+        Section {
+            ForEach(store.unreadableSavedFilters) { record in
+                unreadableFilterRow(record)
+                    .listRowBackground(ObserveSeverity.warning.surfaceColor)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            store.deleteSavedFilter(id: record.id)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            store.deleteSavedFilter(id: record.id)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+            }
+        } header: {
+            Text("Unreadable Saved Filters")
+        } footer: {
+            #if os(macOS)
+                let footerText =
+                    "These records cannot be recalled because their payload format "
+                    + "is unsupported or damaged. Choose Delete to remove."
+            #else
+                let footerText =
+                    "These records cannot be recalled because their payload format "
+                    + "is unsupported or damaged. Swipe to delete."
+            #endif
+            Text(footerText)
         }
     }
 
@@ -245,66 +272,56 @@ internal struct LogSaveFilterSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField(snapshot.defaultTitle, text: $title)
-                        .font(ObserveTypography.body)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                        .submitLabel(.done)
-                        .onSubmit {
-                            performSave()
-                        }
-                } header: {
-                    Text("Filter Name")
-                } footer: {
-                    Text("Leave blank to use \"\(snapshot.defaultTitle)\".")
-                }
-                .listRowBackground(ObserveColors.surfaceCard)
-
-                Section("Filter Snapshot") {
-                    if !snapshot.queryText.isEmpty {
-                        snapshotRow("Search", value: snapshot.queryText)
-                    }
-                    if !snapshot.levels.isEmpty {
-                        snapshotRow("Levels", value: snapshot.levels.map(\.rawValue).joined(separator: ", "))
-                    }
-                    ForEach(snapshot.predicates) { predicate in
-                        snapshotRow(predicate.field.displayKey, value: predicate.displayText)
-                    }
-                    snapshotRow("Window", value: snapshot.timeRange.shortLabel)
-                }
-                .listRowBackground(ObserveColors.surfaceCard)
-
-                if let errorMessage = inlineError ?? store.savedFiltersPersistenceError {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(ObserveTypography.caption)
-                            .foregroundStyle(ObserveSeverity.critical.color)
-                            .listRowBackground(ObserveSeverity.critical.surfaceColor)
-                    }
-                }
-            }
-            .observeGroupedFormStyle()
-            .scrollContentBackground(.hidden)
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Save Filter")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+        Form {
+            Section {
+                TextField(snapshot.defaultTitle, text: $title)
+                    .font(ObserveTypography.body)
+                    .foregroundStyle(ObserveColors.textPrimary)
+                    .submitLabel(.done)
+                    .onSubmit {
                         performSave()
                     }
-                    .fontWeight(.semibold)
-                    .disabled(!store.canSaveFilters)
+            } header: {
+                Text("Filter Name")
+            } footer: {
+                Text("Leave blank to use \"\(snapshot.defaultTitle)\".")
+            }
+            .observeSheetListRowBackground()
+
+            Section("Filter Snapshot") {
+                if !snapshot.queryText.isEmpty {
+                    snapshotRow("Search", value: snapshot.queryText)
+                }
+                if !snapshot.levels.isEmpty {
+                    snapshotRow("Levels", value: snapshot.levels.map(\.rawValue).joined(separator: ", "))
+                }
+                ForEach(snapshot.predicates) { predicate in
+                    snapshotRow(predicate.field.displayKey, value: predicate.displayText)
+                }
+                snapshotRow("Window", value: snapshot.timeRange.shortLabel)
+            }
+            .observeSheetListRowBackground()
+
+            if let errorMessage = inlineError ?? store.savedFiltersPersistenceError {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(ObserveTypography.caption)
+                        .foregroundStyle(ObserveSeverity.critical.color)
+                        .listRowBackground(ObserveSeverity.critical.surfaceColor)
                 }
             }
         }
+        .observeGroupedFormStyle()
+        .scrollContentBackground(.hidden)
+        .observeSheetChrome(
+            title: "Save Filter",
+            cancellation: ObserveSheetAction("Cancel") {
+                dismiss()
+            },
+            confirmation: ObserveSheetAction("Save", isDisabled: !store.canSaveFilters) {
+                performSave()
+            }
+        )
         .observeSheetSizing(.form, showDragIndicatorOnIOS: false)
     }
 

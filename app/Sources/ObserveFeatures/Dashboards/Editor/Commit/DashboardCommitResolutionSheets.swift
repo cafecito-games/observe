@@ -44,34 +44,29 @@ public struct DashboardConflictResolutionSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                    conflictSummaryCard
+        ScrollView {
+            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+                conflictSummaryCard
 
-                    if let inlineError = state.inlineErrorMessage {
-                        Text(inlineError)
-                            .font(ObserveTypography.bodySecondary)
-                            .foregroundStyle(ObserveColors.severityCritical)
-                            .padding(ObserveSpacing.sm)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(ObserveColors.severityCriticalSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md))
-                    }
+                if let inlineError = state.inlineErrorMessage {
+                    Text(inlineError)
+                        .font(ObserveTypography.bodySecondary)
+                        .foregroundStyle(ObserveColors.severityCritical)
+                        .padding(ObserveSpacing.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ObserveColors.severityCriticalSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md))
+                }
 
-                    stageContent
-                }
-                .padding(ObserveSpacing.lg)
+                stageContent
             }
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Publish Conflict (409)")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                }
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, ObserveSpacing.lg)
         }
+        .observeSheetChrome(
+            title: "Publish Conflict (409)",
+            cancellation: ObserveSheetAction("Cancel", action: onCancel)
+        )
     }
 
     private var conflictSummaryCard: some View {
@@ -241,49 +236,46 @@ public struct DashboardValidationFindingsSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(
-                        "Nothing was published. Fix the server validation findings below and try Publish again."
-                    )
-                    .font(ObserveTypography.bodySecondary)
-                    .foregroundStyle(ObserveColors.textSecondary)
-                }
-
-                Section("Server Findings (\(mappedFindings.count))") {
-                    ForEach(mappedFindings) { mapped in
-                        Button {
-                            onSelectFinding(mapped.index)
-                        } label: {
-                            VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-                                Text(mapped.finding.formattedDescription)
-                                    .font(ObserveTypography.bodySemibold)
-                                    .foregroundStyle(ObserveColors.textPrimary)
-                                if !mapped.isRepresentedByControl {
-                                    Text("Unrepresented field path: \(mapped.target.rawFieldKey)")
-                                        .font(ObserveTypography.codeCompact)
-                                        .foregroundStyle(ObserveColors.severityWarning)
-                                }
-                            }
-                            .padding(.vertical, ObserveSpacing.xxs)
-                        }
-                    }
-                }
+        List {
+            Section {
+                Text(
+                    "Nothing was published. Fix the server validation findings below and try Publish again."
+                )
+                .font(ObserveTypography.bodySecondary)
+                .foregroundStyle(ObserveColors.textSecondary)
+                .observeSheetListRowBackground()
             }
-            .navigationTitle("Validation Errors (422)")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", action: onDismiss)
-                }
-                if canCopyYAML {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Copy YAML", action: onCopyYAML)
+
+            Section("Server Findings (\(mappedFindings.count))") {
+                ForEach(mappedFindings) { mapped in
+                    Button {
+                        onSelectFinding(mapped.index)
+                    } label: {
+                        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                            Text(mapped.finding.formattedDescription)
+                                .font(ObserveTypography.bodySemibold)
+                                .foregroundStyle(ObserveColors.textPrimary)
+                            if !mapped.isRepresentedByControl {
+                                Text("Unrepresented field path: \(mapped.target.rawFieldKey)")
+                                    .font(ObserveTypography.codeCompact)
+                                    .foregroundStyle(ObserveColors.severityWarning)
+                            }
+                        }
+                        .padding(.vertical, ObserveSpacing.xxs)
                     }
+                    .buttonStyle(.plain)
+                    .observeSheetListRowBackground()
                 }
             }
         }
+        .observeGroupedListStyle()
+        .scrollContentBackground(.hidden)
+        .background(ObserveColors.backgroundPrimary)
+        .observeSheetChrome(
+            title: "Validation Errors (422)",
+            cancellation: ObserveSheetAction("Close", action: onDismiss),
+            confirmation: canCopyYAML ? ObserveSheetAction("Copy YAML", action: onCopyYAML) : nil
+        )
     }
 }
 
@@ -315,43 +307,38 @@ public struct DashboardIndeterminateOutcomeSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                Label("Publish Outcome Unconfirmed", systemImage: "questionmark.circle.fill")
-                    .font(ObserveTypography.detailTitle)
-                    .foregroundStyle(ObserveColors.severityWarning)
+        VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+            Label("Publish Outcome Unconfirmed", systemImage: "questionmark.circle.fill")
+                .font(ObserveTypography.detailTitle)
+                .foregroundStyle(ObserveColors.severityWarning)
 
-                Text(message)
-                    .font(ObserveTypography.body)
-                    .foregroundStyle(ObserveColors.textPrimary)
+            Text(message)
+                .font(ObserveTypography.body)
+                .foregroundStyle(ObserveColors.textPrimary)
 
-                VStack(spacing: ObserveSpacing.sm) {
-                    Button("Save on This \(ObserveDeviceNoun.current)", action: onSaveLocal)
-                        .buttonStyle(.borderedProminent)
-                        .frame(maxWidth: .infinity)
+            VStack(spacing: ObserveSpacing.sm) {
+                Button("Save on This \(ObserveDeviceNoun.current)", action: onSaveLocal)
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: .infinity)
 
-                    if latestServerRecord != nil {
-                        Button("Reload Server Version", action: onReloadTheirs)
-                            .buttonStyle(.bordered)
-                            .frame(maxWidth: .infinity)
-                    }
-
-                    Button("Re-run Publish Check", action: onRetryPublish)
+                if latestServerRecord != nil {
+                    Button("Reload Server Version", action: onReloadTheirs)
                         .buttonStyle(.bordered)
                         .frame(maxWidth: .infinity)
                 }
 
-                Spacer(minLength: 0)
+                Button("Re-run Publish Check", action: onRetryPublish)
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(ObserveSpacing.lg)
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Check Server Result")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Keep Editing", action: onDismiss)
-                }
-            }
+
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 20)
+        .padding(.bottom, ObserveSpacing.md)
+        .observeSheetChrome(
+            title: "Check Server Result",
+            cancellation: ObserveSheetAction("Keep Editing", action: onDismiss)
+        )
     }
 }

@@ -58,7 +58,7 @@
                 }
                 .frame(maxWidth: 560, alignment: .leading)
                 .padding(.horizontal, ObserveSpacing.xl)
-                .padding(.top, onCancel == nil ? (isManualExpanded ? 32 : 64) : 28)
+                .padding(.top, onCancel == nil ? 40 : 28)
                 .padding(.bottom, ObserveSpacing.xl)
                 .frame(maxWidth: .infinity, alignment: .top)
             }

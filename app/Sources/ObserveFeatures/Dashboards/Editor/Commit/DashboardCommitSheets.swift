@@ -28,37 +28,32 @@ public struct DashboardPublishConfirmationSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                    destinationHeader
-                    DashboardStructuralDiffCardView(diff: preview.dryRunOutcome.diff)
+        ScrollView {
+            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+                destinationHeader
+                DashboardStructuralDiffCardView(diff: preview.dryRunOutcome.diff)
 
-                    if preview.sourceWasLocal {
-                        Text(
-                            "Publishing creates a shared server board and keeps your local copy "
-                                + "separately on this \(ObserveDeviceNoun.current) until you choose to delete it."
-                        )
-                        .font(ObserveTypography.caption)
-                        .foregroundStyle(ObserveColors.textSecondary)
-                    }
-                }
-                .padding(ObserveSpacing.lg)
-            }
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Confirm Publish")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                        .disabled(isPublishing)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isPublishing ? "Publishing…" : "Publish", action: onConfirm)
-                        .disabled(isPublishing)
+                if preview.sourceWasLocal {
+                    Text(
+                        "Publishing creates a shared server board and keeps your local copy "
+                            + "separately on this \(ObserveDeviceNoun.current) until you choose to delete it."
+                    )
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textSecondary)
                 }
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, ObserveSpacing.lg)
         }
+        .observeSheetChrome(
+            title: "Confirm Publish",
+            cancellation: ObserveSheetAction("Cancel", isDisabled: isPublishing, action: onCancel),
+            confirmation: ObserveSheetAction(
+                isPublishing ? "Publishing…" : "Publish",
+                isDisabled: isPublishing,
+                action: onConfirm
+            )
+        )
     }
 
     private var destinationHeader: some View {

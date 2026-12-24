@@ -13,7 +13,15 @@ internal struct MetricPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            #if os(macOS)
+                TextField("Search metrics, type, or unit", text: $store.metricSearchText)
+                    .textFieldStyle(.roundedBorder)
+                    .observePlainTextEntry()
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, ObserveSpacing.sm)
+            #endif
+
             Group {
                 if store.filteredMetricNames.isEmpty {
                     ObserveEmptyStateView(
@@ -34,27 +42,26 @@ internal struct MetricPickerSheet: View {
                             metricRow(metric)
                         }
                         .buttonStyle(.plain)
-                        .listRowBackground(ObserveColors.surfaceCard)
+                        .observeSheetListRowBackground()
                     }
                     .observeGroupedListStyle()
                     .scrollContentBackground(.hidden)
+                    .background(ObserveColors.backgroundPrimary)
                 }
             }
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Select Metric")
-            .observeNavigationTitleDisplayMode(.inline)
-            .observeSearchable(
-                text: $store.metricSearchText,
-                prompt: "Search metrics, type, or unit"
-            )
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
+            #if !os(macOS)
+                .observeSearchable(
+                    text: $store.metricSearchText,
+                    prompt: "Search metrics, type, or unit"
+                )
+            #endif
         }
+        .observeSheetChrome(
+            title: "Select Metric",
+            cancellation: ObserveSheetAction("Done") {
+                dismiss()
+            }
+        )
         .observeSheetSizing(.metricPicker, showDragIndicatorOnIOS: false)
     }
 
@@ -148,32 +155,55 @@ internal struct MetricWhereFilterSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if sortedKeys.isEmpty {
-                    ObserveEmptyStateView(
-                        systemImage: "line.3.horizontal.decrease.circle",
-                        title: "No reported attributes",
-                        subtitle: "This metric has not reported any filterable attribute values."
-                    )
-                } else {
-                    List {
-                        Section("Attribute") {
-                            ForEach(sortedKeys, id: \.self) { key in
+        Group {
+            if sortedKeys.isEmpty {
+                ObserveEmptyStateView(
+                    systemImage: "line.3.horizontal.decrease.circle",
+                    title: "No reported attributes",
+                    subtitle: "This metric has not reported any filterable attribute values."
+                )
+            } else {
+                List {
+                    Section("Attribute") {
+                        ForEach(sortedKeys, id: \.self) { key in
+                            Button {
+                                selectedKey = key
+                            } label: {
+                                HStack {
+                                    Text(key)
+                                        .font(ObserveTypography.code)
+                                        .foregroundStyle(ObserveColors.textPrimary)
+                                    Spacer()
+                                    if let active = existingFilters[key] {
+                                        Text(active)
+                                            .font(ObserveTypography.caption)
+                                            .foregroundStyle(ObserveColors.textTertiary)
+                                    }
+                                    if selectedKey == key {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(ObserveColors.accent)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .observeSheetListRowBackground()
+                        }
+                    }
+
+                    if !selectedKey.isEmpty {
+                        Section("Reported values for \(selectedKey)") {
+                            ForEach(valuesForSelectedKey, id: \.self) { value in
                                 Button {
-                                    selectedKey = key
+                                    onSelectFilter(selectedKey, value)
+                                    dismiss()
                                 } label: {
                                     HStack {
-                                        Text(key)
+                                        Text(value)
                                             .font(ObserveTypography.code)
                                             .foregroundStyle(ObserveColors.textPrimary)
                                         Spacer()
-                                        if let active = existingFilters[key] {
-                                            Text(active)
-                                                .font(ObserveTypography.caption)
-                                                .foregroundStyle(ObserveColors.textTertiary)
-                                        }
-                                        if selectedKey == key {
+                                        if existingFilters[selectedKey] == value {
                                             Image(systemName: "checkmark")
                                                 .foregroundStyle(ObserveColors.accent)
                                         }
@@ -181,49 +211,21 @@ internal struct MetricWhereFilterSheet: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .listRowBackground(ObserveColors.surfaceCard)
-                            }
-                        }
-
-                        if !selectedKey.isEmpty {
-                            Section("Reported values for \(selectedKey)") {
-                                ForEach(valuesForSelectedKey, id: \.self) { value in
-                                    Button {
-                                        onSelectFilter(selectedKey, value)
-                                        dismiss()
-                                    } label: {
-                                        HStack {
-                                            Text(value)
-                                                .font(ObserveTypography.code)
-                                                .foregroundStyle(ObserveColors.textPrimary)
-                                            Spacer()
-                                            if existingFilters[selectedKey] == value {
-                                                Image(systemName: "checkmark")
-                                                    .foregroundStyle(ObserveColors.accent)
-                                            }
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .listRowBackground(ObserveColors.surfaceCard)
-                                }
+                                .observeSheetListRowBackground()
                             }
                         }
                     }
-                    .observeGroupedListStyle()
-                    .scrollContentBackground(.hidden)
                 }
-            }
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Add Where Filter")
-            .observeNavigationTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
+                .observeGroupedListStyle()
+                .scrollContentBackground(.hidden)
+                .background(ObserveColors.backgroundPrimary)
             }
         }
+        .observeSheetChrome(
+            title: "Add Where Filter",
+            cancellation: ObserveSheetAction("Cancel") {
+                dismiss()
+            }
+        )
     }
 }

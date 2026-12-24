@@ -27,24 +27,16 @@ public struct GitHubIntegrationSettingsView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            contentBody
-                .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-                .navigationTitle("GitHub Integration")
-                .observeNavigationTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
-                            onDismiss()
-                        }
-                        .font(ObserveTypography.bodySemibold)
-                        .foregroundStyle(ObserveColors.accentText)
-                    }
+        contentBody
+            .observeSheetChrome(
+                title: "GitHub Integration",
+                cancellation: ObserveSheetAction("Done") {
+                    onDismiss()
                 }
-                .task {
-                    await store.loadIfNeeded()
-                }
-        }
+            )
+            .task {
+                await store.loadIfNeeded()
+            }
     }
 
     @ViewBuilder
