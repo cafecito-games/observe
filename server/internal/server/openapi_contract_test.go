@@ -2816,7 +2816,7 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 	t.Parallel()
 
 	validator := loadOpenAPIContract(t, filepath.Join("..", "..", "..", "api", "openapi.yaml"))
-	fixturesRoot := filepath.Join("..", "..", "..", "ios", "Sources", "ObserveTestKit", "Fixtures")
+	fixturesRoot := filepath.Join("..", "..", "..", "app", "Sources", "ObserveTestKit", "Fixtures")
 
 	type fixtureEndpoint struct {
 		method       string
@@ -2887,7 +2887,7 @@ func TestIOSContractFixturesMatchOpenAPI(t *testing.T) {
 		require.NoError(t, readErr, "read fixture %s", relativePath)
 
 		validationErr := validator.validateJSONResponse(endpoint.method, endpoint.pathTemplate, endpoint.statusCode, nil, body)
-		assert.NoError(t, validationErr, "iOS contract fixture %s does not match api/openapi.yaml; run `task ios:fixtures` to regenerate", relativePath)
+		assert.NoError(t, validationErr, "iOS contract fixture %s does not match api/openapi.yaml; run `task app:fixtures` to regenerate", relativePath)
 		validatedCount++
 		return nil
 	})

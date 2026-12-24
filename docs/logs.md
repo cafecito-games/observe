@@ -2,8 +2,8 @@
 
 This document is the consumer reference for Observe's structured log contract across the Query API
 ([`api/openapi.yaml`](../api/openapi.yaml)), the CLI (`observe logs`), the Go Query and Producer
-SDKs ([`sdk/go`](../sdk/go/README.md)), [`observe-scout`](scout.md), and the native iOS client
-([`ios/`](../ios/README.md)).
+SDKs ([`sdk/go`](../sdk/go/README.md)), [`observe-scout`](scout.md), and the native Apple client
+([`app/`](../app/README.md)).
 
 Every API described here reflects the behavior shipped on `main` (including composite opaque log
 cursors, composite `(utc_partition_day, id)` persisted identity, range-scoped

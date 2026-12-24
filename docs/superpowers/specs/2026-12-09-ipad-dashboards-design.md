@@ -93,8 +93,8 @@ is one-way by design: the document is the truth, the YAML is a projection of it.
 | `cli/internal/dashboardspec/` | offline YAML parse and validation, mirroring `cli/internal/alertrules/` |
 | `cli/cmd/observe/` | the `observe dashboards` command group |
 | `sdk/go/client/` | dashboard CRUD and batch metric query operations |
-| `ios/Sources/ObserveFeatures/Dashboards/` | board list, viewer, glance mode, edit mode, inspector |
-| `ios/Sources/ObserveUI/Chart/` | renderers for the widget types the existing chart code does not cover |
+| `app/Sources/ObserveFeatures/Dashboards/` | board list, viewer, glance mode, edit mode, inspector |
+| `app/Sources/ObserveUI/Chart/` | renderers for the widget types the existing chart code does not cover |
 
 No `replace` directives, no CGO, no `server/internal/` import from `cli/` — the existing
 constraints hold unchanged.
@@ -565,7 +565,7 @@ gathered in this session and are specified when they are ready to be worked.
 - `server/configs/dashboards.example.yaml` — an annotated example beside `alerts.example.yaml`,
   asserted valid by a test so the documentation cannot drift from the parser.
 - `task openapi:check` must pass: the generated `api/openapi.yaml` is regenerated from the new
-  handlers, and `ios/` consumes it through the existing symlink.
+  handlers, and `app/` consumes it through the existing symlink.
 - iOS: Swift Testing suites for layout resolution (span distribution, remainder division),
   variable substitution, and the row/section drag model.
 

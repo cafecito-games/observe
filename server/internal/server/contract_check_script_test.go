@@ -106,7 +106,7 @@ FAIL	github.com/cafecito-games/observe/server/internal/server	0.300s
 		assert.Contains(t, stderr.String(), "cd server && go test -v -count=1 -run '^TestOpenAPIContractLiveResponses$' ./internal/server")
 	})
 
-	t.Run("swift-test failure surfaces failing Swift test name and task ios:test", func(t *testing.T) {
+	t.Run("swift-test failure surfaces failing Swift test name and task app:test", func(t *testing.T) {
 		t.Parallel()
 
 		summaryPath := filepath.Join(t.TempDir(), "summary.md")
@@ -117,7 +117,7 @@ FAIL	github.com/cafecito-games/observe/server/internal/server	0.300s
 		cmd := exec.Command("bash", scriptPath,
 			"--name", "iOS Swift contract tests",
 			"--kind", "swift-test",
-			"--repro", "task ios:test",
+			"--repro", "task app:test",
 			"--summary-file", summaryPath,
 			"--", "bash", "-c", "printf '%s' \"$MOCK_OUT\"; exit 65",
 		)
@@ -132,12 +132,12 @@ FAIL	github.com/cafecito-games/observe/server/internal/server	0.300s
 		assert.Equal(t, 65, exitErr.ExitCode())
 
 		assert.Contains(t, stderr.String(), "Midnight fixture cursor continuation preserves partition-local IDs")
-		assert.Contains(t, stderr.String(), "task ios:test")
+		assert.Contains(t, stderr.String(), "task app:test")
 
 		summaryBytes, readErr := os.ReadFile(summaryPath)
 		require.NoError(t, readErr)
 		assert.Contains(t, string(summaryBytes), "Midnight fixture cursor continuation preserves partition-local IDs")
-		assert.Contains(t, string(summaryBytes), "task ios:test")
+		assert.Contains(t, string(summaryBytes), "task app:test")
 	})
 
 	t.Run("drift command failure surfaces repro and remediation commands", func(t *testing.T) {

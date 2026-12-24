@@ -23,7 +23,7 @@ must receive their version from the root Release workflow or an explicit
 | --- | --- |
 | Bundle identifier | `games.cafecito.platform.observe` |
 | App name | Observe GuardTower |
-| Xcode project | `ios/App/ObserveApp.xcodeproj` generated from `ios/App/project.yml` |
+| Xcode project | `app/App/ObserveApp.xcodeproj` generated from `app/App/project.yml` |
 | Scheme and app target | `ObserveApp` |
 | Match repository | `git@github.com:cafecito-games/ios-certificates.git` |
 | Provisioning profile | `match AppStore games.cafecito.platform.observe` |
@@ -31,7 +31,7 @@ must receive their version from the root Release workflow or an explicit
 | Required iPhoneOS SDK | `ObserveFastlane::MIN_IOS_SDK_VERSION` |
 
 The App Store profile must include the Push Notifications capability because
-`ios/App/ObserveApp.entitlements` contains `aps-environment`.
+`app/App/ObserveApp.entitlements` contains `aps-environment`.
 
 ## GitHub environment
 
@@ -73,13 +73,13 @@ Provision or refresh the App Store profile from a maintainer Mac with write
 access to the match repository:
 
 ```sh
-task ios:match:setup
+task app:match:setup
 ```
 
 After changing App ID capabilities, force a new profile:
 
 ```sh
-task ios:match:refresh
+task app:match:refresh
 ```
 
 ## Validation and publishing
@@ -87,20 +87,20 @@ task ios:match:refresh
 Credential-free validation:
 
 ```sh
-task ios:fastlane:test
-task ios:fastlane:dry-run
+task app:fastlane:test
+task app:fastlane:dry-run
 ```
 
 Read-only signing validation from a configured maintainer Mac:
 
 ```sh
-task ios:match:readonly
+task app:match:readonly
 ```
 
 Local internal TestFlight upload:
 
 ```sh
-VERSION=0.7.1 task ios:testflight
+VERSION=0.7.1 task app:testflight
 ```
 
 The preferred production path is the root **Release** workflow. Dispatch it
@@ -134,6 +134,6 @@ When the canary fails:
 ## Certificate renewal
 
 Use a maintainer Mac with write access to the match repository. Run
-`task ios:match:setup` to let match create or update signing material. Avoid
+`task app:match:setup` to let match create or update signing material. Avoid
 using destructive match commands unless the certificate has been explicitly
 revoked and coordinated across every Cafecito Games iOS app sharing it.

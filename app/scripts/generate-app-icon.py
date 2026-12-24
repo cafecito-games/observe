@@ -210,7 +210,7 @@ def main() -> int:
     repo_root = pathlib.Path(__file__).resolve().parents[2]
     default_out = (
         repo_root
-        / "ios"
+        / "app"
         / "App"
         / "Resources"
         / "Assets.xcassets"

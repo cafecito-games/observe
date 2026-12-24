@@ -23,7 +23,7 @@ configuration, and any write path beyond issue status.
 | Alert delivery | Polling in v1, APNs designed and phased | Push needs Go work; the app's alert layer sits behind a protocol so push drops in later. |
 | Persistence | Config on device, telemetry live | Keychain and SwiftData hold connection profiles, saved queries, pinned charts and bookmarks. Telemetry is fetched live into an in-memory cache and never written to disk. |
 | Enrollment | QR, minted by any signed-in CLI | `observe enroll --profile P --qr` runs on a laptop; the phone gets its own revocable token. |
-| Location | `ios/` in this repository | Matches `sdk/go` and `scout` as a nested, independently tagged component; app and server changes land together. |
+| Location | `app/` in this repository (originally `ios`) | Matches `sdk/go` and `scout` as a nested, independently tagged component; app and server changes land together. |
 | Charts | Swift Charts behind one wrapper | Native gestures and accessibility; the wrapper is the single place chart taste lives. |
 | Client code | Generated from OpenAPI 3.1 via `swift-openapi-generator` | DTOs and request plumbing are boilerplate; SSE, pinning and domain mapping stay hand-written. |
 | Spec authorship | Hand-authored now, Huma as a tracked follow-on | Keeps milestone 1 off the critical path of a server refactor; a CI contract test controls drift meanwhile. |

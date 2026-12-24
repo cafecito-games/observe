@@ -2,10 +2,10 @@
 
 ## Project Structure and Module Organization
 
-Observe is a polyglot monorepo with seven Go modules wired together via `go.work` (`./cli`, `./integrations/pgxobserve`, `./integrations/zapobserve`, `./scout`, `./sdk/go`, `./server`, and `./symbolic`), plus an OpenAPI contract in `api/` and a native Swift 6 iOS client in `ios/`:
+Observe is a polyglot monorepo with seven Go modules wired together via `go.work` (`./cli`, `./integrations/pgxobserve`, `./integrations/zapobserve`, `./scout`, `./sdk/go`, `./server`, and `./symbolic`), plus an OpenAPI contract in `api/` and native Swift 6 Apple clients in `app/`:
 
 - `.github/scripts/` holds the release pipeline's shell steps (`release-modules.sh`, `create-release-tag.sh`, `resolve-release-metadata.sh`, `publish-sdk-tag.sh`, and `test-module-release.sh`), kept out of the workflow YAML so they can be shellchecked and run locally. The tag-pushing ones take `--dry-run`.
-- `api/` holds the language-neutral OpenAPI 3.1 specification (`openapi.yaml`), generated from `server/cmd/openapi-gen` and consumed by `ios/` via symlink.
+- `api/` holds the language-neutral OpenAPI 3.1 specification (`openapi.yaml`), generated from `server/cmd/openapi-gen` and consumed by `app/` via symlink.
 - `sdk/go/` (`github.com/cafecito-games/observe/sdk/go`, tagged `sdk/go/vX.Y.Z`) is the first-party Go SDK with no third-party runtime dependencies (`testify` is test-only):
   - Root package (`package observe`) emits metrics, structured logs, errors, and traces (`slogobserve`, `observehttp`, `observetest`), confining the envelope wire format to its internal `wire` package.
   - `sdk/go/client/` (`package client`) is the self-sufficient HTTP and SSE client for Observe's Query and Admin REST APIs. It imports nothing from `server/internal/`.
@@ -42,7 +42,7 @@ Observe is a polyglot monorepo with seven Go modules wired together via `go.work
   - `cli/internal/alertrules/` parses and validates local `alerts.yaml` files offline for `observe alerts validate` and `apply`.
 - `scout/` (`github.com/cafecito-games/observe/scout`) is the Linux host telemetry agent (`observe-scout`): host collectors (`collect/`), monotonic counter delta tracking (`collect/delta/`), allowlisted Prometheus `/metrics` scraping (`collect/promscrape/`), content-fingerprinted log tailing (`tail/` and `tail/checkpoint/`), `sdk/go` publishing (`publish/`), fail-closed YAML configuration (`config/`), native package assets (`packaging/`), and the Cobra CLI (`cmd/observe-scout/`).
 - `symbolic/` (`github.com/cafecito-games/observe/symbolic`) is the native symbolication library shared by `server` and `cli`: debug identifier parsing (`debugid/`), Itanium C++ ABI symbol demangling (`demangle/`), Mach-O and ELF DWARF readers (`machodwarf/`, `elfdwarf/`), symcache construction (`dwarfbuild/`), and the compact symcache binary format (`symcache/`). Its only runtime dependency is `github.com/ianlancetaylor/demangle`.
-- `ios/` is the native iOS client (outside the Go module graph): a Swift 6 SwiftPM package with four targets (`ObserveKit`, `ObserveUI`, `ObserveFeatures`, and test-only `ObserveTestKit`), Swift Testing suites, and a thin Xcode app shell in `ios/App/` (`ObserveApp`, generated from `ios/App/project.yml`).
+- `app/` holds the native Swift 6 Apple clients (outside the Go module graph): one SwiftPM package targeting iOS 18+ and macOS 26+ with four targets (`ObserveKit`, `ObserveUI`, `ObserveFeatures`, and test-only `ObserveTestKit`), Swift Testing suites, and an XcodeGen project in `app/App/` (`app/App/project.yml`) generating three targets (`ObserveApp` for iOS, `ObserveMacApp` for macOS, and multiplatform `ObserveWidgets`).
 
 ## Build, Test, and Development Commands
 
@@ -58,8 +58,8 @@ Use Go 1.26 or later, Task, golangci-lint v2, and shellcheck. Run these commands
 - `task openapi` regenerates `api/openapi.yaml`; `task openapi:check` verifies it matches the server handlers.
 - `task check:release-order` verifies `integrations/zapobserve/go.mod`, `integrations/pgxobserve/go.mod`, `server/go.mod`, `cli/go.mod`, `scout/go.mod`, and `symbolic/go.mod` contain no `replace` directives and build cleanly with `GOWORK=off`.
 - `task sdk:integration`, `task scout:integration`, and `task alerts:integration` run the black-box round trips against a live server.
-- `task ios:build`, `task ios:test`, `task ios:lint`, `task ios:format`, `task ios:format:check`, and `task ios:project` operate on `ios/` on macOS using Xcode (`xcodebuild` with local `ios/.build/DerivedData`), SwiftLint, `swift format`, and XcodeGen. These are intentionally excluded from `task ci` so Go CI stays Linux-only.
-- `task ios:testflight` builds a signed Release IPA and uploads it to internal TestFlight through Fastlane and Infisical; `task ios:fastlane:dry-run` and `task ios:fastlane:test` check the Fastlane setup without Apple credentials, and the `task ios:match:*` targets manage signing assets.
+- `task app:build`, `task app:test`, `task app:mac:build`, `task app:mac:test`, `task app:lint`, `task app:format`, `task app:format:check`, `task app:project`, and `task app:check-xcode` operate on `app/` on macOS using Xcode 27+ (`xcodebuild` with local `app/.build/DerivedData`), SwiftLint, `swift format`, and XcodeGen. These are intentionally excluded from `task ci` so Go CI stays Linux-only.
+- `task app:testflight` builds a signed Release IPA and uploads it to internal TestFlight through Fastlane and Infisical; `task app:fastlane:dry-run` and `task app:fastlane:test` check the Fastlane setup without Apple credentials, and the `task app:match:*` targets manage signing assets.
 
 ## Releases and Module Tags
 
@@ -80,4 +80,4 @@ For new or refactored server queries, choose the tool based on whether the SQL s
 
 ## Coding Style and Naming
 
-Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `sdk/go/`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go. Never add `replace` directives to any `go.mod` file. Shell scripts use `#!/usr/bin/env bash`, `set -euo pipefail`, 4-space indentation, and the same MIT header, and must pass `task lint:shell`. Swift files in `ios/` use 4-space indentation (`swift format`), Swift 6 strict concurrency as an error, Swift Testing (`import Testing`), and the same MIT copyright header enforced by `task ios:lint` (after `// swift-tools-version: 6.0` in `ios/Package.swift`).
+Use tabs for Go indentation and standard Go naming. Use MixedCaps for identifiers, avoid uncommon abbreviations in variable names, and document exported symbols in `sdk/go/`. Every Go file must begin with the standard Cafecito Games LLC MIT license header. Keep all runtime code `CGO_ENABLED=0` pure Go. Never add `replace` directives to any `go.mod` file. Shell scripts use `#!/usr/bin/env bash`, `set -euo pipefail`, 4-space indentation, and the same MIT header, and must pass `task lint:shell`. Swift files in `app/` use 4-space indentation (`swift format`), Swift 6 strict concurrency as an error, Swift Testing (`import Testing`), and the same MIT copyright header enforced by `task app:lint` (after `// swift-tools-version: 6.0` in `app/Package.swift`).

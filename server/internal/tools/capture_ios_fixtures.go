@@ -44,7 +44,7 @@ const (
 	simpleEventID     = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	feedbackEventID   = "cccccccccccccccccccccccccccccccc"
 	emptyTraceID      = "00000000000000000000000000000000"
-	defaultFixtureDir = "ios/Sources/ObserveTestKit/Fixtures"
+	defaultFixtureDir = "app/Sources/ObserveTestKit/Fixtures"
 )
 
 func newCaptureIOSFixturesCommand(stdout io.Writer) *cobra.Command {

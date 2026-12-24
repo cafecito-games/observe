@@ -8,7 +8,7 @@ require_relative "release_helpers"
 
 default_platform(:ios)
 
-# Keep hand-written documentation in ios/README.md instead of letting Fastlane
+# Keep hand-written documentation in app/README.md instead of letting Fastlane
 # generate fastlane/README.md on every invocation.
 skip_docs
 
@@ -134,7 +134,7 @@ def archive_ipa(version:, build_number:)
     )
   ensure
     # Restore deterministic XcodeGen output so manual signing edits never dirty
-    # ios/App/ObserveApp.xcodeproj in git.
+    # app/App/ObserveApp.xcodeproj in git.
     generate_xcode_project
   end
 rescue ObserveFastlane::ConfigurationError => e

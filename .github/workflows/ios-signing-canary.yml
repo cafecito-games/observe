@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          floor="$(ruby -r ./ios/fastlane/release_helpers -e \
+          floor="$(ruby -r ./app/fastlane/release_helpers -e \
             'print ObserveFastlane::MIN_IOS_SDK_VERSION')"
           echo "Required iPhoneOS SDK floor: ${floor}"
 
@@ -48,7 +48,7 @@ jobs:
             sdk="$(DEVELOPER_DIR="${developer_dir}" \
               xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
             [[ -n "${sdk}" ]] || continue
-            if ruby -r ./ios/fastlane/release_helpers -e \
+            if ruby -r ./app/fastlane/release_helpers -e \
               'exit ObserveFastlane.parse_ios_sdk_version(ARGV[0]) >= ObserveFastlane::MIN_IOS_SDK_VERSION' \
               "${sdk}" 2>/dev/null; then
               selected="${developer_dir}"
@@ -101,7 +101,7 @@ jobs:
           ruby --version
 
           gem install fastlane \
-            --version "$(tr -d '[:space:]' < ios/fastlane/.fastlane-version)" \
+            --version "$(tr -d '[:space:]' < app/fastlane/.fastlane-version)" \
             --no-document --user-install
 
           gem_bin="$(ruby -e 'require "rubygems"; print Gem.user_dir')/bin"
@@ -122,8 +122,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         continue-on-error: true
         with:
-          path: ios/.build/DerivedData/SourcePackages
-          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}
+          path: app/.build/DerivedData/SourcePackages
+          key: app-spm-${{ runner.os }}-${{ hashFiles('app/Package.swift', 'app/Package.resolved') }}
 
       - name: Prepare Apple signing credentials
         env:
@@ -337,13 +337,13 @@ jobs:
           PY
 
       - name: Sync App Store signing material (read-only)
-        working-directory: ios
+        working-directory: app
         env:
           CI: "true"
         run: fastlane ios match_appstore readonly:true
 
       - name: Build signed Release IPA (no upload)
-        working-directory: ios
+        working-directory: app
         env:
           CI: "true"
         run: fastlane ios build readonly:true

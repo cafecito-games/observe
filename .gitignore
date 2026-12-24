@@ -34,7 +34,7 @@ mem.out
 
 # Xcode and SwiftPM
 .build/
-ios/.swiftpm/
+app/.swiftpm/
 DerivedData/
 xcuserdata/
 *.xcworkspace/xcuserdata/

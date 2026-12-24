@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Marketing version to publish (e.g. 0.2.0 or v0.2.0). Defaults to MARKETING_VERSION in ios/App/project.yml."
+        description: "Marketing version to publish (e.g. 0.2.0 or v0.2.0). Defaults to MARKETING_VERSION in app/App/project.yml."
         required: false
         type: string
       build_number:
@@ -61,12 +61,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          version="$(ruby -r ./ios/fastlane/release_helpers -e \
-            'print ObserveFastlane.resolve_marketing_version(explicit: ENV["INPUT_VERSION"], env: {}, project_yml_path: "ios/App/project.yml")')"
+          version="$(ruby -r ./app/fastlane/release_helpers -e \
+            'print ObserveFastlane.resolve_marketing_version(explicit: ENV["INPUT_VERSION"], env: {}, project_yml_path: "app/App/project.yml")')"
           commit_sha="$(git rev-parse --short=9 HEAD)"
 
           if [[ -n "${INPUT_BUILD_NUMBER}" ]]; then
-            build_number="$(ruby -r ./ios/fastlane/release_helpers -e \
+            build_number="$(ruby -r ./app/fastlane/release_helpers -e \
               'print ObserveFastlane.next_build_number(explicit: ENV["INPUT_BUILD_NUMBER"], env: {})')"
           else
             build_number=""
@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          floor="$(ruby -r ./ios/fastlane/release_helpers -e \
+          floor="$(ruby -r ./app/fastlane/release_helpers -e \
             'print ObserveFastlane::MIN_IOS_SDK_VERSION')"
           echo "Required iPhoneOS SDK floor: ${floor}"
 
@@ -99,7 +99,7 @@ jobs:
             sdk="$(DEVELOPER_DIR="${developer_dir}" \
               xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
             [[ -n "${sdk}" ]] || continue
-            if ruby -r ./ios/fastlane/release_helpers -e \
+            if ruby -r ./app/fastlane/release_helpers -e \
               'exit ObserveFastlane.parse_ios_sdk_version(ARGV[0]) >= ObserveFastlane::MIN_IOS_SDK_VERSION' \
               "${sdk}" 2>/dev/null; then
               selected="${developer_dir}"
@@ -154,7 +154,7 @@ jobs:
           ruby --version
 
           gem install fastlane \
-            --version "$(tr -d '[:space:]' < ios/fastlane/.fastlane-version)" \
+            --version "$(tr -d '[:space:]' < app/fastlane/.fastlane-version)" \
             --no-document --user-install
 
           gem_bin="$(ruby -e 'require "rubygems"; print Gem.user_dir')/bin"
@@ -174,19 +174,19 @@ jobs:
       - name: Run Fastlane helper unit tests
         run: |
           set -euo pipefail
-          ruby -c ios/fastlane/Appfile
-          ruby -c ios/fastlane/Matchfile
-          ruby -c ios/fastlane/Fastfile
-          ruby -c ios/fastlane/release_helpers.rb
-          ruby -c ios/fastlane/release_helpers_test.rb
-          ruby ios/fastlane/release_helpers_test.rb
+          ruby -c app/fastlane/Appfile
+          ruby -c app/fastlane/Matchfile
+          ruby -c app/fastlane/Fastfile
+          ruby -c app/fastlane/release_helpers.rb
+          ruby -c app/fastlane/release_helpers_test.rb
+          ruby app/fastlane/release_helpers_test.rb
 
       - name: Restore SwiftPM package cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         continue-on-error: true
         with:
-          path: ios/.build/DerivedData/SourcePackages
-          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}
+          path: app/.build/DerivedData/SourcePackages
+          key: app-spm-${{ runner.os }}-${{ hashFiles('app/Package.swift', 'app/Package.resolved') }}
 
       # Loads signing material from Infisical (/client/ios, env=prod) when
       # vars.INFISICAL_PROJECT_ID is configured (via OIDC or Universal Auth),
@@ -406,7 +406,7 @@ jobs:
           PY
 
       - name: Build and upload to internal TestFlight
-        working-directory: ios
+        working-directory: app
         env:
           CI: "true"
         run: fastlane ios beta
@@ -416,7 +416,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: observe-ios-dsyms-${{ steps.version.outputs.version }}-${{ steps.version.outputs.commit_sha }}
-          path: ios/.build/fastlane/*.dSYM.zip
+          path: app/.build/fastlane/*.dSYM.zip
           if-no-files-found: warn
           retention-days: 90
 
