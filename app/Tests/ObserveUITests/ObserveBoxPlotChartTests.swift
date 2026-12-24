@@ -24,10 +24,10 @@ struct ObserveBoxPlotChartTests {
     func geometryDomainPaddingAndMinimumVisualBoxWidth() {
         let skewedModel = makeMultiGroupSkewedModel()
         #expect(!ObserveBoxPlotGeometry.isDegenerate(skewedModel))
+        #expect(ObserveBoxPlotGeometry.isNonNegative(skewedModel))
 
         let skewedDomain = ObserveBoxPlotGeometry.xDomain(for: skewedModel)
-        #expect(skewedDomain.lowerBound < 0 && skewedDomain.upperBound > 500)
-        #expect(abs(skewedDomain.lowerBound - (-20)) < 1e-6)
+        #expect(skewedDomain.lowerBound == 0 && skewedDomain.upperBound > 500)
         #expect(abs(skewedDomain.upperBound - 520) < 1e-6)
 
         let skewedGroup = skewedModel.groups[0]
@@ -46,12 +46,15 @@ struct ObserveBoxPlotChartTests {
             #expect((bounds.upperBound - bounds.lowerBound) >= expectedMinWidth - 1e-6)
             #expect(bounds.lowerBound >= skewedDomain.lowerBound)
             #expect(bounds.upperBound <= skewedDomain.upperBound)
-            #expect(abs((bounds.lowerBound + bounds.upperBound) * 0.5 - group.p50) < 1e-6)
+            #expect(group.p50 >= bounds.lowerBound && group.p50 <= bounds.upperBound)
         }
+
+        let singletonBounds = ObserveBoxPlotGeometry.visualBoxBounds(for: singletonGroup, in: skewedDomain)
+        #expect(abs((singletonBounds.lowerBound + singletonBounds.upperBound) * 0.5 - singletonGroup.p50) < 1e-6)
 
         let ticks = ObserveBoxPlotGeometry.xTicks(for: skewedModel, maxTicks: 4)
         #expect(ticks.count == 4)
-        #expect(ticks.first == skewedDomain.lowerBound && ticks.last == skewedDomain.upperBound)
+        #expect(ticks.first == 0 && ticks.last == skewedDomain.upperBound)
         let formattedTick = ObserveDistributionHistogramGeometry.formatValueAxisTick(
             500,
             unit: .milliseconds,
@@ -60,7 +63,7 @@ struct ObserveBoxPlotChartTests {
         #expect(formattedTick == "500 ms")
     }
 
-    @Test("Degenerate singleton and all-zero models expand symmetrically with single exact tick")
+    @Test("Degenerate singleton and all-zero models expand cleanly with non-negative floor and single exact tick")
     func degenerateSingletonAndAllZeroGeometry() {
         let singletonModel = makeSingleGroupModel(id: "v3", label: "v3", value: 5, formatted: "5 ms", count: 1)
         #expect(ObserveBoxPlotGeometry.isDegenerate(singletonModel))
@@ -74,14 +77,21 @@ struct ObserveBoxPlotChartTests {
         )
         #expect(singletonBounds.lowerBound < 5 && singletonBounds.upperBound > 5)
 
+        let smallPositiveModel = makeSingleGroupModel(
+            id: "v4", label: "v4", value: 0.2, formatted: "0.2 ms", count: 2
+        )
+        let smallPositiveDomain = ObserveBoxPlotGeometry.xDomain(for: smallPositiveModel)
+        #expect(smallPositiveDomain.lowerBound == 0 && abs(smallPositiveDomain.upperBound - 0.7) < 1e-6)
+        #expect(ObserveBoxPlotGeometry.xTicks(for: smallPositiveModel) == [0.2])
+
         let allZeroModel = makeSingleGroupModel(id: "v2", label: "v2", value: 0, formatted: "0 ms", count: 3)
         #expect(ObserveBoxPlotGeometry.isDegenerate(allZeroModel))
         let zeroDomain = ObserveBoxPlotGeometry.xDomain(for: allZeroModel)
-        #expect(zeroDomain.lowerBound == -1 && zeroDomain.upperBound == 1)
+        #expect(zeroDomain.lowerBound == 0 && zeroDomain.upperBound == 1)
         #expect(ObserveBoxPlotGeometry.xTicks(for: allZeroModel) == [0])
 
         let zeroBounds = ObserveBoxPlotGeometry.visualBoxBounds(for: allZeroModel.groups[0], in: zeroDomain)
-        #expect(zeroBounds.lowerBound < 0 && zeroBounds.upperBound > 0)
+        #expect(zeroBounds.lowerBound == 0 && zeroBounds.upperBound > 0)
     }
 
     @Test("Accessibility model and AXChartDescriptor expose categorical groups, numeric axis, and quartile summaries")
