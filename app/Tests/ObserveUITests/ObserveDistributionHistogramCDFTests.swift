@@ -6,7 +6,6 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
 
@@ -102,20 +101,17 @@ struct ObserveDistributionHistogramCDFTests {
             accessibilityTitle: "Compact CDF",
             height: 92
         )
-        let compactHost = UIHostingController(rootView: compactChart)
-        compactHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 140)
-        compactHost.view.layoutIfNeeded()
-        #expect(compactHost.view.bounds.width == 320)
+        let compactBounds = ObserveUITestHost.layout(compactChart, size: CGSize(width: 320, height: 140))
+        #expect(compactBounds.width == 320)
 
-        let regularHost = UIHostingController(rootView: regularChart)
-        regularHost.view.frame = CGRect(x: 0, y: 0, width: 520, height: 280)
-        regularHost.view.layoutIfNeeded()
-        #expect(regularHost.view.bounds.width == 520)
+        let regularBounds = ObserveUITestHost.layout(regularChart, size: CGSize(width: 520, height: 280))
+        #expect(regularBounds.width == 520)
 
-        let ax5Host = UIHostingController(rootView: regularChart.environment(\.dynamicTypeSize, .accessibility5))
-        ax5Host.view.frame = CGRect(x: 0, y: 0, width: 340, height: 420)
-        ax5Host.view.layoutIfNeeded()
-        #expect(ax5Host.view.bounds.width == 340)
+        let ax5Bounds = ObserveUITestHost.layout(
+            regularChart.environment(\.dynamicTypeSize, .accessibility5),
+            size: CGSize(width: 340, height: 420)
+        )
+        #expect(ax5Bounds.width == 340)
     }
 
     @Test("CDF tooltip exposes all grouped series without truncating in compact (3+ groups) and regular (5+ groups)")
@@ -137,10 +133,11 @@ struct ObserveDistributionHistogramCDFTests {
         #expect(regularChart.cdfTooltipEntries(for: snapshot).count == 5)
         #expect(regularChart.cdfTooltipRequiresScrolling(for: snapshot))
 
-        let regularTooltipHost = UIHostingController(rootView: regularChart.cdfTooltipView(snapshot: snapshot))
-        regularTooltipHost.view.frame = CGRect(x: 0, y: 0, width: 260, height: 150)
-        regularTooltipHost.view.layoutIfNeeded()
-        #expect(regularTooltipHost.view.bounds.height == 150)
+        let regularTooltipBounds = ObserveUITestHost.layout(
+            regularChart.cdfTooltipView(snapshot: snapshot),
+            size: CGSize(width: 260, height: 150)
+        )
+        #expect(regularTooltipBounds.height == 150)
 
         let threeGroupModel = ObserveDistributionHistogramModel(
             series: Array(fiveGroupModel.series.prefix(3)),
@@ -161,10 +158,11 @@ struct ObserveDistributionHistogramCDFTests {
         #expect(compactChart.cdfTooltipEntries(for: compactSnapshot).count == 3)
         #expect(compactChart.cdfTooltipRequiresScrolling(for: compactSnapshot))
 
-        let compactTooltipHost = UIHostingController(rootView: compactChart.cdfTooltipView(snapshot: compactSnapshot))
-        compactTooltipHost.view.frame = CGRect(x: 0, y: 0, width: 240, height: 92)
-        compactTooltipHost.view.layoutIfNeeded()
-        #expect(compactTooltipHost.view.bounds.height == 92)
+        let compactTooltipBounds = ObserveUITestHost.layout(
+            compactChart.cdfTooltipView(snapshot: compactSnapshot),
+            size: CGSize(width: 240, height: 92)
+        )
+        #expect(compactTooltipBounds.height == 92)
 
         let twoGroupSnapshot = try #require(
             ObserveDistributionHistogramGeometry.cdfInspectionSnapshot(

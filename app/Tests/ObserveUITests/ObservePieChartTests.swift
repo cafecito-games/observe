@@ -6,7 +6,6 @@ import Foundation
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("ObservePieChart Models, Formatting, Accessibility & Layout")
 struct ObservePieChartTests {
@@ -138,13 +137,11 @@ struct ObservePieChartTests {
             #expect(descriptor.series.first?.dataPoints.count == 3)
 
             let width: CGFloat = variant.sizeClass == .regular ? 520 : 320
-            let controller = UIHostingController(
-                rootView: chart.environment(\.horizontalSizeClass, variant.sizeClass)
+            let fit = ObserveUITestHost.sizeThatFits(
+                chart.environment(\.horizontalSizeClass, variant.sizeClass),
+                in: CGSize(width: width, height: 1_000),
+                layoutSize: CGSize(width: width, height: 340)
             )
-            controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 340)
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            let fit = controller.sizeThatFits(in: CGSize(width: width, height: 1_000))
             #expect(fit.height > 0)
         }
     }

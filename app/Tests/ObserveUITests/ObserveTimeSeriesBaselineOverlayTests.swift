@@ -5,7 +5,6 @@ import Accessibility
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
 
@@ -165,7 +164,7 @@ struct ObserveTimeSeriesBaselineOverlayTests {
         #expect(warningModel.makeSummary().contains("Baseline unavailable"))
     }
 
-    @Test("UIHostingController smoke test renders compact and regular sizes with dashed baseline")
+    @Test("Hosted layout smoke test renders compact and regular sizes with dashed baseline")
     @MainActor
     func hostingControllerSmokeTestsCompactAndRegular() {
         let current = Self.makeSeries(id: "req", name: "requests", points: [(0, 42), (600, 58)])
@@ -189,11 +188,11 @@ struct ObserveTimeSeriesBaselineOverlayTests {
                 timeRange: Self.t1400...Self.t1400.addingTimeInterval(3_600),
                 height: sizeCase.chartHeight
             )
-            let controller = UIHostingController(rootView: chart)
-            controller.view.frame = CGRect(x: 0, y: 0, width: sizeCase.width, height: sizeCase.height)
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            let measured = controller.sizeThatFits(in: CGSize(width: sizeCase.width, height: sizeCase.height))
+            let measured = ObserveUITestHost.sizeThatFits(
+                chart,
+                in: CGSize(width: sizeCase.width, height: sizeCase.height),
+                layoutSize: CGSize(width: sizeCase.width, height: sizeCase.height)
+            )
             #expect(measured.height > 0)
         }
     }
@@ -238,11 +237,11 @@ struct ObserveTimeSeriesBaselineOverlayTests {
         #expect(!chart.shouldScrollTooltip(for: smallSnapshot))
 
         for width in [CGFloat(220), CGFloat(320)] {
-            let controller = UIHostingController(rootView: chart.tooltipBanner(snapshot))
-            controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 140)
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            let measured = controller.sizeThatFits(in: CGSize(width: width, height: 140))
+            let measured = ObserveUITestHost.sizeThatFits(
+                chart.tooltipBanner(snapshot),
+                in: CGSize(width: width, height: 140),
+                layoutSize: CGSize(width: width, height: 140)
+            )
             #expect(measured.height > 0 && measured.height <= 140)
         }
     }

@@ -99,12 +99,10 @@ public enum ObserveHeatmapIntensityTier: Int, Sendable, CaseIterable, Comparable
 
     /// Dynamic SwiftUI color adapting automatically to light and dark appearance.
     public var color: Color {
-        let lightColor = rgbColor(for: .light).uiColor
-        let darkColor = rgbColor(for: .dark).uiColor
-        return Color(
-            uiColor: UIColor { traitCollection in
-                traitCollection.userInterfaceStyle == .dark ? darkColor : lightColor
-            }
+        ObserveDynamicColor.make(
+            name: "heatmap.\(rawValue)",
+            light: rgbColor(for: .light),
+            dark: rgbColor(for: .dark)
         )
     }
 

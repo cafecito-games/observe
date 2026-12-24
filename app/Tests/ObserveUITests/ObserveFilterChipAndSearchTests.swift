@@ -5,7 +5,6 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
 
@@ -125,7 +124,12 @@ struct ObserveTelemetrySearchFieldTests {
 struct ObserveFilterChipTests {
     @Test("Toggle and removable chip variants expose complete VoiceOver metadata and invoke actions")
     func toggleAndRemovableChips() {
-        #expect(ObserveFilterMetrics.minimumTouchTarget >= 44)
+        #if os(macOS)
+            #expect(ObserveFilterMetrics.minimumTouchTarget == 28)
+            #expect(ObserveFilterMetrics.minimumTouchTarget >= 24)
+        #else
+            #expect(ObserveFilterMetrics.minimumTouchTarget >= 44)
+        #endif
 
         var toggleCount = 0
         let selectedError = ObserveFilterChip.toggle(
@@ -226,8 +230,7 @@ struct ObserveFilterChipTests {
         #expect(capturedFailures.count == 8)
         #expect(firedCount == 0)
 
-        let controller = UIHostingController(rootView: invalidChips[0])
-        let fitted = controller.sizeThatFits(in: CGSize(width: 200, height: 200))
+        let fitted = ObserveUITestHost.sizeThatFits(invalidChips[0], in: CGSize(width: 200, height: 200))
         #expect(fitted.width == 0)
         #expect(fitted.height == 0)
     }

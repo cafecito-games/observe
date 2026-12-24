@@ -5,7 +5,12 @@ import Foundation
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
+
+#if canImport(UIKit)
+    import UIKit
+#elseif canImport(AppKit)
+    import AppKit
+#endif
 
 @Suite("ObserveUI Color Contrast & CVD Accessibility")
 struct ObserveColorAccessibilityTests {
@@ -239,11 +244,8 @@ struct ObserveColorDynamicAndCVDTests {
         }
     }
 
-    @Test("Dynamic SwiftUI Color tokens resolve distinctly for dark and light trait collections")
-    func dynamicColorResolution() {
-        let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
-        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
-
+    @Test("Dynamic SwiftUI Color tokens resolve distinctly for dark and light appearances")
+    func dynamicColorResolution() throws {
         let cases = [
             DynamicColorCase(
                 color: .severityCritical,
@@ -273,18 +275,11 @@ struct ObserveColorDynamicAndCVDTests {
         ]
 
         for entry in cases {
-            let uiColor = UIColor(entry.color)
-            let resolvedDark = rgbComponents(of: uiColor.resolvedColor(with: darkTraits))
-            let resolvedLight = rgbComponents(of: uiColor.resolvedColor(with: lightTraits))
+            let resolvedDark = try resolveColor(entry.color, isDark: true)
+            let resolvedLight = try resolveColor(entry.color, isDark: false)
 
-            #expect(abs(resolvedDark.red - entry.dark.red) < 0.01)
-            #expect(abs(resolvedDark.green - entry.dark.green) < 0.01)
-            #expect(abs(resolvedDark.blue - entry.dark.blue) < 0.01)
-
-            #expect(abs(resolvedLight.red - entry.light.red) < 0.01)
-            #expect(abs(resolvedLight.green - entry.light.green) < 0.01)
-            #expect(abs(resolvedLight.blue - entry.light.blue) < 0.01)
-
+            expectClose(resolvedDark, to: entry.dark, tolerance: 0.01, label: "dark")
+            expectClose(resolvedLight, to: entry.light, tolerance: 0.01, label: "light")
             #expect(resolvedDark != resolvedLight)
         }
     }
@@ -296,6 +291,30 @@ struct ObserveColorDynamicAndCVDTests {
     }
 
     // MARK: - Helpers
+
+    private func expectClose(
+        _ actual: ObserveRGBColor,
+        to expected: ObserveRGBColor,
+        tolerance: Double,
+        label: String
+    ) {
+        #expect(
+            abs(actual.red - expected.red) <= tolerance,
+            "\(label) red \(actual.red) != \(expected.red)"
+        )
+        #expect(
+            abs(actual.green - expected.green) <= tolerance,
+            "\(label) green \(actual.green) != \(expected.green)"
+        )
+        #expect(
+            abs(actual.blue - expected.blue) <= tolerance,
+            "\(label) blue \(actual.blue) != \(expected.blue)"
+        )
+        #expect(
+            abs(actual.alpha - expected.alpha) <= tolerance,
+            "\(label) alpha \(actual.alpha) != \(expected.alpha)"
+        )
+    }
 
     private func simulateCVD(_ color: ObserveRGBColor, matrix: [[Double]]) -> ObserveRGBColor {
         let linear = color.linearRGB
@@ -317,12 +336,29 @@ struct ObserveColorDynamicAndCVDTests {
         return 1.055 * pow(clamped, 1.0 / 2.4) - 0.055
     }
 
-    private func rgbComponents(of color: UIColor) -> ObserveRGBColor {
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 0
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        return ObserveRGBColor(red: Double(red), green: Double(green), blue: Double(blue), alpha: Double(alpha))
+    private func resolveColor(_ color: Color, isDark: Bool) throws -> ObserveRGBColor {
+        #if canImport(UIKit)
+            let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+            let resolved = UIColor(color).resolvedColor(with: traits)
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            var alpha: CGFloat = 0
+            resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            return ObserveRGBColor(red: Double(red), green: Double(green), blue: Double(blue), alpha: Double(alpha))
+        #elseif canImport(AppKit)
+            let appearance = try #require(NSAppearance(named: isDark ? .darkAqua : .aqua))
+            var resolvedColor: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolvedColor = NSColor(color).usingColorSpace(.sRGB)
+            }
+            let srgbColor = try #require(resolvedColor)
+            return ObserveRGBColor(
+                red: Double(srgbColor.redComponent),
+                green: Double(srgbColor.greenComponent),
+                blue: Double(srgbColor.blueComponent),
+                alpha: Double(srgbColor.alphaComponent)
+            )
+        #endif
     }
 }

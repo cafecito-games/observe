@@ -5,7 +5,6 @@ import Accessibility
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
 
@@ -280,17 +279,16 @@ extension ObserveStateTimelineTests {
         #expect(intervals[2].accessibilityLabel(in: window, timeZone: utc).contains("No data"))
 
         for compact in [true, false] {
-            let host = UIHostingController(
-                rootView: ObserveStateTimelineChart(
+            let bounds = ObserveUITestHost.layout(
+                ObserveStateTimelineChart(
                     model: model,
                     isCompact: compact,
                     accessibilityTitle: "Service availability",
                     timeZone: utc
-                )
+                ),
+                size: CGSize(width: compact ? 320 : 680, height: compact ? 140 : 280)
             )
-            host.view.frame = CGRect(x: 0, y: 0, width: compact ? 320 : 680, height: compact ? 140 : 280)
-            host.view.layoutIfNeeded()
-            #expect(host.view.bounds.width > 0)
+            #expect(bounds.width > 0)
         }
     }
 

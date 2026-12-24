@@ -4,7 +4,6 @@
 import Foundation
 import ObserveKit
 import SwiftUI
-import UIKit
 
 /// Single grouped distribution rendered as one horizontal box-and-whisker row in ``ObserveBoxPlotChart``.
 public struct ObserveBoxPlotGroup: Sendable, Hashable, Identifiable {
@@ -183,30 +182,31 @@ public enum ObserveBoxPlotGeometry: Sendable {
     }
 
     /// Measures the exact wrapped vertical height of a group's label and sample-count caption stack
-    /// using the scaled UIKit fonts matching ``ObserveTypography/codeCompact`` and
-    /// ``ObserveTypography/microLabel`` for `dynamicTypeSize`.
+    /// using the resolved platform fonts matching ``ObserveBoxPlotTypography/labelFont`` and
+    /// ``ObserveBoxPlotTypography/countFont`` for `dynamicTypeSize`.
     public static func measuredGroupLabelStackHeight(
         for group: ObserveBoxPlotGroup,
         labelMaxWidth: CGFloat,
         dynamicTypeSize: DynamicTypeSize
     ) -> CGFloat {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
-        let labelFont = resolvedLabelFont(compatibleWith: traits)
-        let captionFont = resolvedCaptionFont(compatibleWith: traits)
-        let constrainedSize = CGSize(width: max(labelMaxWidth, 1), height: .greatestFiniteMagnitude)
-        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-
-        let labelRect = NSAttributedString(
-            string: group.label,
-            attributes: [.font: labelFont]
-        ).boundingRect(with: constrainedSize, options: options, context: nil)
-        let captionRect = NSAttributedString(
-            string: sampleCountCaption(for: group),
-            attributes: [.font: captionFont]
-        ).boundingRect(with: constrainedSize, options: options, context: nil)
-
-        let labelHeight = ceil(max(labelRect.height, labelFont.lineHeight))
-        let captionHeight = ceil(max(captionRect.height, captionFont.lineHeight))
+        let labelFont = ObserveFontResolver.monospaced(
+            ObserveBoxPlotTypography.labelStyle,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        let captionFont = ObserveFontResolver.semibold(
+            ObserveBoxPlotTypography.countStyle,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        let labelHeight = ObserveFontResolver.measuredHeight(
+            of: group.label,
+            font: labelFont,
+            maxWidth: labelMaxWidth
+        )
+        let captionHeight = ObserveFontResolver.measuredHeight(
+            of: sampleCountCaption(for: group),
+            font: captionFont,
+            maxWidth: labelMaxWidth
+        )
         return labelHeight + groupLabelStackSpacing + captionHeight
     }
 
@@ -229,9 +229,11 @@ public enum ObserveBoxPlotGeometry: Sendable {
         guard showAxes else {
             return 8
         }
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
-        let tickFont = resolvedLabelFont(compatibleWith: traits)
-        return ceil(tickFont.lineHeight) + ObserveSpacing.md
+        let tickFont = ObserveFontResolver.monospaced(
+            ObserveBoxPlotTypography.labelStyle,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        return ceil(ObserveFontResolver.lineHeight(tickFont)) + ObserveSpacing.md
     }
 
     /// Resolves per-group row height accommodating wrapped multi-dimensional labels and the
@@ -263,29 +265,6 @@ public enum ObserveBoxPlotGeometry: Sendable {
             }
             .max() ?? 0
         return max(baseRowHeight, maxStackHeight + padding)
-    }
-
-    private static func resolvedLabelFont(compatibleWith traits: UITraitCollection) -> UIFont {
-        let descriptor = UIFontDescriptor.preferredFontDescriptor(
-            withTextStyle: .caption2,
-            compatibleWith: traits
-        )
-        if let monospaced = descriptor.withDesign(.monospaced) {
-            return UIFont(descriptor: monospaced, size: 0)
-        }
-        let fallback = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
-        return UIFont.monospacedSystemFont(ofSize: fallback.pointSize, weight: .regular)
-    }
-
-    private static func resolvedCaptionFont(compatibleWith traits: UITraitCollection) -> UIFont {
-        let baseDescriptor = UIFontDescriptor.preferredFontDescriptor(
-            withTextStyle: .caption2,
-            compatibleWith: traits
-        )
-        let semiboldDescriptor = baseDescriptor.addingAttributes([
-            .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]
-        ])
-        return UIFont(descriptor: semiboldDescriptor, size: 0)
     }
 
     private static func degenerateHalfSpan(around value: Double) -> Double {

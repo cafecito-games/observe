@@ -7,7 +7,6 @@ import Foundation
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("ObserveUI Distribution Histogram Chart")
 struct ObserveDistributionHistogramTests {
@@ -124,15 +123,14 @@ struct ObserveDistributionHistogramTests {
         #expect(descriptor.summary?.contains("estimated p50 14.4 ms") == true)
         #expect(descriptor.summary?.contains("estimated p99 19.9 ms") == true)
 
-        let iPadHost = UIHostingController(rootView: chart)
-        iPadHost.view.frame = CGRect(x: 0, y: 0, width: 500, height: 280)
-        iPadHost.view.layoutIfNeeded()
-        #expect(iPadHost.view.bounds.width == 500)
+        let regularBounds = ObserveUITestHost.layout(chart, size: CGSize(width: 500, height: 280))
+        #expect(regularBounds.width == 500)
 
-        let ax5PhoneHost = UIHostingController(rootView: chart.environment(\.dynamicTypeSize, .accessibility5))
-        ax5PhoneHost.view.frame = CGRect(x: 0, y: 0, width: 340, height: 420)
-        ax5PhoneHost.view.layoutIfNeeded()
-        #expect(ax5PhoneHost.view.bounds.width == 340)
+        let ax5Bounds = ObserveUITestHost.layout(
+            chart.environment(\.dynamicTypeSize, .accessibility5),
+            size: CGSize(width: 340, height: 420)
+        )
+        #expect(ax5Bounds.width == 340)
     }
 
     private func makeMultiSeriesModel() -> ObserveDistributionHistogramModel {

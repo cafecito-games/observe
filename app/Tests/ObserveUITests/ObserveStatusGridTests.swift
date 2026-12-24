@@ -5,7 +5,6 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
 
@@ -140,18 +139,16 @@ struct ObserveStatusGridTests {
         ]
 
         for variant in variants {
-            let controller = UIHostingController(
-                rootView: ObserveStatusGridView(
+            let bounds = ObserveUITestHost.layout(
+                ObserveStatusGridView(
                     model: model,
                     onSelectTile: variant.mode == .viewer ? { _ in } : nil
                 )
                 .environment(\.horizontalSizeClass, variant.sizeClass)
-                .environment(\.dashboardPresentationMode, variant.mode)
+                .environment(\.dashboardPresentationMode, variant.mode),
+                size: variant.frameSize
             )
-            controller.view.frame = CGRect(origin: .zero, size: variant.frameSize)
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            #expect(controller.view.bounds.size == variant.frameSize)
+            #expect(bounds.size == variant.frameSize)
         }
     }
 }

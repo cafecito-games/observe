@@ -7,7 +7,6 @@ import Foundation
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("ObserveUI Dashboard Chart Primitives")
 struct ObserveDashboardChartPrimitivesTests {
@@ -126,12 +125,11 @@ struct ObserveDashboardChartPrimitivesTests {
         )
         #expect(underflow.fillFraction == 0.0 && underflow.isUnderflowing && underflow.formattedRatio == "-10%")
 
-        let host = UIHostingController(
-            rootView: ObserveLinearMeter(presentation: overflow, accessibilityTitle: "Budget")
+        let bounds = ObserveUITestHost.layout(
+            ObserveLinearMeter(presentation: overflow, accessibilityTitle: "Budget"),
+            size: CGSize(width: 320, height: 120)
         )
-        host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 120)
-        host.view.layoutIfNeeded()
-        #expect(host.view.bounds.width == 320)
+        #expect(bounds.width == 320)
     }
 
     @Test("Radial meter geometry clamps arc fill and handles zero, midpoint, overflow, underflow, and missing values")
@@ -177,40 +175,37 @@ struct ObserveDashboardChartPrimitivesTests {
     @MainActor
     func radialMeterCompactAndRegularLayoutSmokeTests() {
         let overflow = makeMeterPresentation(value: 125, formattedValue: "125", severity: .warning)
-        let compactHost = UIHostingController(
-            rootView: ObserveRadialMeter(
+        let compactBounds = ObserveUITestHost.layout(
+            ObserveRadialMeter(
                 presentation: overflow,
                 accessibilityTitle: "Connection pool",
                 isCompactLayout: true
-            )
+            ),
+            size: CGSize(width: 220, height: 110)
         )
-        compactHost.view.frame = CGRect(x: 0, y: 0, width: 220, height: 110)
-        compactHost.view.layoutIfNeeded()
-        #expect(compactHost.view.bounds == CGRect(x: 0, y: 0, width: 220, height: 110))
+        #expect(compactBounds == CGRect(x: 0, y: 0, width: 220, height: 110))
 
         let half = makeMeterPresentation(value: 50, formattedValue: "50", severity: .healthy)
-        let regularHost = UIHostingController(
-            rootView: ObserveRadialMeter(
+        let regularBounds = ObserveUITestHost.layout(
+            ObserveRadialMeter(
                 presentation: half,
                 accessibilityTitle: "Connection pool",
                 isCompactLayout: false
-            )
+            ),
+            size: CGSize(width: 320, height: 200)
         )
-        regularHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
-        regularHost.view.layoutIfNeeded()
-        #expect(regularHost.view.bounds == CGRect(x: 0, y: 0, width: 320, height: 200))
+        #expect(regularBounds == CGRect(x: 0, y: 0, width: 320, height: 200))
 
-        let missingHost = UIHostingController(
-            rootView: ObserveRadialMeter(
+        let missingBounds = ObserveUITestHost.layout(
+            ObserveRadialMeter(
                 presentation: nil,
                 accessibilityTitle: "Connection pool",
                 isCompactLayout: false,
                 missingTargetText: "20 conns"
-            )
+            ),
+            size: CGSize(width: 260, height: 180)
         )
-        missingHost.view.frame = CGRect(x: 0, y: 0, width: 260, height: 180)
-        missingHost.view.layoutIfNeeded()
-        #expect(missingHost.view.bounds.width == 260)
+        #expect(missingBounds.width == 260)
     }
 
     private func makeMeterPresentation(
