@@ -11,6 +11,7 @@ import SwiftUI
 @MainActor
 public struct DashboardAlertStatusWidgetView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var contentWidth: CGFloat?
 
     public let presentation: DashboardAlertStatusPresentation
     public let presentationMode: DashboardPresentationMode
@@ -56,98 +57,186 @@ public struct DashboardAlertStatusWidgetView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                if newWidth > 0 {
+                    contentWidth = newWidth
+                }
+            }
         }
+    }
+
+    private var layoutMode: DashboardAlertStatusLayoutMode {
+        guard let contentWidth else {
+            return dynamicTypeSize.isAccessibilitySize ? .stacked : .regular
+        }
+        return DashboardAlertWidgetLayout.statusMode(
+            contentWidth: contentWidth,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
     }
 
     @ViewBuilder
     private var countsGrid: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
-                statusTiles
-            }
-        } else {
+        switch layoutMode {
+        case .regular:
             HStack(spacing: ObserveSpacing.sm) {
-                statusTiles
+                ForEach(presentation.statusBuckets) { bucket in
+                    regularAlertCountTile(bucket)
+                }
+            }
+
+        case .compact:
+            HStack(spacing: ObserveSpacing.sm) {
+                ForEach(presentation.statusBuckets) { bucket in
+                    compactAlertCountTile(bucket)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+        case .stacked:
+            VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                ForEach(presentation.statusBuckets) { bucket in
+                    stackedAlertCountRow(bucket)
+                }
             }
         }
     }
 
-    @ViewBuilder
-    private var statusTiles: some View {
-        alertCountTile(
-            label: "FIRING",
-            systemImage: "exclamationmark.triangle.fill",
-            count: presentation.counts.firing,
-            accentSeverity: presentation.counts.firing > 0 ? .critical : .neutral,
-            spokenLabel: "Firing: \(presentation.counts.firing)"
-        )
-        alertCountTile(
-            label: "PENDING",
-            systemImage: "clock.fill",
-            count: presentation.counts.pending,
-            accentSeverity: presentation.counts.pending > 0 ? .warning : .neutral,
-            spokenLabel: "Pending: \(presentation.counts.pending)"
-        )
-        alertCountTile(
-            label: "HEALTHY",
-            systemImage: "checkmark.circle.fill",
-            count: presentation.counts.healthy,
-            accentSeverity: presentation.counts.healthy > 0 ? .healthy : .neutral,
-            spokenLabel: "Healthy: \(presentation.counts.healthy)"
-        )
-    }
-
-    private func alertCountTile(
-        label: String,
-        systemImage: String,
-        count: Int,
-        accentSeverity: ObserveSeverity,
-        spokenLabel: String
-    ) -> some View {
+    private func regularAlertCountTile(_ bucket: DashboardAlertStatusBucket) -> some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
             HStack(spacing: ObserveSpacing.xxs) {
-                Image(systemName: systemImage)
+                Image(systemName: bucket.systemImage)
                     .font(ObserveTypography.microLabel)
                     .foregroundStyle(
-                        accentSeverity == .neutral ? ObserveColors.textTertiary : accentSeverity.color
+                        bucket.accentSeverity == .neutral ? ObserveColors.textTertiary : bucket.accentSeverity.color
                     )
                     .accessibilityHidden(true)
 
-                Text(label)
+                Text(bucket.uppercaseLabel)
                     .font(ObserveTypography.microLabel)
                     .tracking(ObserveTypography.sectionHeaderTracking)
                     .foregroundStyle(
-                        accentSeverity == .neutral ? ObserveColors.textTertiary : accentSeverity.color
+                        bucket.accentSeverity == .neutral ? ObserveColors.textTertiary : bucket.accentSeverity.color
                     )
                     .lineLimit(1)
             }
 
-            Text("\(count)")
+            Text("\(bucket.count)")
                 .font(
                     presentationMode == .glance
                         ? ObserveTypography.metricHero
                         : ObserveTypography.summaryCount
                 )
                 .foregroundStyle(
-                    accentSeverity == .neutral ? ObserveColors.textSecondary : ObserveColors.textPrimary
+                    bucket.accentSeverity == .neutral ? ObserveColors.textSecondary : ObserveColors.textPrimary
                 )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, ObserveSpacing.sm + ObserveSpacing.xxs)
         .padding(.vertical, ObserveSpacing.sm)
         .background(
-            accentSeverity == .neutral ? ObserveColors.surfaceRecessed : accentSeverity.surfaceColor
+            bucket.accentSeverity == .neutral ? ObserveColors.surfaceRecessed : bucket.accentSeverity.surfaceColor
         )
         .overlay(
             RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
                 .stroke(
-                    accentSeverity == .neutral ? ObserveColors.borderSubtle : accentSeverity.borderColor,
+                    bucket.accentSeverity == .neutral ? ObserveColors.borderSubtle : bucket.accentSeverity.borderColor,
                     lineWidth: 1
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenLabel)
+        .accessibilityLabel(bucket.spokenLabel)
+    }
+
+    private func compactAlertCountTile(_ bucket: DashboardAlertStatusBucket) -> some View {
+        VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+            Image(systemName: bucket.systemImage)
+                .font(ObserveTypography.captionSemibold)
+                .foregroundStyle(
+                    bucket.accentSeverity == .neutral ? ObserveColors.textTertiary : bucket.accentSeverity.color
+                )
+                .accessibilityHidden(true)
+
+            Text("\(bucket.count)")
+                .font(
+                    presentationMode == .glance
+                        ? ObserveTypography.metricHero
+                        : ObserveTypography.summaryCount
+                )
+                .foregroundStyle(
+                    bucket.accentSeverity == .neutral ? ObserveColors.textSecondary : ObserveColors.textPrimary
+                )
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(ObserveSpacing.sm)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            bucket.accentSeverity == .neutral ? ObserveColors.surfaceRecessed : bucket.accentSeverity.surfaceColor
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
+                .stroke(
+                    bucket.accentSeverity == .neutral ? ObserveColors.borderSubtle : bucket.accentSeverity.borderColor,
+                    lineWidth: 1
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+        .help(bucket.tooltipLabel)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(bucket.spokenLabel)
+    }
+
+    private func stackedAlertCountRow(_ bucket: DashboardAlertStatusBucket) -> some View {
+        HStack(spacing: ObserveSpacing.sm) {
+            Image(systemName: bucket.systemImage)
+                .font(ObserveTypography.captionSemibold)
+                .foregroundStyle(
+                    bucket.accentSeverity == .neutral ? ObserveColors.textTertiary : bucket.accentSeverity.color
+                )
+                .frame(minWidth: 14)
+                .accessibilityHidden(true)
+
+            Text(bucket.titleCaseLabel)
+                .font(ObserveTypography.body)
+                .foregroundStyle(
+                    bucket.accentSeverity == .neutral ? ObserveColors.textTertiary : bucket.accentSeverity.color
+                )
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: ObserveSpacing.sm)
+
+            Text("\(bucket.count)")
+                .font(ObserveTypography.statValue)
+                .foregroundStyle(
+                    bucket.accentSeverity == .neutral ? ObserveColors.textSecondary : ObserveColors.textPrimary
+                )
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.horizontal, ObserveSpacing.sm + ObserveSpacing.xxs)
+        .padding(.vertical, ObserveSpacing.xs + ObserveSpacing.xxs)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: DashboardLayoutTokens.alertStatusStackedRowMinHeight,
+            alignment: .leading
+        )
+        .background(
+            bucket.accentSeverity == .neutral ? ObserveColors.surfaceRecessed : bucket.accentSeverity.surfaceColor
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
+                .stroke(
+                    bucket.accentSeverity == .neutral ? ObserveColors.borderSubtle : bucket.accentSeverity.borderColor,
+                    lineWidth: 1
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(bucket.spokenLabel)
     }
 }
 
@@ -158,6 +247,8 @@ public struct DashboardAlertStatusWidgetView: View {
 /// board time range.
 @MainActor
 public struct DashboardAlertListWidgetView: View {
+    @State private var contentWidth: CGFloat?
+
     public let presentation: DashboardAlertListPresentation
     public let effectiveTimeRange: TimeRange
     public let presentationMode: DashboardPresentationMode
@@ -185,7 +276,13 @@ public struct DashboardAlertListWidgetView: View {
         } else {
             VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
                 ForEach(presentation.rows) { row in
-                    alertRowButton(row)
+                    DashboardAlertListRowView(
+                        row: row,
+                        effectiveTimeRange: effectiveTimeRange,
+                        presentationMode: presentationMode,
+                        layoutMode: layoutMode,
+                        onSelectRule: onSelectRule
+                    )
                 }
 
                 if let truncationCaption = presentation.truncationCaption {
@@ -199,137 +296,20 @@ public struct DashboardAlertListWidgetView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-    }
-
-    private func alertRowButton(_ row: DashboardAlertListRow) -> some View {
-        Button {
-            onSelectRule(row.id)
-        } label: {
-            alertRowBody(row)
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(row.accessibilityLabel)
-        .accessibilityHint("Opens alert detail for \(effectiveTimeRange.shortLabel)")
-    }
-
-    private func alertRowBody(_ row: DashboardAlertListRow) -> some View {
-        HStack(alignment: .top, spacing: ObserveSpacing.sm) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(row.observeSeverity.color)
-                .frame(width: 3)
-                .padding(.vertical, 2)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
-                HStack(alignment: .firstTextBaseline, spacing: ObserveSpacing.xs) {
-                    Text(row.ruleID)
-                        .font(presentationMode == .glance ? ObserveTypography.statValue : ObserveTypography.code)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Spacer(minLength: ObserveSpacing.xs)
-
-                    statusPill(for: row)
-                }
-
-                metadataLine(for: row)
-
-                if let rawMessage = row.rawMessage {
-                    Text(rawMessage)
-                        .font(ObserveTypography.caption)
-                        .foregroundStyle(ObserveColors.textSecondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                if newWidth > 0 {
+                    contentWidth = newWidth
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Image(systemName: "chevron.right")
-                .font(ObserveTypography.microLabel)
-                .foregroundStyle(ObserveColors.textTertiary)
-                .padding(.top, ObserveSpacing.xs)
-                .accessibilityHidden(true)
         }
-        .padding(.horizontal, ObserveSpacing.sm)
-        .padding(.vertical, ObserveSpacing.sm)
-        .frame(minHeight: DashboardLayoutTokens.minimumTouchTarget, alignment: .leading)
-        .background(ObserveColors.surfaceRecessed)
-        .overlay(
-            RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                .stroke(
-                    row.status == .firing ? row.observeSeverity.borderColor : ObserveColors.borderSubtle,
-                    lineWidth: 1
-                )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
-        .contentShape(Rectangle())
     }
 
-    private func statusPill(for row: DashboardAlertListRow) -> some View {
-        HStack(spacing: ObserveSpacing.xxs) {
-            Image(systemName: row.statusIconName)
-                .font(ObserveTypography.microLabel)
-                .foregroundStyle(row.observeSeverity.color)
-                .accessibilityHidden(true)
-
-            Text(row.statusBadgeLabel)
-                .font(ObserveTypography.microLabel)
-                .foregroundStyle(row.observeSeverity.color)
-                .lineLimit(1)
+    private var layoutMode: DashboardAlertListLayoutMode {
+        guard let contentWidth else {
+            return .regular
         }
-        .padding(.horizontal, ObserveSpacing.xs + ObserveSpacing.xxs)
-        .padding(.vertical, 2)
-        .background(row.observeSeverity.surfaceColor)
-        .overlay(
-            Capsule()
-                .stroke(row.observeSeverity.borderColor, lineWidth: 1)
-        )
-        .clipShape(Capsule())
-    }
-
-    private func metadataLine(for row: DashboardAlertListRow) -> some View {
-        HStack(spacing: ObserveSpacing.xs) {
-            Text(row.severityLabel)
-                .font(ObserveTypography.microLabel)
-                .foregroundStyle(row.observeSeverity.color)
-
-            Text("·")
-                .font(ObserveTypography.caption)
-                .foregroundStyle(ObserveColors.textTertiary)
-                .accessibilityHidden(true)
-
-            Text(row.durationLabel)
-                .font(ObserveTypography.codeCompact)
-                .foregroundStyle(ObserveColors.textSecondary)
-
-            if let formattedLastValue = row.formattedLastValue {
-                Text("·")
-                    .font(ObserveTypography.caption)
-                    .foregroundStyle(ObserveColors.textTertiary)
-                    .accessibilityHidden(true)
-
-                Text(formattedLastValue)
-                    .font(ObserveTypography.codeCompact)
-                    .foregroundStyle(ObserveColors.textPrimary)
-            }
-
-            if let groupKey = row.groupKey {
-                Text("·")
-                    .font(ObserveTypography.caption)
-                    .foregroundStyle(ObserveColors.textTertiary)
-                    .accessibilityHidden(true)
-
-                Text(groupKey)
-                    .font(ObserveTypography.codeCompact)
-                    .foregroundStyle(ObserveColors.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-        }
-        .lineLimit(1)
+        return DashboardAlertWidgetLayout.listMode(contentWidth: contentWidth)
     }
 }

@@ -58,6 +58,46 @@ public enum DashboardLayoutTokens: Sendable {
     public static let glanceMediumRowMinimumHeight: CGFloat = 280
     public static let glanceTallRowMinimumHeight: CGFloat = 380
 
+    // MARK: Alert Widget Responsive Thresholds
+
+    // Derived from the widest uppercase status tile label ("PENDING" + status icon + horizontal
+    // tile padding) at each platform's `ObserveTypography.microLabel` size, multiplied by 3 tiles
+    // plus 2 `ObserveSpacing.sm` inter-tile gaps.
+
+    /// Minimum content width (inside card padding) for `alert_status` regular labelled tiles on macOS.
+    public static let alertStatusRegularMinWidthMacOS: CGFloat = 280
+    /// Minimum content width (inside card padding) for `alert_status` compact icon+count tiles on macOS.
+    public static let alertStatusCompactMinWidthMacOS: CGFloat = 168
+
+    /// Minimum content width (inside card padding) for `alert_status` regular labelled tiles on iOS/iPadOS.
+    public static let alertStatusRegularMinWidthIOS: CGFloat = 300
+    /// Minimum content width (inside card padding) for `alert_status` compact icon+count tiles on iOS/iPadOS.
+    public static let alertStatusCompactMinWidthIOS: CGFloat = 180
+
+    /// Minimum content width (inside card padding) for `alert_list` regular row layout.
+    public static let alertListRegularMinWidth: CGFloat = 340
+
+    /// Minimum row height for stacked `alert_status` rows on macOS.
+    public static let alertStatusStackedRowMinHeightMacOS: CGFloat = 28
+    /// Minimum row height for stacked `alert_status` rows on iOS/iPadOS.
+    public static let alertStatusStackedRowMinHeightIOS: CGFloat = 36
+
+    #if os(macOS)
+        /// Active platform threshold for `alert_status` regular labelled tiles.
+        public static let alertStatusRegularMinWidth: CGFloat = alertStatusRegularMinWidthMacOS
+        /// Active platform threshold for `alert_status` compact icon+count tiles.
+        public static let alertStatusCompactMinWidth: CGFloat = alertStatusCompactMinWidthMacOS
+        /// Active platform minimum row height for stacked `alert_status` rows.
+        public static let alertStatusStackedRowMinHeight: CGFloat = alertStatusStackedRowMinHeightMacOS
+    #else
+        /// Active platform threshold for `alert_status` regular labelled tiles.
+        public static let alertStatusRegularMinWidth: CGFloat = alertStatusRegularMinWidthIOS
+        /// Active platform threshold for `alert_status` compact icon+count tiles.
+        public static let alertStatusCompactMinWidth: CGFloat = alertStatusCompactMinWidthIOS
+        /// Active platform minimum row height for stacked `alert_status` rows.
+        public static let alertStatusStackedRowMinHeight: CGFloat = alertStatusStackedRowMinHeightIOS
+    #endif
+
     /// Returns the centralized minimum height token for a named row height and presentation mode.
     public static func minimumHeight(
         for rowHeight: DashboardRowHeight,

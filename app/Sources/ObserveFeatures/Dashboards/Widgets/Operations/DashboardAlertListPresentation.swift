@@ -23,6 +23,7 @@ public struct DashboardAlertListRow: Sendable, Hashable, Identifiable {
     public let severity: AlertSeverity
     public let observeSeverity: ObserveSeverity
     public let statusBadgeLabel: String
+    public let statusTooltipLabel: String
     public let statusIconName: String
     public let severityLabel: String
     public let formattedLastValue: String?
@@ -53,6 +54,7 @@ public struct DashboardAlertListRow: Sendable, Hashable, Identifiable {
             severity: state.severity,
             observeSeverity: DashboardAlertFormatting.observeSeverity(for: state.status, severity: state.severity),
             statusBadgeLabel: DashboardAlertFormatting.statusBadgeLabel(for: state.status),
+            statusTooltipLabel: DashboardAlertFormatting.statusTooltipLabel(for: state.status),
             statusIconName: DashboardAlertFormatting.statusIconName(for: state.status),
             severityLabel: DashboardAlertFormatting.severityLabel(for: state.severity),
             formattedLastValue: formattedValue,
