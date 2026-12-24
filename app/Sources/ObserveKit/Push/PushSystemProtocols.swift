@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
-import UIKit
 import UserNotifications
 
 /// Normalized notification permission status decoupled from `UNAuthorizationStatus` for
@@ -88,39 +87,9 @@ public struct SystemPushNotificationCenterProvider: PushNotificationCenterProvid
     }
 }
 
-/// Injectable seam over `UIApplication` remote notification registration and system settings navigation.
+/// Injectable seam over platform remote notification registration and system settings navigation.
 public protocol RemoteNotificationRegistering: Sendable {
     @MainActor func registerForRemoteNotifications()
     @MainActor func unregisterForRemoteNotifications()
     @MainActor func openNotificationSettings() async -> Bool
-}
-
-/// Production ``RemoteNotificationRegistering`` backed by `UIApplication.shared`.
-public struct SystemRemoteNotificationRegistrar: RemoteNotificationRegistering, Sendable {
-    public init() {}
-
-    @MainActor
-    public func registerForRemoteNotifications() {
-        UIApplication.shared.registerForRemoteNotifications()
-    }
-
-    @MainActor
-    public func unregisterForRemoteNotifications() {
-        UIApplication.shared.unregisterForRemoteNotifications()
-    }
-
-    @MainActor
-    public func openNotificationSettings() async -> Bool {
-        let candidates = [
-            UIApplication.openNotificationSettingsURLString,
-            UIApplication.openSettingsURLString,
-        ]
-        for rawURL in candidates {
-            guard let url = URL(string: rawURL), UIApplication.shared.canOpenURL(url) else {
-                continue
-            }
-            return await UIApplication.shared.open(url)
-        }
-        return false
-    }
 }

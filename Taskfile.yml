@@ -217,6 +217,16 @@ tasks:
       - task: symbolic:check:release-order
       - task: examples:go:chi:check:release-order
 
+  check:observekit-imports:
+    desc: Verify ObserveKit imports none of SwiftUI, UIKit, or AppKit
+    cmds:
+      - bash .github/scripts/check-observekit-imports.sh
+
+  test:observekit-imports:
+    desc: Run fixture tests for the ObserveKit UI-framework import guard
+    cmds:
+      - bash .github/scripts/test-observekit-imports.sh
+
   test:release-scripts:
     desc: Run disposable-remote fixture tests for module release scripts
     cmds:
@@ -291,6 +301,8 @@ tasks:
       - task: vet
       - task: lint
       - task: lint:shell
+      - task: check:observekit-imports
+      - task: test:observekit-imports
       - task: test:release-scripts
       - task: vulncheck
       - task: test:race

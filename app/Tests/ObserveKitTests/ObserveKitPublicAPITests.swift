@@ -101,7 +101,7 @@ struct ObserveKitPublicAPITests {
         Self.requireSendable(AlertPushNotification.self)
         Self.requireSendable(PushAuthorizationStatus.self)
         Self.requireSendable(SystemPushNotificationCenterProvider.self)
-        Self.requireSendable(SystemRemoteNotificationRegistrar.self)
+        Self.requireSendable((any RemoteNotificationRegistering).self)
         Self.requireSendable(EnrollmentQRPayload.self)
         Self.requireSendable(EnrollmentQRPayloadError.self)
         Self.requireSendable(ObserveServerURLValidationError.self)
