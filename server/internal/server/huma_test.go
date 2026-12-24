@@ -974,6 +974,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	assert.NotContains(t, deviceSummarySchema.Properties, "token_hash")
 	assert.NotContains(t, deviceSummarySchema.Properties, "push_token")
 	assert.NotContains(t, deviceSummarySchema.Properties, "push_environment")
+	assert.NotContains(t, deviceSummarySchema.Properties, "push_platform")
 
 	revokeDeviceOperation := spec.Paths["/v1/devices/{id}"].Delete
 	require.NotNil(t, revokeDeviceOperation)
@@ -1001,6 +1002,12 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	assert.Contains(t, pushReqSchema.Required, "push_token")
 	require.Contains(t, pushReqSchema.Properties, "environment")
 	assert.Equal(t, []any{"sandbox", "production"}, pushReqSchema.Properties["environment"].Enum)
+	require.Contains(t, pushReqSchema.Properties, "platform")
+	assert.Equal(t, []any{"ios", "macos"}, pushReqSchema.Properties["platform"].Enum)
+	pushRespSchema := resolveSchema(registerPushOperation.Responses["200"].Content["application/json"].Schema)
+	require.NotNil(t, pushRespSchema)
+	require.Contains(t, pushRespSchema.Properties, "platform")
+	assert.Equal(t, []any{"ios", "macos"}, pushRespSchema.Properties["platform"].Enum)
 	assert.Contains(t, registerPushOperation.Responses, "200")
 	assert.Contains(t, registerPushOperation.Responses["200"].Headers, "Cache-Control")
 	assert.Contains(t, registerPushOperation.Responses, "400")
@@ -1008,6 +1015,7 @@ func TestQueryOpenAPIMigratedOperations(t *testing.T) {
 	assert.Contains(t, registerPushOperation.Responses, "403")
 	assert.Contains(t, registerPushOperation.Responses, "413")
 	assert.Contains(t, registerPushOperation.Responses, "415")
+	assert.Contains(t, registerPushOperation.Responses, "422")
 
 	clearPushOperation := spec.Paths["/v1/devices/push"].Delete
 	require.NotNil(t, clearPushOperation)
@@ -1749,7 +1757,7 @@ func TestHumaDeviceOperationsEdgeCases(t *testing.T) {
 
 		srv, store, handler := newEnrollTestServer(t, nil)
 		device := enrollDeviceWithGrants(t, store, "precedence-phone", model.DefaultDeviceGrants())
-		require.NoError(t, store.SetDevicePushToken(context.Background(), device.Device.ID, "apns-keep", model.PushEnvironmentProduction))
+		require.NoError(t, store.SetDevicePushToken(context.Background(), device.Device.ID, "apns-keep", model.PushEnvironmentProduction, model.PushPlatformIOS))
 
 		// Admin token against literal /v1/devices/push must hit device-only auth (401), not revokeDevice (404).
 		adminReq := httptest.NewRequest(http.MethodDelete, "/v1/devices/push", nil)

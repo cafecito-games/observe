@@ -20,14 +20,14 @@ WHERE code_hash = ?;
 -- name: CreateDevice :execresult
 INSERT INTO devices (
     id, display_name, token_hash, grants,
-    created_at, last_seen_at, revoked_at, push_token, push_environment
+    created_at, last_seen_at, revoked_at, push_token, push_environment, push_platform
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('display_name'), sqlc.arg('token_hash'), sqlc.arg('grants'),
-    sqlc.arg('created_at'), NULL, NULL, NULL, NULL
+    sqlc.arg('created_at'), NULL, NULL, NULL, NULL, NULL
 );
 
 -- name: ListDevices :many
-SELECT id, display_name, grants, created_at, last_seen_at, revoked_at, push_token, push_environment
+SELECT id, display_name, grants, created_at, last_seen_at, revoked_at, push_token, push_environment, push_platform
 FROM devices
 ORDER BY created_at DESC, id ASC;
 
@@ -42,28 +42,31 @@ SET last_seen_at = ?
 WHERE id = ? AND revoked_at IS NULL;
 
 -- name: LookupDeviceByToken :one
-SELECT id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment
+SELECT id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment, push_platform
 FROM devices
 WHERE token_hash = ? AND revoked_at IS NULL
 LIMIT 1;
 
 -- name: SetDevicePushToken :execresult
 UPDATE devices
-SET push_token = ?, push_environment = ?
+SET push_token = ?, push_environment = ?, push_platform = ?
 WHERE id = ? AND revoked_at IS NULL;
 
 -- name: ClearDevicePushToken :execresult
 UPDATE devices
-SET push_token = NULL, push_environment = NULL
+SET push_token = NULL, push_environment = NULL, push_platform = NULL
 WHERE id = ?;
 
 -- name: ClearDevicePushTokenIfMatch :execresult
 UPDATE devices
-SET push_token = NULL, push_environment = NULL
-WHERE id = ? AND push_token = ? AND push_environment = ?;
+SET push_token = NULL, push_environment = NULL, push_platform = NULL
+WHERE id = ?
+    AND push_token = ?
+    AND push_environment = ?
+    AND COALESCE(push_platform, '') = sqlc.arg(push_platform);
 
 -- name: ListActivePushTargets :many
-SELECT id, push_token, push_environment
+SELECT id, push_token, push_environment, push_platform
 FROM devices
 WHERE revoked_at IS NULL
     AND push_token IS NOT NULL

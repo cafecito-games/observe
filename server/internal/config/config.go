@@ -41,10 +41,15 @@ const (
 	DefaultNotifierName           = "default"
 	DefaultAPNsProductionEndpoint = "https://api.push.apple.com"
 	DefaultAPNsSandboxEndpoint    = "https://api.sandbox.push.apple.com"
-	DefaultGitHubAPIBaseURL       = "https://api.github.com"
-	DefaultGitHubWebBaseURL       = "https://github.com"
-	DefaultQueueSize              = 2048
-	QueryAuthNone                 = "none"
+
+	// PushPlatformIOS identifies Apple's iOS and iPadOS APNs platform.
+	PushPlatformIOS = "ios"
+	// PushPlatformMacOS identifies Apple's native macOS APNs platform.
+	PushPlatformMacOS       = "macos"
+	DefaultGitHubAPIBaseURL = "https://api.github.com"
+	DefaultGitHubWebBaseURL = "https://github.com"
+	DefaultQueueSize        = 2048
+	QueryAuthNone           = "none"
 
 	// DefaultMaxInflightBytes bounds the total decoded envelope bytes the ingest
 	// pipeline may hold across every project at once. Admission is byte-based
@@ -526,25 +531,31 @@ type AlertsConfig struct {
 	singularNotifierApplied  bool
 }
 
+// IsValidPushPlatform reports whether platform is a supported APNs client platform.
+func IsValidPushPlatform(platform string) bool {
+	return platform == PushPlatformIOS || platform == PushPlatformMacOS
+}
+
 // NotifierConfig configures how alert notifications are delivered.
 type NotifierConfig struct {
-	Type               string `yaml:"type"`                // vox | apns | noop
-	Mode               string `yaml:"mode"`                // webhook | bot
-	WebhookURL         string `yaml:"webhook_url"`         // direct override (tests)
-	WebhookURLEnv      string `yaml:"webhook_url_env"`     // env var carrying DISCORD_WEBHOOK_URL
-	BotToken           string `yaml:"bot_token"`           // direct override (tests)
-	BotTokenEnv        string `yaml:"bot_token_env"`       // env var carrying DISCORD_BOT_TOKEN
-	ChannelID          string `yaml:"channel_id"`          // required in bot mode
-	KeyID              string `yaml:"key_id"`              // 10-character Apple APNs key ID
-	TeamID             string `yaml:"team_id"`             // 10-character Apple Developer Team ID
-	BundleID           string `yaml:"bundle_id"`           // iOS app bundle ID for apns-topic
-	Topic              string `yaml:"topic"`               // alias for bundle_id (apns-topic)
-	SigningKey         string `yaml:"signing_key"`         // inline or resolved ECDSA P-256 PKCS#8 PEM private key
-	SigningKeyFile     string `yaml:"signing_key_file"`    // path to ECDSA P-256 PKCS#8 .p8 PEM private key file
-	SigningKeyEnv      string `yaml:"signing_key_env"`     // env var carrying .p8 PEM private key
-	ProductionEndpoint string `yaml:"production_endpoint"` // optional APNs production base URL override
-	SandboxEndpoint    string `yaml:"sandbox_endpoint"`    // optional APNs sandbox base URL override
-	Default            bool   `yaml:"default"`             // marks this destination as the default
+	Type               string            `yaml:"type"`                // vox | apns | noop
+	Mode               string            `yaml:"mode"`                // webhook | bot
+	WebhookURL         string            `yaml:"webhook_url"`         // direct override (tests)
+	WebhookURLEnv      string            `yaml:"webhook_url_env"`     // env var carrying DISCORD_WEBHOOK_URL
+	BotToken           string            `yaml:"bot_token"`           // direct override (tests)
+	BotTokenEnv        string            `yaml:"bot_token_env"`       // env var carrying DISCORD_BOT_TOKEN
+	ChannelID          string            `yaml:"channel_id"`          // required in bot mode
+	KeyID              string            `yaml:"key_id"`              // 10-character Apple APNs key ID
+	TeamID             string            `yaml:"team_id"`             // 10-character Apple Developer Team ID
+	BundleID           string            `yaml:"bundle_id"`           // iOS app bundle ID for apns-topic (default for pre-upgrade devices)
+	Topic              string            `yaml:"topic"`               // alias for bundle_id (iOS apns-topic)
+	Topics             map[string]string `yaml:"topics"`              // per-platform APNs topics (ios, macos)
+	SigningKey         string            `yaml:"signing_key"`         // inline or resolved ECDSA P-256 PKCS#8 PEM private key
+	SigningKeyFile     string            `yaml:"signing_key_file"`    // path to ECDSA P-256 PKCS#8 .p8 PEM private key file
+	SigningKeyEnv      string            `yaml:"signing_key_env"`     // env var carrying .p8 PEM private key
+	ProductionEndpoint string            `yaml:"production_endpoint"` // optional APNs production base URL override
+	SandboxEndpoint    string            `yaml:"sandbox_endpoint"`    // optional APNs sandbox base URL override
+	Default            bool              `yaml:"default"`             // marks this destination as the default
 }
 
 // APNsSettings holds validated, resolved configuration for an APNs alert notifier.
@@ -552,9 +563,32 @@ type APNsSettings struct {
 	KeyID              string
 	TeamID             string
 	Topic              string
+	Topics             map[string]string
 	SigningKey         *ecdsa.PrivateKey
 	ProductionEndpoint string
 	SandboxEndpoint    string
+}
+
+// TopicForPlatform resolves the APNs topic for the given device platform.
+// An empty platform represents a pre-upgrade device row and resolves only to
+// PushPlatformIOS; it never falls back to another platform's topic.
+func (s APNsSettings) TopicForPlatform(platform string) (string, bool) {
+	return resolveTopicFromMap(s.Topics, platform)
+}
+
+// APNsTopicForPlatform resolves the APNs topic configured on this notifier for
+// the given device platform without loading signing key material. Returns
+// ("", false) for non-APNs notifiers, malformed/conflicting topic configs, or
+// platforms without a configured topic.
+func (n NotifierConfig) APNsTopicForPlatform(platform string) (string, bool) {
+	if strings.ToLower(strings.TrimSpace(n.Type)) != "apns" {
+		return "", false
+	}
+	topics, errs := resolveAPNsTopics("", n)
+	if len(errs) > 0 {
+		return "", false
+	}
+	return resolveTopicFromMap(topics, platform)
 }
 
 // ResolveAPNsSettings validates and resolves APNs notifier configuration,
@@ -606,8 +640,60 @@ func ParseAPNsSigningKey(raw string) (*ecdsa.PrivateKey, error) {
 	return ecKey, nil
 }
 
+// IsZero reports whether every field of the notifier configuration is unset.
+func (n NotifierConfig) IsZero() bool {
+	return n.Type == "" &&
+		n.Mode == "" &&
+		n.WebhookURL == "" &&
+		n.WebhookURLEnv == "" &&
+		n.BotToken == "" &&
+		n.BotTokenEnv == "" &&
+		n.ChannelID == "" &&
+		n.KeyID == "" &&
+		n.TeamID == "" &&
+		n.BundleID == "" &&
+		n.Topic == "" &&
+		len(n.Topics) == 0 &&
+		n.SigningKey == "" &&
+		n.SigningKeyFile == "" &&
+		n.SigningKeyEnv == "" &&
+		n.ProductionEndpoint == "" &&
+		n.SandboxEndpoint == "" &&
+		!n.Default
+}
+
+// Equal reports whether two notifier configurations hold identical settings.
+func (n NotifierConfig) Equal(other NotifierConfig) bool {
+	return n.Type == other.Type &&
+		n.Mode == other.Mode &&
+		n.WebhookURL == other.WebhookURL &&
+		n.WebhookURLEnv == other.WebhookURLEnv &&
+		n.BotToken == other.BotToken &&
+		n.BotTokenEnv == other.BotTokenEnv &&
+		n.ChannelID == other.ChannelID &&
+		n.KeyID == other.KeyID &&
+		n.TeamID == other.TeamID &&
+		n.BundleID == other.BundleID &&
+		n.Topic == other.Topic &&
+		maps.Equal(n.Topics, other.Topics) &&
+		n.SigningKey == other.SigningKey &&
+		n.SigningKeyFile == other.SigningKeyFile &&
+		n.SigningKeyEnv == other.SigningKeyEnv &&
+		n.ProductionEndpoint == other.ProductionEndpoint &&
+		n.SandboxEndpoint == other.SandboxEndpoint &&
+		n.Default == other.Default
+}
+
+func (n NotifierConfig) clone() NotifierConfig {
+	cloned := n
+	if n.Topics != nil {
+		cloned.Topics = maps.Clone(n.Topics)
+	}
+	return cloned
+}
+
 func (n NotifierConfig) isZero() bool {
-	return n == (NotifierConfig{})
+	return n.IsZero()
 }
 
 // AlertRuleEntry defines a single declarative alert rule.
@@ -992,7 +1078,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		if c.Alerts.Notifiers == nil {
 			c.Alerts.Notifiers = make(map[string]NotifierConfig, 1)
 		}
-		c.Alerts.Notifiers[DefaultNotifierName] = c.Alerts.Notifier
+		c.Alerts.Notifiers[DefaultNotifierName] = c.Alerts.Notifier.clone()
 		c.Alerts.singularNotifierApplied = true
 	} else if len(c.Alerts.Notifiers) == 0 {
 		defaultType := "noop"
@@ -1002,7 +1088,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		applyNotifierDefaults(&c.Alerts.Notifier, lookupEnv, defaultType)
 		c.Alerts.Notifier.Default = true
 		c.Alerts.Notifiers = map[string]NotifierConfig{
-			DefaultNotifierName: c.Alerts.Notifier,
+			DefaultNotifierName: c.Alerts.Notifier.clone(),
 		}
 		c.Alerts.singularNotifierApplied = true
 	}
@@ -1269,7 +1355,7 @@ func (c *Config) Validate() error {
 		} else {
 			merged := make(map[string]NotifierConfig, len(notifiers)+1)
 			maps.Copy(merged, notifiers)
-			singular := c.Alerts.Notifier
+			singular := c.Alerts.Notifier.clone()
 			singular.Default = true
 			merged[DefaultNotifierName] = singular
 			notifiers = merged
@@ -1547,23 +1633,11 @@ func validateAndResolveAPNs(prefix string, notifier NotifierConfig, lookupEnv fu
 		errs = append(errs, apnsFieldError(prefix, "team_id", "must be a 10-character alphanumeric Apple team ID"))
 	}
 
-	bundleID := strings.TrimSpace(notifier.BundleID)
-	topic := strings.TrimSpace(notifier.Topic)
-	if bundleID != "" && topic != "" && bundleID != topic {
-		errs = append(errs, apnsPrefixError(prefix, "bundle_id and topic cannot both be set to different values"))
-	}
-	effectiveTopic := bundleID
-	if effectiveTopic == "" {
-		effectiveTopic = topic
-	}
-	if effectiveTopic == "" {
-		errs = append(errs, apnsFieldError(prefix, "bundle_id", "or topic is required"))
-	} else if strings.ContainsFunc(effectiveTopic, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}) {
-		errs = append(errs, apnsFieldError(prefix, "bundle_id", "must not contain whitespace or control characters"))
-	} else {
-		settings.Topic = effectiveTopic
+	resolvedTopics, topicErrs := resolveAPNsTopics(prefix, notifier)
+	errs = append(errs, topicErrs...)
+	if len(resolvedTopics) > 0 {
+		settings.Topics = resolvedTopics
+		settings.Topic = resolvedTopics[PushPlatformIOS]
 	}
 
 	signingKey := strings.TrimSpace(notifier.SigningKey)
@@ -1636,6 +1710,95 @@ func apnsPrefixError(prefix, detail string) error {
 		return errors.New(detail)
 	}
 	return fmt.Errorf("%s: %s", prefix, detail)
+}
+
+func resolveAPNsTopics(prefix string, notifier NotifierConfig) (map[string]string, []error) {
+	var errs []error
+	resolved := make(map[string]string, max(len(notifier.Topics), 1))
+
+	bundleID := strings.TrimSpace(notifier.BundleID)
+	topic := strings.TrimSpace(notifier.Topic)
+	legacyConflict := false
+	if bundleID != "" && topic != "" && bundleID != topic {
+		errs = append(errs, apnsPrefixError(prefix, "bundle_id and topic cannot both be set to different values"))
+		legacyConflict = true
+	}
+
+	effectiveLegacyTopic := bundleID
+	if effectiveLegacyTopic == "" {
+		effectiveLegacyTopic = topic
+	}
+	if !legacyConflict && effectiveLegacyTopic != "" {
+		if hasInvalidAPNsTopicChars(effectiveLegacyTopic) {
+			errs = append(errs, apnsFieldError(prefix, "bundle_id", "must not contain whitespace or control characters"))
+			effectiveLegacyTopic = ""
+		}
+	}
+
+	if len(notifier.Topics) > 0 {
+		platforms := make([]string, 0, len(notifier.Topics))
+		for platform := range notifier.Topics {
+			platforms = append(platforms, platform)
+		}
+		slices.Sort(platforms)
+
+		for _, platform := range platforms {
+			rawTopic := notifier.Topics[platform]
+			if !IsValidPushPlatform(platform) {
+				errs = append(errs, apnsFieldError(prefix, fmt.Sprintf("topics[%q]", platform), "must be ios or macos"))
+				continue
+			}
+			if strings.TrimSpace(rawTopic) == "" {
+				errs = append(errs, apnsFieldError(prefix, fmt.Sprintf("topics[%s]", platform), "must not be empty"))
+				continue
+			}
+			if hasInvalidAPNsTopicChars(rawTopic) {
+				errs = append(errs, apnsFieldError(prefix, fmt.Sprintf("topics[%s]", platform), "must not contain whitespace or control characters"))
+				continue
+			}
+			resolved[platform] = rawTopic
+		}
+	}
+
+	if !legacyConflict && effectiveLegacyTopic != "" {
+		if configuredIOS, hasIOS := resolved[PushPlatformIOS]; hasIOS {
+			if configuredIOS != effectiveLegacyTopic {
+				errs = append(errs, apnsPrefixError(prefix, "bundle_id/topic and topics[ios] cannot both be set to different values"))
+			}
+		} else {
+			resolved[PushPlatformIOS] = effectiveLegacyTopic
+		}
+	}
+
+	if len(resolved) == 0 && len(errs) == 0 {
+		errs = append(errs, apnsFieldError(prefix, "bundle_id", "or topic is required (or configure topics)"))
+	}
+
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	return resolved, nil
+}
+
+func resolveTopicFromMap(topics map[string]string, platform string) (string, bool) {
+	if len(topics) == 0 {
+		return "", false
+	}
+	if platform == "" {
+		topic, ok := topics[PushPlatformIOS]
+		return topic, ok && topic != ""
+	}
+	if !IsValidPushPlatform(platform) {
+		return "", false
+	}
+	topic, ok := topics[platform]
+	return topic, ok && topic != ""
+}
+
+func hasInvalidAPNsTopicChars(value string) bool {
+	return strings.ContainsFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	})
 }
 
 func isAPNsIdentifier(value string) bool {

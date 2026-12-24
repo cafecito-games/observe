@@ -80,6 +80,7 @@ type Device struct {
 	RevokedAt       sql.NullInt64
 	PushToken       sql.NullString
 	PushEnvironment sql.NullString
+	PushPlatform    sql.NullString
 }
 
 type GithubConnection struct {

@@ -904,6 +904,10 @@ func TestClientPushTokenRegistrationAndClear(t *testing.T) {
 			}
 			if payload.PushToken != "" {
 				response.Environment = payload.Environment
+				response.Platform = payload.Platform
+				if response.Platform == "" {
+					response.Platform = client.PushPlatformIOS
+				}
 			}
 			_ = json.NewEncoder(w).Encode(response)
 		})
@@ -919,17 +923,34 @@ func TestClientPushTokenRegistrationAndClear(t *testing.T) {
 		assert.Equal(t, "dev_test123", registerResponse.DeviceID)
 		assert.True(t, registerResponse.Registered)
 		assert.Equal(t, client.PushEnvironmentSandbox, registerResponse.Environment)
+		assert.Equal(t, client.PushPlatformIOS, registerResponse.Platform)
+
+		macResponse, err := deviceClient.RegisterPushTokenWithPlatform(ctx, "apns-mac-token", client.PushEnvironmentProduction, client.PushPlatformMacOS)
+		require.NoError(t, err)
+		assert.Equal(t, "dev_test123", macResponse.DeviceID)
+		assert.True(t, macResponse.Registered)
+		assert.Equal(t, client.PushEnvironmentProduction, macResponse.Environment)
+		assert.Equal(t, client.PushPlatformMacOS, macResponse.Platform)
+
+		assert.True(t, client.IsValidPushPlatform(client.PushPlatformIOS))
+		assert.True(t, client.IsValidPushPlatform(client.PushPlatformMacOS))
+		assert.False(t, client.IsValidPushPlatform("android"))
 
 		require.NoError(t, deviceClient.ClearPushToken(ctx))
 
-		require.Len(t, seenRequests, 2)
+		require.Len(t, seenRequests, 3)
 		assert.Equal(t, client.DevicePushRequest{
 			PushToken:   "apns-hex-token",
 			Environment: client.PushEnvironmentSandbox,
 		}, seenRequests[0])
 		assert.Equal(t, client.DevicePushRequest{
-			PushToken: "",
+			PushToken:   "apns-mac-token",
+			Environment: client.PushEnvironmentProduction,
+			Platform:    client.PushPlatformMacOS,
 		}, seenRequests[1])
+		assert.Equal(t, client.DevicePushRequest{
+			PushToken: "",
+		}, seenRequests[2])
 	})
 
 	t.Run("rejects blank push token locally without hitting server", func(t *testing.T) {
@@ -946,11 +967,13 @@ func TestClientPushTokenRegistrationAndClear(t *testing.T) {
 		for _, blank := range []string{"", "   ", "\t"} {
 			_, err := deviceClient.RegisterPushToken(context.Background(), blank, client.PushEnvironmentProduction)
 			require.Error(t, err)
+			_, err = deviceClient.RegisterPushTokenWithPlatform(context.Background(), blank, client.PushEnvironmentProduction, client.PushPlatformMacOS)
+			require.Error(t, err)
 		}
 		assert.Equal(t, int32(0), requestCount.Load())
 	})
 
-	t.Run("propagates 400, 401, and 403 server errors", func(t *testing.T) {
+	t.Run("propagates 400, 401, 403, and 422 server errors", func(t *testing.T) {
 		t.Parallel()
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -962,6 +985,14 @@ func TestClientPushTokenRegistrationAndClear(t *testing.T) {
 				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write([]byte(`{"error":"forbidden: missing required device grant"}`))
 			default:
+				var payload client.DevicePushRequest
+				_ = json.NewDecoder(r.Body).Decode(&payload)
+				if payload.Platform == client.PushPlatformMacOS {
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					_, _ = w.Write([]byte(`{"title":"Unprocessable Entity","status":422,"detail":"no APNs topic is configured for platform \"macos\"","errors":[{"location":"body.platform","message":"no APNs topic is configured for platform \"macos\""}]}`))
+					return
+				}
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = w.Write([]byte(`{"error":"push environment must be sandbox or production"}`))
 			}
@@ -985,6 +1016,11 @@ func TestClientPushTokenRegistrationAndClear(t *testing.T) {
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 		assert.Equal(t, "push environment must be sandbox or production", apiErr.Message)
+
+		_, err = client.New(srv.URL, deviceToken, client.WithHTTPClient(srv.Client())).RegisterPushTokenWithPlatform(ctx, "apns-tok", client.PushEnvironmentProduction, client.PushPlatformMacOS)
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusUnprocessableEntity, apiErr.StatusCode)
+		assert.Contains(t, apiErr.Message, "body.platform")
 	})
 }
 

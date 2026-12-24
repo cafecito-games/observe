@@ -11,7 +11,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -20,6 +22,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +32,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	_ "modernc.org/sqlite"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
@@ -82,7 +86,7 @@ func (s *memPushTargetStore) ListActivePushTargets(ctx context.Context) ([]model
 	return slices.Clone(s.targets), nil
 }
 
-func (s *memPushTargetStore) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error {
+func (s *memPushTargetStore) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment, platform string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -94,7 +98,10 @@ func (s *memPushTargetStore) ClearDevicePushTokenIfMatch(ctx context.Context, de
 	filtered := s.targets[:0]
 	cleared := false
 	for _, target := range s.targets {
-		if target.DeviceID == deviceID && target.PushToken == pushToken && target.PushEnvironment == environment {
+		if target.DeviceID == deviceID &&
+			target.PushToken == pushToken &&
+			target.PushEnvironment == environment &&
+			target.PushPlatform == platform {
 			cleared = true
 			continue
 		}
@@ -736,19 +743,19 @@ func TestAPNsNotifierWithRealStorageAndEvaluatorRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	goodDevice, err := store.ClaimCode(ctx, enrollCode.Code, "Good iPhone")
 	require.NoError(t, err)
-	require.NoError(t, store.SetDevicePushToken(ctx, goodDevice.Device.ID, "good-prod-token", model.PushEnvironmentProduction))
+	require.NoError(t, store.SetDevicePushToken(ctx, goodDevice.Device.ID, "good-prod-token", model.PushEnvironmentProduction, model.PushPlatformIOS))
 
 	staleCode, err := store.CreateCode(ctx, "stale", model.DefaultDeviceGrants(), 5*time.Minute)
 	require.NoError(t, err)
 	staleDevice, err := store.ClaimCode(ctx, staleCode.Code, "Stale iPhone")
 	require.NoError(t, err)
-	require.NoError(t, store.SetDevicePushToken(ctx, staleDevice.Device.ID, "stale-prod-token", model.PushEnvironmentProduction))
+	require.NoError(t, store.SetDevicePushToken(ctx, staleDevice.Device.ID, "stale-prod-token", model.PushEnvironmentProduction, model.PushPlatformIOS))
 
 	revokedCode, err := store.CreateCode(ctx, "revoked", model.DefaultDeviceGrants(), 5*time.Minute)
 	require.NoError(t, err)
 	revokedDevice, err := store.ClaimCode(ctx, revokedCode.Code, "Revoked iPhone")
 	require.NoError(t, err)
-	require.NoError(t, store.SetDevicePushToken(ctx, revokedDevice.Device.ID, "revoked-prod-token", model.PushEnvironmentProduction))
+	require.NoError(t, store.SetDevicePushToken(ctx, revokedDevice.Device.ID, "revoked-prod-token", model.PushEnvironmentProduction, model.PushPlatformIOS))
 	require.NoError(t, store.RevokeDevice(ctx, revokedDevice.Device.ID))
 
 	alertsCfg := config.AlertsConfig{
@@ -967,7 +974,7 @@ func TestAPNsNotifierInFlightTokenRotationPreservesNewerToken(t *testing.T) {
 	require.NoError(t, err)
 	claimed, err := store.ClaimCode(ctx, code.Code, "Rotating iPhone")
 	require.NoError(t, err)
-	require.NoError(t, store.SetDevicePushToken(ctx, claimed.Device.ID, "token-A", model.PushEnvironmentProduction))
+	require.NoError(t, store.SetDevicePushToken(ctx, claimed.Device.ID, "token-A", model.PushEnvironmentProduction, model.PushPlatformIOS))
 
 	notifier, err := NewAPNsNotifier(config.NotifierConfig{
 		Type:               "apns",
@@ -996,7 +1003,7 @@ func TestAPNsNotifierInFlightTokenRotationPreservesNewerToken(t *testing.T) {
 	}
 
 	// Simulate concurrent rotation to token-B before token-A receives 410 Gone.
-	require.NoError(t, store.SetDevicePushToken(ctx, claimed.Device.ID, "token-B", model.PushEnvironmentProduction))
+	require.NoError(t, store.SetDevicePushToken(ctx, claimed.Device.ID, "token-B", model.PushEnvironmentProduction, model.PushPlatformIOS))
 	close(releaseTokenA)
 
 	// Enqueue a second notification and drain; token-B must survive token-A's 410 cleanup and receive the second notification.
@@ -1016,6 +1023,416 @@ func TestAPNsNotifierInFlightTokenRotationPreservesNewerToken(t *testing.T) {
 		DeviceID:        claimed.Device.ID,
 		PushToken:       "token-B",
 		PushEnvironment: model.PushEnvironmentProduction,
+		PushPlatform:    model.PushPlatformIOS,
 	}}, targets)
 	assert.Equal(t, int32(1), tokenBDelivered.Load())
+}
+
+func TestAPNsNotifierPerDeviceTopicRoutingAndNoCrossPlatformFallback(t *testing.T) {
+	t.Parallel()
+
+	_, pemText := generateTestAPNsKeyPair(t)
+
+	t.Run("multi-platform fanout sends distinct apns-topic per device including legacy row", func(t *testing.T) {
+		t.Parallel()
+
+		apnsServer, requests, reqMu := newTestHTTP2APNsServer(t, model.PushEnvironmentProduction, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			w.WriteHeader(http.StatusOK)
+		})
+
+		store := newMemPushTargetStore(
+			model.PushTarget{
+				DeviceID:        "dev_ios",
+				PushToken:       "ios-token-111",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    model.PushPlatformIOS,
+			},
+			model.PushTarget{
+				DeviceID:        "dev_mac",
+				PushToken:       "mac-token-222",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    model.PushPlatformMacOS,
+			},
+			model.PushTarget{
+				DeviceID:        "dev_legacy_ios",
+				PushToken:       "legacy-ios-token-333",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    "",
+			},
+		)
+
+		notifier, err := NewAPNsNotifier(config.NotifierConfig{
+			Type:   "apns",
+			KeyID:  "KEYID12345",
+			TeamID: "TEAMID6789",
+			Topics: map[string]string{
+				config.PushPlatformIOS:   "com.cafecito.observe",
+				config.PushPlatformMacOS: "com.cafecito.observe.mac",
+			},
+			SigningKey:         pemText,
+			ProductionEndpoint: apnsServer.URL,
+		},
+			WithAPNsStore(store),
+			WithAPNsHTTPClient(apnsServer.Client()),
+		)
+		require.NoError(t, err)
+
+		require.NoError(t, notifier.Notify(context.Background(), Notification{
+			RuleID:     "game-server/tick-overrun",
+			Severity:   "critical",
+			Transition: TransitionFiring,
+			Summary:    "Tick duration exceeded budget",
+		}))
+
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, notifier.Close(closeCtx))
+
+		reqMu.Lock()
+		got := slices.Clone(*requests)
+		reqMu.Unlock()
+
+		require.Len(t, got, 3)
+		topicByPath := make(map[string]string, len(got))
+		for _, req := range got {
+			topicByPath[req.Path] = req.Topic
+		}
+		assert.Equal(t, map[string]string{
+			"/3/device/ios-token-111":        "com.cafecito.observe",
+			"/3/device/mac-token-222":        "com.cafecito.observe.mac",
+			"/3/device/legacy-ios-token-333": "com.cafecito.observe",
+		}, topicByPath)
+	})
+
+	t.Run("macos-only notifier never falls back ios or legacy devices to macos topic", func(t *testing.T) {
+		t.Parallel()
+
+		apnsServer, requests, reqMu := newTestHTTP2APNsServer(t, model.PushEnvironmentProduction, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			w.WriteHeader(http.StatusOK)
+		})
+
+		store := newMemPushTargetStore(
+			model.PushTarget{
+				DeviceID:        "dev_ios",
+				PushToken:       "ios-token-111",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    model.PushPlatformIOS,
+			},
+			model.PushTarget{
+				DeviceID:        "dev_legacy",
+				PushToken:       "legacy-token-222",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    "",
+			},
+			model.PushTarget{
+				DeviceID:        "dev_mac",
+				PushToken:       "mac-token-333",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    model.PushPlatformMacOS,
+			},
+		)
+
+		var logBuffer bytes.Buffer
+		notifier, err := NewAPNsNotifier(config.NotifierConfig{
+			Type:   "apns",
+			KeyID:  "KEYID12345",
+			TeamID: "TEAMID6789",
+			Topics: map[string]string{
+				config.PushPlatformMacOS: "com.cafecito.observe.mac",
+			},
+			SigningKey:         pemText,
+			ProductionEndpoint: apnsServer.URL,
+		},
+			WithAPNsStore(store),
+			WithAPNsLogger(slog.New(slog.NewTextHandler(&logBuffer, nil))),
+			WithAPNsHTTPClient(apnsServer.Client()),
+		)
+		require.NoError(t, err)
+
+		require.NoError(t, notifier.Notify(context.Background(), Notification{
+			RuleID:     "mac-only-rule",
+			Severity:   "warning",
+			Transition: TransitionFiring,
+		}))
+
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, notifier.Close(closeCtx))
+
+		reqMu.Lock()
+		got := slices.Clone(*requests)
+		reqMu.Unlock()
+
+		require.Len(t, got, 1)
+		assert.Equal(t, "/3/device/mac-token-333", got[0].Path)
+		assert.Equal(t, "com.cafecito.observe.mac", got[0].Topic)
+
+		// Unrouted devices must NOT have their tokens cleared.
+		assert.Empty(t, store.clearedDevices())
+		assert.Len(t, store.activeTargets(), 3)
+		assert.Contains(t, logBuffer.String(), "unresolvable platform topic")
+	})
+
+	t.Run("ios-only notifier skips macos device without sending or clearing its token", func(t *testing.T) {
+		t.Parallel()
+
+		apnsServer, requests, reqMu := newTestHTTP2APNsServer(t, model.PushEnvironmentProduction, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			w.WriteHeader(http.StatusOK)
+		})
+
+		store := newMemPushTargetStore(
+			model.PushTarget{
+				DeviceID:        "dev_ios",
+				PushToken:       "ios-token-111",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    model.PushPlatformIOS,
+			},
+			model.PushTarget{
+				DeviceID:        "dev_mac",
+				PushToken:       "mac-token-333",
+				PushEnvironment: model.PushEnvironmentProduction,
+				PushPlatform:    model.PushPlatformMacOS,
+			},
+		)
+
+		notifier, err := NewAPNsNotifier(config.NotifierConfig{
+			Type:               "apns",
+			KeyID:              "KEYID12345",
+			TeamID:             "TEAMID6789",
+			BundleID:           "com.cafecito.observe",
+			SigningKey:         pemText,
+			ProductionEndpoint: apnsServer.URL,
+		},
+			WithAPNsStore(store),
+			WithAPNsHTTPClient(apnsServer.Client()),
+		)
+		require.NoError(t, err)
+
+		require.NoError(t, notifier.Notify(context.Background(), Notification{
+			RuleID:     "ios-only-rule",
+			Severity:   "warning",
+			Transition: TransitionFiring,
+		}))
+
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, notifier.Close(closeCtx))
+
+		reqMu.Lock()
+		got := slices.Clone(*requests)
+		reqMu.Unlock()
+
+		require.Len(t, got, 1)
+		assert.Equal(t, "/3/device/ios-token-111", got[0].Path)
+		assert.Equal(t, "com.cafecito.observe", got[0].Topic)
+		assert.Empty(t, store.clearedDevices())
+	})
+}
+
+func TestAPNsNotifierTopicMismatchVsStaleTokenScopedClearAndLogs(t *testing.T) {
+	t.Parallel()
+
+	_, pemText := generateTestAPNsKeyPair(t)
+	apnsServer, _, _ := newTestHTTP2APNsServer(t, model.PushEnvironmentProduction, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		switch r.URL.Path {
+		case "/3/device/mac-topic-mismatch":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"reason":"DeviceTokenNotForTopic"}`))
+		case "/3/device/ios-stale-bad-token":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"reason":"BadDeviceToken"}`))
+		case "/3/device/ios-healthy", "/3/device/mac-healthy":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	storeCfg := config.StorageConfig{
+		DataDir:             t.TempDir(),
+		RetentionDays:       14,
+		MaxSeriesPerProject: 100,
+		FlushInterval:       25 * time.Millisecond,
+	}
+	store, err := storage.Open(storeCfg, []config.ProjectConfig{{ID: "1", Slug: "game-server", PublicKeys: []string{"pk1"}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	ctx := context.Background()
+	enrollAndRegister := func(name, token, platform string) string {
+		code, codeErr := store.CreateCode(ctx, name, model.DefaultDeviceGrants(), 5*time.Minute)
+		require.NoError(t, codeErr)
+		claimed, claimErr := store.ClaimCode(ctx, code.Code, name)
+		require.NoError(t, claimErr)
+		require.NoError(t, store.SetDevicePushToken(ctx, claimed.Device.ID, token, model.PushEnvironmentProduction, platform))
+		return claimed.Device.ID
+	}
+
+	macMismatchID := enrollAndRegister("Mac Mismatch", "mac-topic-mismatch", model.PushPlatformMacOS)
+	iosStaleID := enrollAndRegister("iOS Stale", "ios-stale-bad-token", model.PushPlatformIOS)
+	iosHealthyID := enrollAndRegister("iOS Healthy", "ios-healthy", model.PushPlatformIOS)
+	macHealthyID := enrollAndRegister("Mac Healthy", "mac-healthy", model.PushPlatformMacOS)
+
+	var logBuffer bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuffer, nil))
+
+	notifier, err := NewAPNsNotifier(config.NotifierConfig{
+		Type:   "apns",
+		KeyID:  "KEYID12345",
+		TeamID: "TEAMID6789",
+		Topics: map[string]string{
+			config.PushPlatformIOS:   "com.cafecito.observe",
+			config.PushPlatformMacOS: "com.cafecito.observe.mac",
+		},
+		SigningKey:         pemText,
+		ProductionEndpoint: apnsServer.URL,
+	},
+		WithAPNsStore(store),
+		WithAPNsLogger(logger),
+		WithAPNsHTTPClient(apnsServer.Client()),
+	)
+	require.NoError(t, err)
+
+	require.NoError(t, notifier.Notify(ctx, Notification{
+		RuleID:      "game-server/crash-spike",
+		Severity:    "critical",
+		Destination: "apple-push",
+		Transition:  TransitionFiring,
+	}))
+
+	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	require.NoError(t, notifier.Close(closeCtx))
+
+	// Only the two failing device rows are cleared; healthy iOS and Mac siblings remain intact.
+	remaining, err := store.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []model.PushTarget{
+		{
+			DeviceID:        iosHealthyID,
+			PushToken:       "ios-healthy",
+			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformIOS,
+		},
+		{
+			DeviceID:        macHealthyID,
+			PushToken:       "mac-healthy",
+			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformMacOS,
+		},
+	}, remaining)
+
+	// Parse structured JSON logs and assert topic mismatch is clearly distinguishable from stale token.
+	var (
+		mismatchRecord map[string]any
+		staleRecord    map[string]any
+	)
+	for line := range strings.SplitSeq(strings.TrimSpace(logBuffer.String()), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &record), "log line: %s", line)
+		switch record["device_id"] {
+		case macMismatchID:
+			mismatchRecord = record
+		case iosStaleID:
+			staleRecord = record
+		}
+	}
+
+	require.NotNil(t, mismatchRecord, "expected structured log for DeviceTokenNotForTopic")
+	assert.Equal(t, "WARN", mismatchRecord["level"])
+	assert.Equal(t, "topic_mismatch", mismatchRecord["failure_kind"])
+	assert.Equal(t, apnsReasonDeviceTokenNotForTopic, mismatchRecord["reason"])
+	assert.Equal(t, model.PushPlatformMacOS, mismatchRecord["platform"])
+	assert.Equal(t, "com.cafecito.observe.mac", mismatchRecord["topic"])
+	assert.Contains(t, mismatchRecord["msg"], "topic mismatch")
+
+	require.NotNil(t, staleRecord, "expected structured log for BadDeviceToken")
+	assert.Equal(t, "INFO", staleRecord["level"])
+	assert.Equal(t, "stale_token", staleRecord["failure_kind"])
+	assert.Equal(t, apnsReasonBadDeviceToken, staleRecord["reason"])
+	assert.Equal(t, model.PushPlatformIOS, staleRecord["platform"])
+	assert.Equal(t, "com.cafecito.observe", staleRecord["topic"])
+	assert.Contains(t, staleRecord["msg"], "stale device push token")
+
+	// Never leak raw push tokens or private keys into logs.
+	rawLogs := logBuffer.String()
+	assert.NotContains(t, rawLogs, "mac-topic-mismatch")
+	assert.NotContains(t, rawLogs, "ios-stale-bad-token")
+	assert.NotContains(t, rawLogs, "BEGIN PRIVATE KEY")
+}
+
+func TestAPNsNotifierPreUpgradeMetaDBDeliversLegacyRowToIOSTopic(t *testing.T) {
+	t.Parallel()
+
+	_, pemText := generateTestAPNsKeyPair(t)
+	apnsServer, requests, reqMu := newTestHTTP2APNsServer(t, model.PushEnvironmentProduction, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	dataDir := t.TempDir()
+	metaPath := filepath.Join(dataDir, "meta.db")
+	legacyDB, err := sql.Open("sqlite", "file:"+filepath.ToSlash(metaPath))
+	require.NoError(t, err)
+	_, err = legacyDB.Exec(`
+CREATE TABLE devices (
+    id               TEXT PRIMARY KEY,
+    display_name     TEXT NOT NULL,
+    token_hash       TEXT NOT NULL UNIQUE,
+    grants           TEXT NOT NULL DEFAULT '[]',
+    created_at       INTEGER NOT NULL,
+    last_seen_at     INTEGER,
+    revoked_at       INTEGER,
+    push_token       TEXT,
+    push_environment TEXT
+);`)
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte("obs_dev_legacy_delivery_token"))
+	_, err = legacyDB.Exec(`
+		INSERT INTO devices (id, display_name, token_hash, grants, created_at, push_token, push_environment)
+		VALUES ('dev_legacy_1', 'Legacy Phone', ?, '["query","alert-push"]', 1700000000000000000, 'legacy-ios-tok', 'production')
+	`, hex.EncodeToString(sum[:]))
+	require.NoError(t, err)
+	require.NoError(t, legacyDB.Close())
+
+	store, err := storage.Open(config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       14,
+		MaxSeriesPerProject: 100,
+		FlushInterval:       25 * time.Millisecond,
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server", PublicKeys: []string{"pk1"}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	notifier, err := NewAPNsNotifier(config.NotifierConfig{
+		Type:               "apns",
+		KeyID:              "KEYID12345",
+		TeamID:             "TEAMID6789",
+		BundleID:           "com.cafecito.observe",
+		Topics:             map[string]string{config.PushPlatformMacOS: "com.cafecito.observe.mac"},
+		SigningKey:         pemText,
+		ProductionEndpoint: apnsServer.URL,
+	},
+		WithAPNsStore(store),
+		WithAPNsHTTPClient(apnsServer.Client()),
+	)
+	require.NoError(t, err)
+
+	require.NoError(t, notifier.Notify(context.Background(), Notification{
+		RuleID:     "legacy-upgrade-rule",
+		Severity:   "critical",
+		Transition: TransitionFiring,
+	}))
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, notifier.Close(closeCtx))
+
+	reqMu.Lock()
+	got := slices.Clone(*requests)
+	reqMu.Unlock()
+	require.Len(t, got, 1)
+	assert.Equal(t, "/3/device/legacy-ios-tok", got[0].Path)
+	assert.Equal(t, "com.cafecito.observe", got[0].Topic)
 }

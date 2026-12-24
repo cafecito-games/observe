@@ -99,6 +99,62 @@ alerts:
 > `default` with `default: true`. Defining both `alerts.notifier` and `alerts.notifiers.default` is
 > a fail-closed config error.
 
+#### Apple Push Notification service (APNs) destinations
+
+An `apns` notifier delivers alerts to enrolled Apple devices over HTTP/2 using an Apple `.p8`
+ECDSA P-256 signing key (`signing_key_env` or `signing_key_file`). Because the iOS/iPadOS app and
+native macOS app have distinct APNs topics (bundle IDs), configure `topics` keyed by platform
+(`ios`, `macos`) so Observe resolves the `apns-topic` header server-side from each device's stored
+platform:
+
+<!-- example-apns-operator-config:start -->
+```yaml
+server:
+  ingest_addr: ":8080"
+  query_addr: "127.0.0.1:8081"
+  query_token_env: OBSERVE_QUERY_TOKEN
+  admin_token_env: OBSERVE_ADMIN_TOKEN
+
+storage:
+  data_dir: /var/lib/observe
+
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+
+alerts:
+  eval_interval: 15s
+  notifiers:
+    game-alerts:
+      type: vox
+      mode: webhook
+      webhook_url_env: DISCORD_GAME_ALERTS_WEBHOOK
+      default: true
+    apple-push:
+      type: apns
+      key_id: ABC123DEF0
+      team_id: TEAM987654
+      topics:
+        ios: com.cafecito.observe
+        macos: com.cafecito.observe.mac
+      signing_key_env: APNS_SIGNING_KEY
+```
+<!-- example-apns-operator-config:end -->
+
+- **Per-device topic routing:** Clients declare their `platform` (`ios` or `macos`) when calling
+  `POST /v1/devices/push`; the client never asserts its own APNs topic. Observe resolves `apns-topic`
+  server-side for each device row.
+- **Backwards compatibility:** Existing single-bundle configs that set `bundle_id` (or its alias
+  `topic`) continue to work unchanged as the `ios` topic, and pre-upgrade device rows with no stored
+  platform resolve to `ios`. You can also keep `bundle_id` for `ios` and add `topics.macos` alongside
+  it; setting `bundle_id`/`topic` and `topics.ios` to different values fails closed at startup.
+- **Fail-closed registration and error isolation:** Registering a push token for an unsupported
+  platform (`400`) or a platform with no configured APNs topic (`422`) is rejected with a
+  `body.platform` field path error and never falls back to another platform's topic. If APNs returns
+  `DeviceTokenNotForTopic` or `BadDeviceToken`, Observe clears only the failing device's token and
+  logs topic mismatches distinctly (`WARN`, `failure_kind=topic_mismatch`) from stale tokens.
+
 ### 2. Enable the write path (`server.admin_token_env`)
 
 Rule-set writes (`PUT /v1/alerts/rulesets/{name}` and `DELETE /v1/alerts/rulesets/{name}`) require a
@@ -276,7 +332,10 @@ repository as `alerts.yaml`. It includes one rule of each of Observe's four rule
 #   observe alerts submit --file alerts.yaml --dry-run
 #   observe alerts submit --file alerts.yaml
 #
-# Full documentation: docs/alerts.md
+# Destinations named in `notify:` are declared by the server operator under
+# `alerts.notifiers` in observe.yaml (Discord `vox` webhooks/bots or Apple APNs
+# push notifiers with per-platform `topics` for multiple bundle IDs such as
+# `ios` and `macos`). Full documentation: docs/alerts.md
 
 ruleset: game-server           # required; ^[a-z0-9][a-z0-9_-]{0,63}$
 project: game-server           # default project for rules that omit `project`

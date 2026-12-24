@@ -87,7 +87,7 @@ func TestListDevicesEmptyAndSanitizedFields(t *testing.T) {
 	assert.Contains(t, emptyRec.Body.String(), `"devices":[]`)
 
 	first := enrollDeviceWithGrants(t, store, "On-Call iPhone", model.DefaultDeviceGrants())
-	require.NoError(t, store.SetDevicePushToken(ctx, first.Device.ID, "secret-apns-push-token-111", model.PushEnvironmentProduction))
+	require.NoError(t, store.SetDevicePushToken(ctx, first.Device.ID, "secret-apns-push-token-111", model.PushEnvironmentProduction, model.PushPlatformIOS))
 	require.NoError(t, store.TouchDevice(ctx, first.Device.ID))
 
 	second := enrollDeviceWithGrants(t, store, "Retired iPad", []string{model.DeviceGrantQuery})
@@ -104,6 +104,7 @@ func TestListDevicesEmptyAndSanitizedFields(t *testing.T) {
 	assert.NotContains(t, rawBody, "token_hash")
 	assert.NotContains(t, rawBody, "push_token")
 	assert.NotContains(t, rawBody, "push_environment")
+	assert.NotContains(t, rawBody, "push_platform")
 
 	var rawEnvelope struct {
 		Devices []map[string]any `json:"devices"`
@@ -115,6 +116,7 @@ func TestListDevicesEmptyAndSanitizedFields(t *testing.T) {
 		assert.NotContains(t, item, "token_hash")
 		assert.NotContains(t, item, "push_token")
 		assert.NotContains(t, item, "push_environment")
+		assert.NotContains(t, item, "push_platform")
 	}
 
 	var decoded struct {
@@ -167,7 +169,7 @@ func TestRevokeDeviceIdempotencyValidationAndPushRoutePrecedence(t *testing.T) {
 
 	target := enrollDeviceWithGrants(t, store, "Revoke Target", model.DefaultDeviceGrants())
 	pushDevice := enrollDeviceWithGrants(t, store, "Push Device", model.DefaultDeviceGrants())
-	require.NoError(t, store.SetDevicePushToken(ctx, pushDevice.Device.ID, "apns-keep-push", model.PushEnvironmentSandbox))
+	require.NoError(t, store.SetDevicePushToken(ctx, pushDevice.Device.ID, "apns-keep-push", model.PushEnvironmentSandbox, model.PushPlatformIOS))
 
 	firstRevoke := doJSONRequest(t, handler, http.MethodDelete, "/v1/devices/"+target.Device.ID, "secret-admin-token", nil)
 	require.Equal(t, http.StatusOK, firstRevoke.Code, firstRevoke.Body.String())

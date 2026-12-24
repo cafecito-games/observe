@@ -143,7 +143,7 @@ func alertRulesEqual(left, right config.AlertRuleEntry) bool {
 func configuredNotifiers(cfg config.AlertsConfig) map[string]config.NotifierConfig {
 	result := make(map[string]config.NotifierConfig, len(cfg.Notifiers)+1)
 	maps.Copy(result, cfg.Notifiers)
-	if cfg.Notifier != (config.NotifierConfig{}) {
+	if !cfg.Notifier.IsZero() {
 		if _, exists := result[config.DefaultNotifierName]; !exists {
 			singular := cfg.Notifier
 			singular.Default = true

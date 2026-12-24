@@ -749,6 +749,7 @@ type Device struct {
 	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
 	PushToken       string     `json:"push_token,omitempty"`
 	PushEnvironment string     `json:"push_environment,omitempty"`
+	PushPlatform    string     `json:"push_platform,omitempty"`
 }
 
 // ClaimedDevice is returned once when a single-use enrollment code is atomically redeemed.
@@ -763,6 +764,11 @@ const (
 	// PushEnvironmentProduction identifies Apple's production APNs environment.
 	PushEnvironmentProduction = "production"
 
+	// PushPlatformIOS identifies Apple's iOS and iPadOS APNs platform.
+	PushPlatformIOS = "ios"
+	// PushPlatformMacOS identifies Apple's native macOS APNs platform.
+	PushPlatformMacOS = "macos"
+
 	// MaxPushTokenLength bounds accepted APNs push token strings.
 	MaxPushTokenLength = 4096
 )
@@ -772,10 +778,16 @@ func IsValidPushEnvironment(environment string) bool {
 	return environment == PushEnvironmentSandbox || environment == PushEnvironmentProduction
 }
 
+// IsValidPushPlatform reports whether platform is a supported APNs client platform.
+func IsValidPushPlatform(platform string) bool {
+	return platform == PushPlatformIOS || platform == PushPlatformMacOS
+}
+
 // DevicePushRequest registers, updates, or clears an enrolled device's APNs push token.
 type DevicePushRequest struct {
 	PushToken   string `json:"push_token"`
 	Environment string `json:"environment,omitempty"`
+	Platform    string `json:"platform,omitempty"`
 }
 
 // DevicePushResponse confirms an enrolled device's updated APNs push registration state.
@@ -783,6 +795,7 @@ type DevicePushResponse struct {
 	DeviceID    string `json:"device_id"`
 	Registered  bool   `json:"registered"`
 	Environment string `json:"environment,omitempty"`
+	Platform    string `json:"platform,omitempty"`
 }
 
 // QueryBackend defines the read and triage interface implemented by Client.

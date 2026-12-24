@@ -31,7 +31,7 @@ func (q *Queries) ClaimCode(ctx context.Context, arg ClaimCodeParams) (sql.Resul
 
 const ClearDevicePushToken = `-- name: ClearDevicePushToken :execresult
 UPDATE devices
-SET push_token = NULL, push_environment = NULL
+SET push_token = NULL, push_environment = NULL, push_platform = NULL
 WHERE id = ?
 `
 
@@ -41,18 +41,27 @@ func (q *Queries) ClearDevicePushToken(ctx context.Context, id string) (sql.Resu
 
 const ClearDevicePushTokenIfMatch = `-- name: ClearDevicePushTokenIfMatch :execresult
 UPDATE devices
-SET push_token = NULL, push_environment = NULL
-WHERE id = ? AND push_token = ? AND push_environment = ?
+SET push_token = NULL, push_environment = NULL, push_platform = NULL
+WHERE id = ?
+    AND push_token = ?
+    AND push_environment = ?
+    AND COALESCE(push_platform, '') = ?4
 `
 
 type ClearDevicePushTokenIfMatchParams struct {
 	ID              string
 	PushToken       sql.NullString
 	PushEnvironment sql.NullString
+	PushPlatform    sql.NullString
 }
 
 func (q *Queries) ClearDevicePushTokenIfMatch(ctx context.Context, arg ClearDevicePushTokenIfMatchParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, ClearDevicePushTokenIfMatch, arg.ID, arg.PushToken, arg.PushEnvironment)
+	return q.db.ExecContext(ctx, ClearDevicePushTokenIfMatch,
+		arg.ID,
+		arg.PushToken,
+		arg.PushEnvironment,
+		arg.PushPlatform,
+	)
 }
 
 const CodeGrants = `-- name: CodeGrants :one
@@ -117,10 +126,10 @@ func (q *Queries) CreateCode(ctx context.Context, arg CreateCodeParams) (sql.Res
 const CreateDevice = `-- name: CreateDevice :execresult
 INSERT INTO devices (
     id, display_name, token_hash, grants,
-    created_at, last_seen_at, revoked_at, push_token, push_environment
+    created_at, last_seen_at, revoked_at, push_token, push_environment, push_platform
 ) VALUES (
     ?1, ?2, ?3, ?4,
-    ?5, NULL, NULL, NULL, NULL
+    ?5, NULL, NULL, NULL, NULL, NULL
 )
 `
 
@@ -143,7 +152,7 @@ func (q *Queries) CreateDevice(ctx context.Context, arg CreateDeviceParams) (sql
 }
 
 const ListActivePushTargets = `-- name: ListActivePushTargets :many
-SELECT id, push_token, push_environment
+SELECT id, push_token, push_environment, push_platform
 FROM devices
 WHERE revoked_at IS NULL
     AND push_token IS NOT NULL
@@ -161,6 +170,7 @@ type ListActivePushTargetsRow struct {
 	ID              string
 	PushToken       sql.NullString
 	PushEnvironment sql.NullString
+	PushPlatform    sql.NullString
 }
 
 func (q *Queries) ListActivePushTargets(ctx context.Context, arg ListActivePushTargetsParams) ([]ListActivePushTargetsRow, error) {
@@ -172,7 +182,12 @@ func (q *Queries) ListActivePushTargets(ctx context.Context, arg ListActivePushT
 	var items []ListActivePushTargetsRow
 	for rows.Next() {
 		var i ListActivePushTargetsRow
-		if err := rows.Scan(&i.ID, &i.PushToken, &i.PushEnvironment); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.PushToken,
+			&i.PushEnvironment,
+			&i.PushPlatform,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -187,7 +202,7 @@ func (q *Queries) ListActivePushTargets(ctx context.Context, arg ListActivePushT
 }
 
 const ListDevices = `-- name: ListDevices :many
-SELECT id, display_name, grants, created_at, last_seen_at, revoked_at, push_token, push_environment
+SELECT id, display_name, grants, created_at, last_seen_at, revoked_at, push_token, push_environment, push_platform
 FROM devices
 ORDER BY created_at DESC, id ASC
 `
@@ -201,6 +216,7 @@ type ListDevicesRow struct {
 	RevokedAt       sql.NullInt64
 	PushToken       sql.NullString
 	PushEnvironment sql.NullString
+	PushPlatform    sql.NullString
 }
 
 func (q *Queries) ListDevices(ctx context.Context) ([]ListDevicesRow, error) {
@@ -221,6 +237,7 @@ func (q *Queries) ListDevices(ctx context.Context) ([]ListDevicesRow, error) {
 			&i.RevokedAt,
 			&i.PushToken,
 			&i.PushEnvironment,
+			&i.PushPlatform,
 		); err != nil {
 			return nil, err
 		}
@@ -236,7 +253,7 @@ func (q *Queries) ListDevices(ctx context.Context) ([]ListDevicesRow, error) {
 }
 
 const LookupDeviceByToken = `-- name: LookupDeviceByToken :one
-SELECT id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment
+SELECT id, display_name, token_hash, grants, created_at, last_seen_at, revoked_at, push_token, push_environment, push_platform
 FROM devices
 WHERE token_hash = ? AND revoked_at IS NULL
 LIMIT 1
@@ -255,6 +272,7 @@ func (q *Queries) LookupDeviceByToken(ctx context.Context, tokenHash string) (De
 		&i.RevokedAt,
 		&i.PushToken,
 		&i.PushEnvironment,
+		&i.PushPlatform,
 	)
 	return i, err
 }
@@ -285,18 +303,24 @@ func (q *Queries) RevokeDevice(ctx context.Context, arg RevokeDeviceParams) (sql
 
 const SetDevicePushToken = `-- name: SetDevicePushToken :execresult
 UPDATE devices
-SET push_token = ?, push_environment = ?
+SET push_token = ?, push_environment = ?, push_platform = ?
 WHERE id = ? AND revoked_at IS NULL
 `
 
 type SetDevicePushTokenParams struct {
 	PushToken       sql.NullString
 	PushEnvironment sql.NullString
+	PushPlatform    sql.NullString
 	ID              string
 }
 
 func (q *Queries) SetDevicePushToken(ctx context.Context, arg SetDevicePushTokenParams) (sql.Result, error) {
-	return q.db.ExecContext(ctx, SetDevicePushToken, arg.PushToken, arg.PushEnvironment, arg.ID)
+	return q.db.ExecContext(ctx, SetDevicePushToken,
+		arg.PushToken,
+		arg.PushEnvironment,
+		arg.PushPlatform,
+		arg.ID,
+	)
 }
 
 const TouchDevice = `-- name: TouchDevice :execresult

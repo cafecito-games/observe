@@ -62,6 +62,9 @@ var (
 
 	// ErrInvalidPushEnvironment is returned when an APNs push environment is not sandbox or production.
 	ErrInvalidPushEnvironment = errors.New("push environment must be sandbox or production")
+
+	// ErrInvalidPushPlatform is returned when an APNs push platform is not ios or macos.
+	ErrInvalidPushPlatform = errors.New("push platform must be ios or macos")
 )
 
 // CreateCode mints a cryptographically random single-use enrollment code with the given TTL,
@@ -220,7 +223,17 @@ func (s *Store) ListDevices(ctx context.Context) ([]model.Device, error) {
 	}
 	devices := make([]model.Device, 0, len(rows))
 	for _, row := range rows {
-		device, err := buildDeviceFromColumns(row.ID, row.DisplayName, row.Grants, row.CreatedAt, row.LastSeenAt, row.RevokedAt, row.PushToken, row.PushEnvironment)
+		device, err := buildDeviceFromColumns(
+			row.ID,
+			row.DisplayName,
+			row.Grants,
+			row.CreatedAt,
+			row.LastSeenAt,
+			row.RevokedAt,
+			row.PushToken,
+			row.PushEnvironment,
+			row.PushPlatform,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -320,12 +333,22 @@ func (s *Store) LookupDeviceByToken(ctx context.Context, token string) (model.De
 		return model.Device{}, ErrDeviceNotFound
 	}
 
-	return buildDeviceFromColumns(row.ID, row.DisplayName, row.Grants, row.CreatedAt, row.LastSeenAt, row.RevokedAt, row.PushToken, row.PushEnvironment)
+	return buildDeviceFromColumns(
+		row.ID,
+		row.DisplayName,
+		row.Grants,
+		row.CreatedAt,
+		row.LastSeenAt,
+		row.RevokedAt,
+		row.PushToken,
+		row.PushEnvironment,
+		row.PushPlatform,
+	)
 }
 
-// SetDevicePushToken registers or updates the APNs push token and environment for an active
-// (non-revoked) device in meta.db.
-func (s *Store) SetDevicePushToken(ctx context.Context, deviceID, pushToken, environment string) error {
+// SetDevicePushToken registers or updates the APNs push token, environment, and platform
+// for an active (non-revoked) device in meta.db.
+func (s *Store) SetDevicePushToken(ctx context.Context, deviceID, pushToken, environment, platform string) error {
 	if s.readOnly || s.metaWriteDB == nil {
 		return ErrReadOnly
 	}
@@ -338,6 +361,12 @@ func (s *Store) SetDevicePushToken(ctx context.Context, deviceID, pushToken, env
 	if !model.IsValidPushEnvironment(environment) {
 		return ErrInvalidPushEnvironment
 	}
+	if strings.TrimSpace(platform) == "" {
+		return fmt.Errorf("%w: platform is required", ErrInvalidPushPlatform)
+	}
+	if !model.IsValidPushPlatform(platform) {
+		return ErrInvalidPushPlatform
+	}
 	trimmedID := strings.TrimSpace(deviceID)
 	if trimmedID == "" {
 		return ErrDeviceNotFound
@@ -349,6 +378,7 @@ func (s *Store) SetDevicePushToken(ctx context.Context, deviceID, pushToken, env
 	result, err := metadb.New(s.metaWriteDB).SetDevicePushToken(ctx, metadb.SetDevicePushTokenParams{
 		PushToken:       sql.NullString{String: pushToken, Valid: true},
 		PushEnvironment: sql.NullString{String: environment, Valid: true},
+		PushPlatform:    sql.NullString{String: platform, Valid: true},
 		ID:              trimmedID,
 	})
 	if err != nil {
@@ -364,7 +394,7 @@ func (s *Store) SetDevicePushToken(ctx context.Context, deviceID, pushToken, env
 	return nil
 }
 
-// ClearDevicePushToken clears a device's APNs push token and environment in meta.db.
+// ClearDevicePushToken clears a device's APNs push token, environment, and platform in meta.db.
 // Clearing is idempotent and applies to revoked devices as well so APNs feedback handlers
 // can purge unregistered tokens even after concurrent revocation.
 func (s *Store) ClearDevicePushToken(ctx context.Context, deviceID string) error {
@@ -393,15 +423,19 @@ func (s *Store) ClearDevicePushToken(ctx context.Context, deviceID string) error
 	return nil
 }
 
-// ClearDevicePushTokenIfMatch atomically clears a device's APNs push token and environment
-// in meta.db only when both match the currently stored values, preventing stale APNs
-// feedback responses from deleting a newer concurrently registered token.
-func (s *Store) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error {
+// ClearDevicePushTokenIfMatch atomically clears a device's APNs push token, environment, and
+// platform in meta.db only when all three match the currently stored values, preventing stale
+// APNs feedback responses from deleting a newer concurrently registered token or platform.
+// An empty platform matches pre-upgrade rows where push_platform is NULL or empty.
+func (s *Store) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment, platform string) error {
 	if s.readOnly || s.metaWriteDB == nil {
 		return ErrReadOnly
 	}
 	trimmedID := strings.TrimSpace(deviceID)
 	if trimmedID == "" || pushToken == "" || !model.IsValidPushEnvironment(environment) {
+		return nil
+	}
+	if platform != "" && !model.IsValidPushPlatform(platform) {
 		return nil
 	}
 
@@ -412,6 +446,7 @@ func (s *Store) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushT
 		ID:              trimmedID,
 		PushToken:       sql.NullString{String: pushToken, Valid: true},
 		PushEnvironment: sql.NullString{String: environment, Valid: true},
+		PushPlatform:    sql.NullString{String: platform, Valid: true},
 	}); err != nil {
 		return fmt.Errorf("clear matching device %q push token: %w", trimmedID, err)
 	}
@@ -419,7 +454,8 @@ func (s *Store) ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushT
 }
 
 // ListActivePushTargets returns all active (non-revoked) devices with a registered APNs push
-// token and valid environment, ordered newest-first.
+// token and valid environment, ordered newest-first. Pre-upgrade rows with NULL push_platform
+// are returned with PushPlatform == "" so APNs delivery resolves them to the iOS default topic.
 func (s *Store) ListActivePushTargets(ctx context.Context) ([]model.PushTarget, error) {
 	if s.archiveMode || s.metaReadDB == nil {
 		return []model.PushTarget{}, nil
@@ -438,9 +474,15 @@ func (s *Store) ListActivePushTargets(ctx context.Context) ([]model.PushTarget, 
 			DeviceID:        row.ID,
 			PushToken:       row.PushToken.String,
 			PushEnvironment: row.PushEnvironment.String,
+			PushPlatform:    row.PushPlatform.String,
 		})
 	}
 	return targets, nil
+}
+
+// ValidatePushTokenInput validates the wire format and length of an APNs device push token.
+func ValidatePushTokenInput(pushToken string) error {
+	return validatePushToken(pushToken)
 }
 
 func validatePushToken(pushToken string) error {
@@ -590,6 +632,7 @@ func buildDeviceFromColumns(
 	revokedAtNano sql.NullInt64,
 	pushToken sql.NullString,
 	pushEnvironment sql.NullString,
+	pushPlatform sql.NullString,
 ) (model.Device, error) {
 	grants, err := unmarshalEnrollGrants(grantsJSON)
 	if err != nil {
@@ -602,6 +645,7 @@ func buildDeviceFromColumns(
 		CreatedAt:       time.Unix(0, createdAtNano).UTC(),
 		PushToken:       pushToken.String,
 		PushEnvironment: pushEnvironment.String,
+		PushPlatform:    pushPlatform.String,
 	}
 	if lastSeenNano.Valid {
 		lastSeen := time.Unix(0, lastSeenNano.Int64).UTC()

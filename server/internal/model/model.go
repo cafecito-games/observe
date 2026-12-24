@@ -752,6 +752,7 @@ type Device struct {
 	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
 	PushToken       string     `json:"push_token,omitempty"`
 	PushEnvironment string     `json:"push_environment,omitempty"`
+	PushPlatform    string     `json:"push_platform,omitempty"`
 }
 
 // ClaimedDevice is returned once when a single-use enrollment code is atomically redeemed.
@@ -766,6 +767,11 @@ const (
 	// PushEnvironmentProduction identifies Apple's production APNs environment.
 	PushEnvironmentProduction = "production"
 
+	// PushPlatformIOS identifies Apple's iOS and iPadOS APNs platform.
+	PushPlatformIOS = config.PushPlatformIOS
+	// PushPlatformMacOS identifies Apple's native macOS APNs platform.
+	PushPlatformMacOS = config.PushPlatformMacOS
+
 	// MaxPushTokenLength bounds accepted APNs push token strings.
 	MaxPushTokenLength = 4096
 )
@@ -775,10 +781,16 @@ func IsValidPushEnvironment(environment string) bool {
 	return environment == PushEnvironmentSandbox || environment == PushEnvironmentProduction
 }
 
+// IsValidPushPlatform reports whether platform is a supported APNs client platform.
+func IsValidPushPlatform(platform string) bool {
+	return config.IsValidPushPlatform(platform)
+}
+
 // DevicePushRequest registers, updates, or clears an enrolled device's APNs push token.
 type DevicePushRequest struct {
 	PushToken   string `json:"push_token"`
 	Environment string `json:"environment,omitempty" enum:"sandbox,production"`
+	Platform    string `json:"platform,omitempty" enum:"ios,macos"`
 }
 
 // DevicePushResponse confirms an enrolled device's updated APNs push registration state.
@@ -786,6 +798,7 @@ type DevicePushResponse struct {
 	DeviceID    string `json:"device_id"`
 	Registered  bool   `json:"registered"`
 	Environment string `json:"environment,omitempty" enum:"sandbox,production"`
+	Platform    string `json:"platform,omitempty" enum:"ios,macos"`
 }
 
 // PushTarget identifies an active enrolled device eligible to receive APNs push notifications.
@@ -793,6 +806,7 @@ type PushTarget struct {
 	DeviceID        string `json:"device_id"`
 	PushToken       string `json:"push_token"`
 	PushEnvironment string `json:"push_environment"`
+	PushPlatform    string `json:"push_platform,omitempty"`
 }
 
 // EnrollStore manages single-use device enrollment codes and enrolled device tokens in meta.db.
@@ -803,9 +817,9 @@ type EnrollStore interface {
 	RevokeDevice(ctx context.Context, deviceID string) error
 	TouchDevice(ctx context.Context, deviceID string) error
 	LookupDeviceByToken(ctx context.Context, token string) (Device, error)
-	SetDevicePushToken(ctx context.Context, deviceID, pushToken, environment string) error
+	SetDevicePushToken(ctx context.Context, deviceID, pushToken, environment, platform string) error
 	ClearDevicePushToken(ctx context.Context, deviceID string) error
-	ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error
+	ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment, platform string) error
 	ListActivePushTargets(ctx context.Context) ([]PushTarget, error)
 	PruneExpiredCodes(ctx context.Context) (int64, error)
 }
