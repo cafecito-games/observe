@@ -362,6 +362,12 @@ jobs:
         if: needs.changes.outputs.go == 'true'
         run: task lint:shell
 
+      - name: Check ObserveKit UI-framework-free invariant
+        if: needs.changes.outputs.go == 'true'
+        run: |
+          task check:observekit-imports
+          task test:observekit-imports
+
       - uses: actions/cache/save@v6
         if: always() && needs.changes.outputs.go == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -613,6 +619,9 @@ jobs:
           path: app/.build/DerivedData/SourcePackages
           key: app-spm-${{ runner.os }}-${{ hashFiles('app/Package.swift', 'app/Package.resolved') }}
           restore-keys: app-spm-${{ runner.os }}-
+
+      - name: Check ObserveKit UI-framework-free invariant
+        run: task check:observekit-imports
 
       - name: Swift format check
         run: task app:format:check
