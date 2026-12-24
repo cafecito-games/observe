@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+import CoreText
 import Foundation
 import ObserveKit
 import SwiftUI
@@ -121,20 +122,35 @@ public enum ObserveBoxPlotGeometry: Sendable {
         return upper <= lower
     }
 
+    /// Returns `true` when both the declared value domain and every finite group minimum are non-negative.
+    public static func isNonNegative(_ model: ObserveBoxPlotModel) -> Bool {
+        let lower = model.valueDomain.lowerBound
+        guard lower.isFinite, lower >= 0 else {
+            return false
+        }
+        return model.groups.allSatisfy { group in
+            group.minValue.isFinite && group.minValue >= 0
+        }
+    }
+
     /// Resolves the plotted X-axis domain with symmetrical padding so whiskers, end-caps, and
-    /// collapsed boxes at `lower` or `upper` are never clipped by the plot area.
+    /// collapsed boxes at `lower` or `upper` are never clipped by the plot area. When all plotted
+    /// values are non-negative (`min >= 0`), the padded lower bound clamps cleanly at `0`.
     public static func xDomain(for model: ObserveBoxPlotModel) -> ClosedRange<Double> {
         let lower = model.valueDomain.lowerBound
         let upper = model.valueDomain.upperBound
         guard lower.isFinite, upper.isFinite else {
             return 0...1
         }
+        let clampToZero = isNonNegative(model)
         if upper <= lower {
             let halfSpan = degenerateHalfSpan(around: lower)
-            return (lower - halfSpan)...(lower + halfSpan)
+            let paddedLower = clampToZero ? max(0, lower - halfSpan) : (lower - halfSpan)
+            return paddedLower...(lower + halfSpan)
         }
         let padding = (upper - lower) * domainPaddingFraction
-        return (lower - padding)...(upper + padding)
+        let paddedLower = clampToZero ? max(0, lower - padding) : (lower - padding)
+        return paddedLower...(upper + padding)
     }
 
     /// Generates clean, non-crowded X-axis tick positions across `xDomain(for:)`.
@@ -208,6 +224,78 @@ public enum ObserveBoxPlotGeometry: Sendable {
             maxWidth: labelMaxWidth
         )
         return labelHeight + groupLabelStackSpacing + captionHeight
+    }
+
+    /// Measures the exact leading label column width required to display every group label and
+    /// sample-count caption without clipping or unexpected re-wrapping, capped at `labelMaxWidth`.
+    public static func labelColumnWidth(
+        for groups: [ObserveBoxPlotGroup],
+        labelMaxWidth: CGFloat,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> CGFloat {
+        guard !groups.isEmpty else {
+            return 0
+        }
+        let maxConstraint = max(labelMaxWidth, 1)
+        let labelFont = ObserveFontResolver.monospaced(
+            ObserveBoxPlotTypography.labelStyle,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        let captionFont = ObserveFontResolver.semibold(
+            ObserveBoxPlotTypography.countStyle,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        let singleLabelLineHeight = ObserveFontResolver.lineHeight(labelFont)
+        let singleCaptionLineHeight = ObserveFontResolver.lineHeight(captionFont)
+        var widest: CGFloat = 0
+        for group in groups {
+            let labelHeight = ObserveFontResolver.measuredHeight(
+                of: group.label,
+                font: labelFont,
+                maxWidth: maxConstraint
+            )
+            let caption = sampleCountCaption(for: group)
+            let captionHeight = ObserveFontResolver.measuredHeight(
+                of: caption,
+                font: captionFont,
+                maxWidth: maxConstraint
+            )
+            // If any label or caption wraps under `labelMaxWidth`, match `labelMaxWidth` exactly so
+            // SwiftUI wrapping stays in lockstep with `measuredGroupLabelStackHeight`.
+            if labelHeight > singleLabelLineHeight * 1.5 || captionHeight > singleCaptionLineHeight * 1.5 {
+                return maxConstraint
+            }
+            let labelWidth = measuredTextWidth(of: group.label, font: labelFont, maxWidth: maxConstraint)
+            let captionWidth = measuredTextWidth(of: caption, font: captionFont, maxWidth: maxConstraint)
+            widest = max(widest, labelWidth, captionWidth)
+        }
+        // Add a 4 pt rounding buffer so single-line SwiftUI text never wraps an edge-fitting line.
+        return min(maxConstraint, ceil(widest) + 4)
+    }
+
+    private static func measuredTextWidth(
+        of text: String,
+        font: ObservePlatformFont,
+        maxWidth: CGFloat
+    ) -> CGFloat {
+        guard !text.isEmpty else {
+            return 0
+        }
+        let ctFont: CTFont = font
+        let attributes = [kCTFontAttributeName: ctFont] as CFDictionary
+        guard let attributed = CFAttributedStringCreate(nil, text as CFString, attributes) else {
+            return maxWidth
+        }
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+        let constraint = CGSize(width: maxWidth, height: .greatestFiniteMagnitude)
+        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter,
+            CFRange(location: 0, length: 0),
+            nil,
+            constraint,
+            nil
+        )
+        return min(maxWidth, ceil(suggested.width))
     }
 
     /// Resolves vertical padding added around the measured label stack for one group row.

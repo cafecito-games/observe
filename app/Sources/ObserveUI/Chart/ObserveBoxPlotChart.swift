@@ -24,8 +24,6 @@ public struct ObserveBoxPlotChart: View {
     public let accessibilityTitle: String
     public let chartHeight: CGFloat?
 
-    private let groupLookup: [String: ObserveBoxPlotGroup]
-
     public init(
         model: ObserveBoxPlotModel,
         showAxes: Bool = true,
@@ -40,10 +38,6 @@ public struct ObserveBoxPlotChart: View {
         self.isCompactWidth = isCompactWidth
         self.accessibilityTitle = accessibilityTitle
         self.chartHeight = height
-        self.groupLookup = Dictionary(
-            model.groups.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
     }
 
     public var resolvedXDomain: ClosedRange<Double> {
@@ -83,6 +77,7 @@ public struct ObserveBoxPlotChart: View {
     ) -> some View {
         let xDomain = resolvedXDomain
         let groupOrder = model.groups.map(\.id)
+        let labelColumnWidth = resolvedLabelColumnWidth
 
         return Chart {
             ForEach(Array(model.groups.enumerated()), id: \.element.id) { index, group in
@@ -93,15 +88,18 @@ public struct ObserveBoxPlotChart: View {
         .chartYScale(domain: groupOrder)
         .chartLegend(.hidden)
         .chartXAxis(showAxes ? .visible : .hidden)
-        .chartYAxis(.visible)
+        .chartYAxis(.hidden)
         .chartXAxis { xAxisContent(ticks: xTicks) }
-        .chartYAxis { yAxisContent(groupOrder: groupOrder) }
         .chartPlotStyle { plotArea in
             plotArea.clipped()
         }
         .chartOverlay { proxy in
-            boxBorderOverlay(proxy: proxy, xDomain: xDomain)
+            boxBorderAndMedianOverlay(proxy: proxy, xDomain: xDomain)
         }
+        .chartOverlay { proxy in
+            leadingGroupLabelsOverlay(proxy: proxy, labelColumnWidth: labelColumnWidth)
+        }
+        .padding(.leading, labelColumnWidth > 0 ? labelColumnWidth + ObserveSpacing.sm : 0)
         .frame(height: resolvedChartHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
@@ -168,6 +166,14 @@ extension ObserveBoxPlotChart {
         labelMaxWidth(for: dynamicTypeSize)
     }
 
+    private var resolvedLabelColumnWidth: CGFloat {
+        ObserveBoxPlotGeometry.labelColumnWidth(
+            for: model.groups,
+            labelMaxWidth: labelMaxWidth,
+            dynamicTypeSize: dynamicTypeSize
+        )
+    }
+
     private var resolvedChartHeight: CGFloat {
         resolvedChartHeight(for: dynamicTypeSize)
     }
@@ -181,20 +187,31 @@ extension ObserveBoxPlotChart {
         let color = group.color ?? ObserveColors.chartSeries(at: index)
         let boxBounds = ObserveBoxPlotGeometry.visualBoxBounds(for: group, in: xDomain)
 
-        RuleMark(
-            xStart: .value("Min", group.minValue),
-            xEnd: .value("Max", group.maxValue),
-            y: .value("Group", group.id)
-        )
-        .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
-        .foregroundStyle(color.opacity(0.8))
+        if group.minValue < boxBounds.lowerBound {
+            RuleMark(
+                xStart: .value("Min", group.minValue),
+                xEnd: .value("p25", boxBounds.lowerBound),
+                y: .value("Group", group.id)
+            )
+            .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .foregroundStyle(color.opacity(0.8))
 
-        if !group.isCollapsedWhisker {
             whiskerCapMark(value: group.minValue, groupID: group.id, color: color)
+        }
+
+        if group.maxValue > boxBounds.upperBound {
+            RuleMark(
+                xStart: .value("p75", boxBounds.upperBound),
+                xEnd: .value("Max", group.maxValue),
+                y: .value("Group", group.id)
+            )
+            .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .foregroundStyle(color.opacity(0.8))
+
             whiskerCapMark(value: group.maxValue, groupID: group.id, color: color)
         }
 
-        BarMark(
+        RectangleMark(
             xStart: .value("p25", boxBounds.lowerBound),
             xEnd: .value("p75", boxBounds.upperBound),
             y: .value("Group", group.id),
@@ -202,16 +219,6 @@ extension ObserveBoxPlotChart {
         )
         .foregroundStyle(color.opacity(group.isCollapsedBox ? 0.42 : 0.24))
         .cornerRadius(ObserveRadius.xs)
-
-        PointMark(
-            x: .value("Median", group.p50),
-            y: .value("Group", group.id)
-        )
-        .symbol {
-            Capsule()
-                .fill(ObserveColors.textPrimary)
-                .frame(width: 2, height: boxHeight + 2)
-        }
     }
 
     private func whiskerCapMark(value: Double, groupID: String, color: Color) -> some ChartContent {
@@ -226,12 +233,12 @@ extension ObserveBoxPlotChart {
         }
     }
 
-    private func boxBorderOverlay(proxy: ChartProxy, xDomain: ClosedRange<Double>) -> some View {
+    private func boxBorderAndMedianOverlay(proxy: ChartProxy, xDomain: ClosedRange<Double>) -> some View {
         GeometryReader { geometry in
             if let plotAnchor = proxy.plotFrame {
                 let plotFrame = geometry[plotAnchor]
                 Canvas { context, _ in
-                    context.clip(to: Path(plotFrame))
+                    context.clip(to: Path(plotFrame.insetBy(dx: -2, dy: -2)))
                     for (index, group) in model.groups.enumerated() {
                         let color = group.color ?? ObserveColors.chartSeries(at: index)
                         let bounds = ObserveBoxPlotGeometry.visualBoxBounds(for: group, in: xDomain)
@@ -241,14 +248,26 @@ extension ObserveBoxPlotChart {
                         else {
                             continue
                         }
-                        let rect = CGRect(
+                        let boxRect = CGRect(
                             x: plotFrame.minX + min(xStart, xEnd),
                             y: plotFrame.minY + yCenter - boxHeight * 0.5,
-                            width: max(abs(xEnd - xStart), 4),
+                            width: max(abs(xEnd - xStart), 1),
                             height: boxHeight
                         )
-                        let path = Path(roundedRect: rect, cornerRadius: ObserveRadius.xs)
-                        context.stroke(path, with: .color(color), lineWidth: 1.25)
+                        let boxPath = Path(roundedRect: boxRect, cornerRadius: ObserveRadius.xs)
+                        context.stroke(boxPath, with: .color(color), lineWidth: 1.25)
+
+                        if let xMedian = proxy.position(forX: group.p50) {
+                            let medianHeight = boxHeight + 2
+                            let medianRect = CGRect(
+                                x: plotFrame.minX + xMedian - 1,
+                                y: plotFrame.minY + yCenter - medianHeight * 0.5,
+                                width: 2,
+                                height: medianHeight
+                            )
+                            let medianPath = Path(roundedRect: medianRect, cornerRadius: 1)
+                            context.fill(medianPath, with: .color(ObserveColors.textPrimary))
+                        }
                     }
                 }
                 .allowsHitTesting(false)
@@ -262,7 +281,9 @@ extension ObserveBoxPlotChart {
             AxisGridLine(stroke: StrokeStyle(lineWidth: 1))
                 .foregroundStyle(Color.observeChartGrid)
             if let numericValue = value.as(Double.self) {
-                AxisValueLabel {
+                AxisValueLabel(
+                    anchor: xAxisLabelAnchor(for: value.index, count: ticks.count)
+                ) {
                     Text(ObserveDistributionHistogramGeometry.formatValueAxisTick(numericValue, unit: model.unit))
                         .font(ObserveBoxPlotTypography.labelFont)
                         .foregroundStyle(Color.observeTextMuted)
@@ -273,18 +294,41 @@ extension ObserveBoxPlotChart {
         }
     }
 
-    @AxisContentBuilder
-    private func yAxisContent(groupOrder: [String]) -> some AxisContent {
-        AxisMarks(position: .leading, values: groupOrder) { value in
-            if let groupID = value.as(String.self), let group = groupLookup[groupID] {
-                AxisValueLabel {
-                    groupAxisLabel(for: group)
+    private func xAxisLabelAnchor(for index: Int, count: Int) -> UnitPoint {
+        guard count > 1 else {
+            return .top
+        }
+        if index == 0 {
+            return .topLeading
+        }
+        if index == count - 1 {
+            return .topTrailing
+        }
+        return .top
+    }
+
+    private func leadingGroupLabelsOverlay(
+        proxy: ChartProxy,
+        labelColumnWidth: CGFloat
+    ) -> some View {
+        GeometryReader { geometry in
+            if labelColumnWidth > 0, let plotAnchor = proxy.plotFrame {
+                let plotFrame = geometry[plotAnchor]
+                let labelCenterX = plotFrame.minX - ObserveSpacing.sm - labelColumnWidth * 0.5
+                ZStack(alignment: .topLeading) {
+                    ForEach(model.groups) { group in
+                        if let yCenter = proxy.position(forY: group.id) {
+                            groupAxisLabel(for: group, width: labelColumnWidth)
+                                .position(x: labelCenterX, y: plotFrame.minY + yCenter)
+                        }
+                    }
                 }
+                .allowsHitTesting(false)
             }
         }
     }
 
-    private func groupAxisLabel(for group: ObserveBoxPlotGroup) -> some View {
+    private func groupAxisLabel(for group: ObserveBoxPlotGroup, width: CGFloat) -> some View {
         VStack(alignment: .trailing, spacing: ObserveBoxPlotGeometry.groupLabelStackSpacing) {
             Text(group.label)
                 .font(ObserveBoxPlotTypography.labelFont)
@@ -298,7 +342,7 @@ extension ObserveBoxPlotChart {
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: labelMaxWidth, alignment: .trailing)
+        .frame(width: width, alignment: .trailing)
     }
 
     private var approximationFooter: some View {
