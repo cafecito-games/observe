@@ -284,9 +284,9 @@ func TestBatchQueryMetricsDecodesCommittedContractFixtures(t *testing.T) {
 	t.Parallel()
 
 	fixturePaths := []string{
-		filepath.Join("..", "..", "..", "ios", "Sources", "ObserveTestKit", "Fixtures", "populated", "metrics_batch.json"),
-		filepath.Join("..", "..", "..", "ios", "Sources", "ObserveTestKit", "Fixtures", "populated", "metrics_batch_grouped.json"),
-		filepath.Join("..", "..", "..", "ios", "Sources", "ObserveTestKit", "Fixtures", "empty", "metrics_batch.json"),
+		filepath.Join("..", "..", "..", "app", "Sources", "ObserveTestKit", "Fixtures", "populated", "metrics_batch.json"),
+		filepath.Join("..", "..", "..", "app", "Sources", "ObserveTestKit", "Fixtures", "populated", "metrics_batch_grouped.json"),
+		filepath.Join("..", "..", "..", "app", "Sources", "ObserveTestKit", "Fixtures", "empty", "metrics_batch.json"),
 	}
 
 	for _, fixturePath := range fixturePaths {

@@ -1531,10 +1531,10 @@ external geocoding or IP lookups.
   - Regions with finite value `0` are shaded and ranked as mapped data, visually and accessibly
     distinct from missing/no-data regions.
 - **Offline boundary data & licensing:** The bundled boundary catalog
-  (`ios/Sources/ObserveUI/Resources/GeoMap/boundaries_v1.json`) is derived from **Natural Earth**
+  (`app/Sources/ObserveUI/Resources/GeoMap/boundaries_v1.json`) is derived from **Natural Earth**
   1:110m Admin 0 Countries (`world`, `europe`) and Admin 1 States & Provinces (`us_states`, with
   scaled Alaska and Hawaii inset frames), which are in the **Public Domain** (see
-  `ios/Sources/ObserveUI/Resources/GeoMap/BOUNDARY_DATA_LICENSE.md`). Rendering is 100% offline with
+  `app/Sources/ObserveUI/Resources/GeoMap/BOUNDARY_DATA_LICENSE.md`). Rendering is 100% offline with
   no MapKit tiles or network calls.
 
 ```yaml

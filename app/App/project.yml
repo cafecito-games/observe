@@ -3,7 +3,8 @@ options:
   bundleIdPrefix: games.cafecito.platform
   deploymentTarget:
     iOS: "18.0"
-  xcodeVersion: "16.0"
+    macOS: "26.0"
+  xcodeVersion: "27.0"
   createIntermediateGroups: true
 packages:
   Observe:
@@ -17,7 +18,6 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": "NO"
-    TARGETED_DEVICE_FAMILY: "1,2"
   configs:
     Debug:
       CODE_SIGNING_ALLOWED: "NO"
@@ -28,6 +28,7 @@ targets:
   ObserveApp:
     type: application
     platform: iOS
+    deploymentTarget: "18.0"
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
@@ -47,6 +48,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "YES"
         INFOPLIST_KEY_CFBundleDisplayName: Observe
@@ -62,11 +64,83 @@ targets:
       configs:
         Release:
           CODE_SIGN_ENTITLEMENTS: ObserveApp.entitlements
+  ObserveMacApp:
+    type: application
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Mac
+    info:
+      path: Resources/MacInfo.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: games.cafecito.platform.observe.mac
+            CFBundleURLSchemes:
+              - observe
+    dependencies:
+      - package: Observe
+        product: ObserveFeatures
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe.mac
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: Observe
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: "NO"
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        ENABLE_HARDENED_RUNTIME: "YES"
+  ObserveWidgets:
+    type: app-extension
+    supportedDestinations:
+      - iOS
+      - macOS
+    sources:
+      - path: Widgets
+    info:
+      path: Resources/WidgetsInfo.plist
+      properties:
+        CFBundleDisplayName: Observe Widgets
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    dependencies:
+      - package: Observe
+        product: ObserveKit
+      - package: Observe
+        product: ObserveUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe.widgets
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": games.cafecito.platform.observe.mac.widgets
+        GENERATE_INFOPLIST_FILE: "YES"
+        SKIP_INSTALL: "YES"
+        "TARGETED_DEVICE_FAMILY[sdk=iphone*]": "1,2"
+        SUPPORTS_MACCATALYST: "NO"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
 schemes:
   ObserveApp:
     build:
       targets:
         ObserveApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  ObserveMacApp:
+    build:
+      targets:
+        ObserveMacApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  ObserveWidgets:
+    build:
+      targets:
+        ObserveWidgets: all
     run:
       config: Debug
     archive:

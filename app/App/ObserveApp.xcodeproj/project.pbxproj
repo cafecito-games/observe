@@ -7,19 +7,45 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		061D6318CF872E5800241A98 /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 2813F8537A5CDB9C85676A30 /* ObserveFeatures */; };
 		5BD337FFD850D34B71D7671A /* ObserveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */; };
 		87809EFB3F64C6FE483C9EE3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 083C39EE376A1D7E313F0161 /* Assets.xcassets */; };
+		BF75714DC45D1BC8E5175521 /* ObserveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A8C27C5EC9887CF00CAE70B6 /* ObserveKit */; };
 		CC844F683DE5A3ED9098632D /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 05311F881A7248FAFFFCC40D /* ObserveFeatures */; };
+		E33F9E8E3F6ED08F2AC630E4 /* ObserveMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */; };
+		F9DEFE69872AC7E974CF3B8D /* ObserveUI in Frameworks */ = {isa = PBXBuildFile; productRef = 55522BFEFD4679D6A01F6D0A /* ObserveUI */; };
+		FF014D5FD333E08F0623C2F5 /* ObserveWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		083C39EE376A1D7E313F0161 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		6F4B72B194B14287B8082E7E /* ios */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ios; path = ..; sourceTree = SOURCE_ROOT; };
+		09054078B5F88B9DC91AF13E /* app */ = {isa = PBXFileReference; lastKnownFileType = folder; name = app; path = ..; sourceTree = SOURCE_ROOT; };
+		3DE0F07285A8359131F18D79 /* ObserveMacApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ObserveMacApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		51D674C453806A5486B541DB /* ObserveWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ObserveWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveMacApp.swift; sourceTree = "<group>"; };
+		AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveWidgetsBundle.swift; sourceTree = "<group>"; };
 		E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ObserveApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		0AD727FE83A43F6DFB83F56B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				061D6318CF872E5800241A98 /* ObserveFeatures in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C3384A2379D491A4E297568C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BF75714DC45D1BC8E5175521 /* ObserveKit in Frameworks */,
+				F9DEFE69872AC7E974CF3B8D /* ObserveUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C794A8B1926AF9F5D7277D84 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -31,12 +57,22 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		2F5636CFF5D0DB482CD58ED3 /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */,
+			);
+			path = Widgets;
+			sourceTree = "<group>";
+		};
 		441FC470FE67C4AF1ED57559 = {
 			isa = PBXGroup;
 			children = (
+				E3F9ED806AB21E16B454FC15 /* Mac */,
 				FAE6025B1BBF0590B733ED8C /* Packages */,
 				6D17E7054946C6A3087E8FFB /* Resources */,
 				6E0B441B8AB3422A1E12E7D1 /* Sources */,
+				2F5636CFF5D0DB482CD58ED3 /* Widgets */,
 				FD1E78DF57E0223F89345AD1 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -57,10 +93,18 @@
 			path = Sources;
 			sourceTree = "<group>";
 		};
+		E3F9ED806AB21E16B454FC15 /* Mac */ = {
+			isa = PBXGroup;
+			children = (
+				79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */,
+			);
+			path = Mac;
+			sourceTree = "<group>";
+		};
 		FAE6025B1BBF0590B733ED8C /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				6F4B72B194B14287B8082E7E /* ios */,
+				09054078B5F88B9DC91AF13E /* app */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -69,6 +113,8 @@
 			isa = PBXGroup;
 			children = (
 				E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */,
+				3DE0F07285A8359131F18D79 /* ObserveMacApp.app */,
+				51D674C453806A5486B541DB /* ObserveWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -76,6 +122,26 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		14465E71EE050A188EC8E264 /* ObserveWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5FD79F980544692024153B09 /* Build configuration list for PBXNativeTarget "ObserveWidgets" */;
+			buildPhases = (
+				5C65409FD4F72CC7588DB15B /* Sources */,
+				C3384A2379D491A4E297568C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ObserveWidgets;
+			packageProductDependencies = (
+				A8C27C5EC9887CF00CAE70B6 /* ObserveKit */,
+				55522BFEFD4679D6A01F6D0A /* ObserveUI */,
+			);
+			productName = ObserveWidgets;
+			productReference = 51D674C453806A5486B541DB /* ObserveWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		5127BC671D088EF1EEC630B1 /* ObserveApp */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 5D2AE7914DA96AB3BCA8C02B /* Build configuration list for PBXNativeTarget "ObserveApp" */;
@@ -96,6 +162,25 @@
 			productReference = E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */;
 			productType = "com.apple.product-type.application";
 		};
+		D0E70023E644FFBD31CBF65A /* ObserveMacApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 14648620A0F198C9777BCB2E /* Build configuration list for PBXNativeTarget "ObserveMacApp" */;
+			buildPhases = (
+				D8E0CC4C74643FC3EB8D9974 /* Sources */,
+				0AD727FE83A43F6DFB83F56B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ObserveMacApp;
+			packageProductDependencies = (
+				2813F8537A5CDB9C85676A30 /* ObserveFeatures */,
+			);
+			productName = ObserveMacApp;
+			productReference = 3DE0F07285A8359131F18D79 /* ObserveMacApp.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -103,9 +188,17 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1600;
+				LastUpgradeCheck = 2700;
 				TargetAttributes = {
+					14465E71EE050A188EC8E264 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
 					5127BC671D088EF1EEC630B1 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					D0E70023E644FFBD31CBF65A = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
@@ -129,6 +222,8 @@
 			projectRoot = "";
 			targets = (
 				5127BC671D088EF1EEC630B1 /* ObserveApp */,
+				D0E70023E644FFBD31CBF65A /* ObserveMacApp */,
+				14465E71EE050A188EC8E264 /* ObserveWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -145,6 +240,22 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		5C65409FD4F72CC7588DB15B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FF014D5FD333E08F0623C2F5 /* ObserveWidgetsBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D8E0CC4C74643FC3EB8D9974 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E33F9E8E3F6ED08F2AC630E4 /* ObserveMacApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F0002E348A2D4711576F44CC /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -171,6 +282,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -180,6 +292,29 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		414C2EDB40A77F41CCAFA79C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/WidgetsInfo.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.widgets;
+				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = games.cafecito.platform.observe.mac.widgets;
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=iphone*]" = "1,2";
 			};
 			name = Debug;
 		};
@@ -241,17 +376,16 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -271,6 +405,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -282,6 +417,27 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
+		};
+		A37946DFA693B6559460664F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/MacInfo.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Observe;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.mac;
+				SDKROOT = macosx;
+			};
+			name = Debug;
 		};
 		D334BCAA61A80E354F692FAB /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -334,27 +490,88 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		F07AD93B97CE5E3C2E18BF10 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/MacInfo.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Observe;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.mac;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		F272F9DFE8E0116F5BD15131 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/WidgetsInfo.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.widgets;
+				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = games.cafecito.platform.observe.mac.widgets;
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				"TARGETED_DEVICE_FAMILY[sdk=iphone*]" = "1,2";
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		14648620A0F198C9777BCB2E /* Build configuration list for PBXNativeTarget "ObserveMacApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A37946DFA693B6559460664F /* Debug */,
+				F07AD93B97CE5E3C2E18BF10 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		5D2AE7914DA96AB3BCA8C02B /* Build configuration list for PBXNativeTarget "ObserveApp" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				19D0F91A83F4AA409D7BA7E4 /* Debug */,
 				8493B8F3D0CA0AED22386407 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5FD79F980544692024153B09 /* Build configuration list for PBXNativeTarget "ObserveWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				414C2EDB40A77F41CCAFA79C /* Debug */,
+				F272F9DFE8E0116F5BD15131 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -381,6 +598,18 @@
 		05311F881A7248FAFFFCC40D /* ObserveFeatures */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ObserveFeatures;
+		};
+		2813F8537A5CDB9C85676A30 /* ObserveFeatures */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ObserveFeatures;
+		};
+		55522BFEFD4679D6A01F6D0A /* ObserveUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ObserveUI;
+		};
+		A8C27C5EC9887CF00CAE70B6 /* ObserveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ObserveKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

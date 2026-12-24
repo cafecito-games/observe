@@ -3,6 +3,8 @@ included:
   - Sources
   - Tests
   - App/Sources
+  - App/Mac
+  - App/Widgets
 
 excluded:
   - .build

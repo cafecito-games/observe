@@ -11,8 +11,8 @@ vars:
   SCOUT_DIR: scout
   SYMBOLIC_DIR: symbolic
   EXAMPLES_CHI_DIR: examples/go/chi
-  IOS_DIR: ios
-  IOS_DERIVED_DATA: .build/DerivedData
+  APP_DIR: app
+  APP_DERIVED_DATA: .build/DerivedData
   TOFU_DIR: deploy/tofu
 
 tasks:
@@ -1099,48 +1099,92 @@ tasks:
       - GOWORK=off go build -o /dev/null ./...
       - GOWORK=off go test -count=1 ./...
 
-  # --- iOS (ios/) tasks (macOS only) ---
+  # --- Apple app (app/) tasks (macOS only unless noted) ---
 
-  ios:build:
-    desc: Build ObserveApp, then prepare all four SwiftPM test targets for one iOS Simulator
-    dir: '{{.IOS_DIR}}'
+  app:check-xcode:
+    desc: Verify the selected Xcode satisfies the minimum version floor (Xcode 27.0+)
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
+    cmds:
+      - ./scripts/check-xcode-version.sh
+
+  app:build:
+    desc: Build ObserveApp, then prepare all four SwiftPM test targets for one iOS Simulator
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    deps:
+      - app:check-xcode
     cmds:
       - |
         DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
         xcodebuild build -project App/ObserveApp.xcodeproj -scheme ObserveApp \
-          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
           -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
         xcodebuild build-for-testing -scheme Observe-Package -enableCodeCoverage NO \
-          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
           -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
-  ios:test:
-    desc: Run Swift Testing suites for all four iOS targets on an iOS Simulator
-    dir: '{{.IOS_DIR}}'
+  app:test:
+    desc: Run Swift Testing suites for all four targets on an iOS Simulator
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
+    deps:
+      - app:check-xcode
     cmds:
       - |
         DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
         xcodebuild test -scheme Observe-Package -enableCodeCoverage NO \
-          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
           -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
-  ios:test:without-building:
-    desc: Run the iOS Swift Testing suites prepared by ios:build without rebuilding
-    dir: '{{.IOS_DIR}}'
+  app:test:without-building:
+    desc: Run the iOS Swift Testing suites prepared by app:build without rebuilding
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
+    deps:
+      - app:check-xcode
     cmds:
       - |
         DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
         xcodebuild test-without-building -scheme Observe-Package -enableCodeCoverage NO \
-          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
           -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
-  ios:render-showcase:
-    desc: Render deterministic Dark and Light dashboard widget showcase PNGs into ios/docs/images/widgets/
-    dir: '{{.IOS_DIR}}'
+  app:mac:build:
+    desc: Build ObserveMacApp, then prepare all four SwiftPM test targets natively for macOS
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
+    deps:
+      - app:check-xcode
+    cmds:
+      - |
+        DESTINATION="${MAC_DESTINATION:-platform=macOS}"
+        xcodebuild build -project App/ObserveApp.xcodeproj -scheme ObserveMacApp \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+        xcodebuild build-for-testing -scheme Observe-Package -enableCodeCoverage NO \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+
+  app:mac:test:
+    desc: Run Swift Testing suites for all four targets natively on macOS
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    deps:
+      - app:check-xcode
+    cmds:
+      - |
+        DESTINATION="${MAC_DESTINATION:-platform=macOS}"
+        xcodebuild test -scheme Observe-Package -enableCodeCoverage NO \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+
+  app:render-showcase:
+    desc: Render deterministic Dark and Light dashboard widget showcase PNGs into app/docs/images/widgets/
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    deps:
+      - app:check-xcode
     cmds:
       - |
         DESTINATION="${IOS_DESTINATION:-$(./scripts/simulator-destination.sh)}"
@@ -1149,41 +1193,43 @@ tasks:
         TEST_RUNNER_TZ="UTC" \
         TEST_RUNNER_OBSERVE_SHOWCASE_OUTPUT_DIR="${OUTPUT_DIR}" \
         xcodebuild test -scheme Observe-Package -enableCodeCoverage NO \
-          -destination "${DESTINATION}" -derivedDataPath '{{.IOS_DERIVED_DATA}}' \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
           -only-testing:ObserveFeaturesTests/DashboardWidgetShowcaseTests \
           -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
-  ios:lint:
-    desc: Lint iOS Swift source files with SwiftLint
-    dir: '{{.IOS_DIR}}'
+  app:lint:
+    desc: Lint Apple app Swift source files with SwiftLint
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - swiftlint lint --strict --config .swiftlint.yml
 
-  ios:format:
-    desc: Format iOS Swift source files with swift-format
-    dir: '{{.IOS_DIR}}'
+  app:format:
+    desc: Format Apple app Swift source files with swift-format
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/format-swift.sh format
 
-  ios:format:check:
-    desc: Verify all iOS Swift source files are formatted
-    dir: '{{.IOS_DIR}}'
+  app:format:check:
+    desc: Verify all Apple app Swift source files are formatted
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/format-swift.sh check
 
-  ios:project:
-    desc: Regenerate ios/App/ObserveApp.xcodeproj from ios/App/project.yml via XcodeGen
-    dir: '{{.IOS_DIR}}/App'
+  app:project:
+    desc: Regenerate app/App/ObserveApp.xcodeproj from app/App/project.yml via XcodeGen
+    dir: '{{.APP_DIR}}/App'
     platforms: [darwin]
+    deps:
+      - app:check-xcode
     cmds:
       - xcodegen generate
 
-  ios:fastlane:test:
+  app:fastlane:test:
     desc: Validate Fastlane Ruby syntax and run Fastlane helper unit tests
-    dir: '{{.IOS_DIR}}'
+    dir: '{{.APP_DIR}}'
     cmds:
       - ruby -c fastlane/Appfile
       - ruby -c fastlane/Matchfile
@@ -1192,43 +1238,43 @@ tasks:
       - ruby -c fastlane/release_helpers_test.rb
       - ruby fastlane/release_helpers_test.rb
 
-  ios:fastlane:dry-run:
+  app:fastlane:dry-run:
     desc: Run Fastlane preflight checks (SDK floor, AppIcon, Ruby syntax, helper tests) without Apple credentials
-    dir: '{{.IOS_DIR}}'
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - fastlane ios dry_run
 
-  ios:match:setup:
+  app:match:setup:
     desc: Provision or update the App Store certificate and provisioning profile in cafecito-games/ios-certificates via Infisical
-    dir: '{{.IOS_DIR}}'
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane ios match_appstore readonly:false {{.CLI_ARGS}}
 
-  ios:match:readonly:
+  app:match:readonly:
     desc: Sync the existing App Store certificate and provisioning profile read-only via Infisical
-    dir: '{{.IOS_DIR}}'
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane ios match_appstore readonly:true {{.CLI_ARGS}}
 
-  ios:match:refresh:
+  app:match:refresh:
     desc: Force-regenerate the App Store provisioning profile after an App ID capability change via Infisical
-    dir: '{{.IOS_DIR}}'
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane ios refresh_profile
 
-  ios:testflight:
+  app:testflight:
     desc: Build a signed Release IPA and upload Observe GuardTower to internal TestFlight via Infisical
-    dir: '{{.IOS_DIR}}'
+    dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane ios beta {{.CLI_ARGS}}
 
-  ios:fixtures:
+  app:fixtures:
     desc: Capture real populated and empty JSON contract fixtures from a live observe-server
     dir: '{{.SERVER_DIR}}'
     cmds:
-      - go run -trimpath ./internal/tools capture-ios-fixtures --out ../ios/Sources/ObserveTestKit/Fixtures
+      - go run -trimpath ./internal/tools capture-ios-fixtures --out ../app/Sources/ObserveTestKit/Fixtures

@@ -13,7 +13,7 @@ on:
       - "scout/**"
       - "symbolic/**"
       - "api/**"
-      - "ios/**"
+      - "app/**"
       - "go.work"
       - "go.work.sum"
       - "Taskfile.yml"
@@ -100,17 +100,17 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              server/*|cli/*|sdk/go/*|integrations/*|examples/*|scout/*|symbolic/*|api/*|ios/Sources/ObserveTestKit/Fixtures/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml|.github/workflows/release.yml|.github/scripts/*)
+              server/*|cli/*|sdk/go/*|integrations/*|examples/*|scout/*|symbolic/*|api/*|app/Sources/ObserveTestKit/Fixtures/*|go.work|go.work.sum|Taskfile.yml|.golangci.yml|.go-header.yml|.goreleaser.yaml|Dockerfile*|.github/workflows/pr-checks.yml|.github/workflows/release.yml|.github/scripts/*)
                 go_changed="true"
                 ;;
             esac
             case "$file" in
-              ios/*|api/*|Taskfile.yml|.github/workflows/pr-checks.yml|.github/scripts/run-contract-check.sh)
+              app/*|api/*|Taskfile.yml|.github/workflows/pr-checks.yml|.github/scripts/run-contract-check.sh)
                 ios_changed="true"
                 ;;
             esac
             case "$file" in
-              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|ios/Sources/ObserveTestKit/Fixtures/*|go.work|go.work.sum|Taskfile.yml|.github/workflows/pr-checks.yml|.github/scripts/*)
+              server/*|cli/*|sdk/go/*|scout/*|symbolic/*|api/*|app/Sources/ObserveTestKit/Fixtures/*|go.work|go.work.sum|Taskfile.yml|.github/workflows/pr-checks.yml|.github/scripts/*)
                 contracts_changed="true"
                 ;;
             esac
@@ -590,7 +590,7 @@ jobs:
     name: iOS Build, Lint & Test
     needs: [changes]
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -608,35 +608,35 @@ jobs:
           swiftlint version
 
       - uses: actions/cache/restore@v6
-        id: ios-spm-cache
+        id: app-spm-cache
         with:
-          path: ios/.build/DerivedData/SourcePackages
-          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}
-          restore-keys: ios-spm-${{ runner.os }}-
+          path: app/.build/DerivedData/SourcePackages
+          key: app-spm-${{ runner.os }}-${{ hashFiles('app/Package.swift', 'app/Package.resolved') }}
+          restore-keys: app-spm-${{ runner.os }}-
 
       - name: Swift format check
-        run: task ios:format:check
+        run: task app:format:check
 
       - name: SwiftLint
-        run: task ios:lint
+        run: task app:lint
 
       - name: Select iOS simulator
-        run: echo "IOS_DESTINATION=$(./ios/scripts/simulator-destination.sh)" >> "$GITHUB_ENV"
+        run: echo "IOS_DESTINATION=$(./app/scripts/simulator-destination.sh)" >> "$GITHUB_ENV"
 
       - name: Build iOS targets
-        run: task ios:build
+        run: task app:build
 
       - name: Run iOS Swift Testing suites
         run: >-
           .github/scripts/run-contract-check.sh
           --name "iOS Swift contract & unit tests"
           --kind swift-test
-          --repro "task ios:test"
-          -- task ios:test:without-building
+          --repro "task app:test"
+          -- task app:test:without-building
 
       - uses: actions/cache/save@v6
-        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ios-spm-cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.app-spm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         with:
-          path: ios/.build/DerivedData/SourcePackages
-          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Package.resolved') }}
+          path: app/.build/DerivedData/SourcePackages
+          key: app-spm-${{ runner.os }}-${{ hashFiles('app/Package.swift', 'app/Package.resolved') }}

@@ -7,7 +7,8 @@
   "maximumBlankLines": 1,
   "multiElementCollectionTrailingCommas": true,
   "orderedImports": {
-    "includeConditionalImports": false
+    "includeConditionalImports": false,
+    "shouldGroupImports": true
   },
   "respectsExistingLineBreaks": true,
   "rules": {

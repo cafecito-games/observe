@@ -242,9 +242,9 @@ extension ObserveTreemapChartTests {
             chart
             .environment(\.horizontalSizeClass, .regular)
             .frame(width: 400)
-        let renderer = ImageRenderer(content: renderedView)
-        renderer.scale = 1.0
-        let cgImage = try #require(renderer.cgImage)
+        // Render in-process via CALayer.render(in:) so iOS 27 Simulator software Metal
+        // cannot time out in CoreAnimation's out-of-process ImageRenderer render server.
+        let cgImage = try #require(Self.renderInProcessCGImage(renderedView, targetWidth: 400))
         #expect(cgImage.width == 400)
         #expect(cgImage.height >= 228)
 
@@ -253,6 +253,61 @@ extension ObserveTreemapChartTests {
         #expect(leftPixel.alpha > 200)
         #expect(rightPixel.alpha > 200)
         #expect(leftPixel != rightPixel)
+    }
+
+    @MainActor
+    private static func renderInProcessCGImage<Content: View>(
+        _ content: Content,
+        targetWidth: CGFloat
+    ) -> CGImage? {
+        let traits = UITraitCollection(traitsFrom: [
+            UITraitCollection(horizontalSizeClass: .regular),
+            UITraitCollection(displayScale: 1.0),
+        ])
+
+        var renderedImage = UIImage()
+        traits.performAsCurrent {
+            let hostingController = UIHostingController(rootView: content)
+            hostingController.traitOverrides.horizontalSizeClass = .regular
+            hostingController.safeAreaRegions = []
+            hostingController.view.backgroundColor = .clear
+
+            let measuredSize = hostingController.sizeThatFits(
+                in: CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            )
+            let renderSize = CGSize(
+                width: ceil(targetWidth),
+                height: max(1, ceil(measuredSize.height))
+            )
+
+            let window = UIWindow(frame: CGRect(origin: .zero, size: renderSize))
+            window.backgroundColor = .clear
+            window.rootViewController = hostingController
+            window.isHidden = false
+
+            hostingController.view.frame = CGRect(origin: .zero, size: renderSize)
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            hostingController.view.setNeedsLayout()
+            hostingController.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            hostingController.view.layoutIfNeeded()
+
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            format.opaque = false
+            format.preferredRange = .standard
+
+            let renderer = UIGraphicsImageRenderer(size: renderSize, format: format)
+            renderedImage = renderer.image { rendererContext in
+                hostingController.view.layer.render(in: rendererContext.cgContext)
+            }
+
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        return renderedImage.cgImage
     }
 
     @Test("Small intermediate parent without header remains reachable in regular-layout VoiceOver tree")

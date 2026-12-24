@@ -13,7 +13,7 @@ task openapi        # Regenerate api/openapi.yaml from server/cmd/openapi-gen
 task openapi:check  # Fail if api/openapi.yaml has drifted from the server handlers
 ```
 
-The iOS client consumes this contract via symlink at `ios/Sources/ObserveKit/openapi.yaml`.
+The Apple app package consumes this contract via symlink at `app/Sources/ObserveKit/openapi.yaml`.
 
 ## Consumer Guides
 
