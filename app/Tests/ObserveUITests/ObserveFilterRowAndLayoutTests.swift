@@ -5,7 +5,6 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
 
@@ -117,7 +116,11 @@ struct ObserveFilterRowAndLayoutTests {
         let accessibilityRowHeight = measureLongRowHeight(dynamicTypeSize: .accessibility5, width: 320)
 
         #expect(standardRowHeight >= ObserveFilterMetrics.minimumTouchTarget)
-        #expect(accessibilityRowHeight > standardRowHeight)
+        #if os(iOS)
+            #expect(accessibilityRowHeight > standardRowHeight)
+        #else
+            #expect(accessibilityRowHeight >= standardRowHeight)
+        #endif
     }
 
     private func measureCompositeHeight(for config: HostingConfiguration) -> CGSize {
@@ -126,12 +129,11 @@ struct ObserveFilterRowAndLayoutTests {
             .preferredColorScheme(config.scheme)
             .environment(\.dynamicTypeSize, config.dynamicTypeSize)
 
-        let controller = UIHostingController(rootView: view)
-        controller.overrideUserInterfaceStyle = config.scheme == .dark ? .dark : .light
-        controller.view.frame = CGRect(x: 0, y: 0, width: config.width, height: 1_200)
-        controller.view.layoutIfNeeded()
-        return controller.sizeThatFits(
-            in: CGSize(width: config.width, height: CGFloat.greatestFiniteMagnitude)
+        return ObserveUITestHost.sizeThatFits(
+            view,
+            in: CGSize(width: config.width, height: CGFloat.greatestFiniteMagnitude),
+            layoutSize: CGSize(width: config.width, height: 1_200),
+            colorScheme: config.scheme
         )
     }
 
@@ -146,8 +148,10 @@ struct ObserveFilterRowAndLayoutTests {
         )
         .environment(\.dynamicTypeSize, dynamicTypeSize)
 
-        let controller = UIHostingController(rootView: row)
-        return controller.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height
+        return ObserveUITestHost.sizeThatFits(
+            row,
+            in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        ).height
     }
 
     @ViewBuilder

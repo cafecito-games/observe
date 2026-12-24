@@ -6,7 +6,6 @@ import Foundation
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("ObserveCalendarHeatmapChart and models")
 struct ObserveCalendarHeatmapTests {
@@ -106,11 +105,11 @@ struct ObserveCalendarHeatmapTests {
                 let descriptor = chart.makeAccessibilityDescriptor()
                 #expect(descriptor.series.first?.dataPoints.count == 3)
 
-                let controller = UIHostingController(rootView: chart)
-                controller.view.frame = CGRect(x: 0, y: 0, width: compact ? 320 : 760, height: 280)
-                controller.view.setNeedsLayout()
-                controller.view.layoutIfNeeded()
-                #expect(controller.view.bounds.width > 0)
+                let bounds = ObserveUITestHost.layout(
+                    chart,
+                    size: CGSize(width: compact ? 320 : 760, height: 280)
+                )
+                #expect(bounds.width > 0)
             }
         }
         #expect(model.weeks.allSatisfy { $0.cells.count == 7 })

@@ -6,7 +6,6 @@ import Foundation
 import ObserveKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
 
@@ -202,13 +201,11 @@ struct ObserveGeoMapTests {
 
         for probe in probes {
             let chart = ObserveGeoMapChart(model: model, prefersSideBySide: probe.prefersSideBySide)
-            let controller = UIHostingController(
-                rootView: chart.environment(\.dashboardPresentationMode, probe.mode)
+            let bounds = ObserveUITestHost.layout(
+                chart.environment(\.dashboardPresentationMode, probe.mode),
+                size: CGSize(width: probe.width, height: 340)
             )
-            controller.view.frame = CGRect(x: 0, y: 0, width: probe.width, height: 340)
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            #expect(controller.view.bounds.width == probe.width)
+            #expect(bounds.width == probe.width)
         }
     }
 

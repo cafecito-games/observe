@@ -7,7 +7,6 @@ import Foundation
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("ObserveUI Distribution Heatmap Chart")
 struct ObserveDistributionHeatmapTests {
@@ -170,10 +169,8 @@ struct ObserveDistributionHeatmapTests {
         #expect(peakPointLabel.contains("100 samples"))
         #expect(peakPointLabel.contains("peak intensity"))
 
-        let iPadHost = UIHostingController(rootView: regularChart)
-        iPadHost.view.frame = CGRect(x: 0, y: 0, width: 640, height: 320)
-        iPadHost.view.layoutIfNeeded()
-        #expect(iPadHost.view.bounds.width == 640)
+        let regularBounds = ObserveUITestHost.layout(regularChart, size: CGSize(width: 640, height: 320))
+        #expect(regularBounds.width == 640)
 
         let compactChart = ObserveDistributionHeatmapChart(
             model: model,
@@ -181,12 +178,11 @@ struct ObserveDistributionHeatmapTests {
             chartHeight: 120,
             accessibilityTitle: "API Latency Distribution"
         )
-        let compactHost = UIHostingController(
-            rootView: compactChart.environment(\.dynamicTypeSize, .accessibility5)
+        let compactBounds = ObserveUITestHost.layout(
+            compactChart.environment(\.dynamicTypeSize, .accessibility5),
+            size: CGSize(width: 340, height: 360)
         )
-        compactHost.view.frame = CGRect(x: 0, y: 0, width: 340, height: 360)
-        compactHost.view.layoutIfNeeded()
-        #expect(compactHost.view.bounds.width == 340)
+        #expect(compactBounds.width == 340)
     }
 
     // MARK: - Fixtures

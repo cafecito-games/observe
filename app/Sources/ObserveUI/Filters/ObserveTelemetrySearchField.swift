@@ -223,7 +223,7 @@ public struct ObserveTelemetrySearchField: View {
                 )
                 .font(isMonospaced ? ObserveTypography.code : ObserveTypography.body)
                 .foregroundStyle(style.foreground)
-                .textInputAutocapitalization(.never)
+                .modifier(SearchFieldAutocapitalizationModifier())
                 .autocorrectionDisabled()
                 .submitLabel(submitLabel)
                 .disabled(isInteractionBlocked)
@@ -309,6 +309,18 @@ public struct ObserveTelemetrySearchField: View {
 
     private var isEffectivelyFocused: Bool {
         externalFocus?.wrappedValue ?? internalFocus
+    }
+}
+
+@MainActor
+private struct SearchFieldAutocapitalizationModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+            content.textInputAutocapitalization(.never)
+        #else
+            // macOS does not provide soft-keyboard autocapitalization; autocorrectionDisabled handles substitutions.
+            content
+        #endif
     }
 }
 

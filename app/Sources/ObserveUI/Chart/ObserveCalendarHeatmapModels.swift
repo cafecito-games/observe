@@ -162,12 +162,10 @@ public enum ObserveCalendarHeatmapColourScale: String, Sendable, Hashable, CaseI
         case .sequential:
             return tier.color
         case .severity:
-            let lightColor = rgbColor(for: tier, colorScheme: .light).uiColor
-            let darkColor = rgbColor(for: tier, colorScheme: .dark).uiColor
-            return Color(
-                uiColor: UIColor { traitCollection in
-                    traitCollection.userInterfaceStyle == .dark ? darkColor : lightColor
-                }
+            return ObserveDynamicColor.make(
+                name: "calendarHeatmap.severity.\(tier.rawValue)",
+                light: rgbColor(for: tier, colorScheme: .light),
+                dark: rgbColor(for: tier, colorScheme: .dark)
             )
         }
     }

@@ -8,7 +8,6 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("ObserveScatterChart & Accessibility")
 struct ObserveScatterChartTests {
@@ -188,33 +187,31 @@ struct ObserveScatterChartTests {
         #expect(accessibility.chartHeight > regular.chartHeight)
     }
 
-    @Test("ObserveScatterChart hosts cleanly in UIHostingController across compact and regular widths")
+    @Test("ObserveScatterChart hosts cleanly across compact and regular widths")
     @MainActor
     func hostsCleanlyInCompactAndRegularWidths() {
         let model = Self.makeSampleModel(droppedNotice: "2 unpaired buckets excluded (1 X-only, 1 Y-only)")
 
-        let compactHost = UIHostingController(
-            rootView: ObserveScatterChart(
+        let compactBounds = ObserveUITestHost.layout(
+            ObserveScatterChart(
                 model: model,
                 rowHeight: .medium,
                 isCompactWidth: true,
                 accessibilityTitle: "Scatter"
-            )
+            ),
+            size: CGSize(width: 320, height: 300)
         )
-        compactHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 300)
-        compactHost.view.layoutIfNeeded()
-        #expect(compactHost.view.bounds.width == 320)
+        #expect(compactBounds.width == 320)
 
-        let regularHost = UIHostingController(
-            rootView: ObserveScatterChart(
+        let regularBounds = ObserveUITestHost.layout(
+            ObserveScatterChart(
                 model: model,
                 rowHeight: .tall,
                 isCompactWidth: false,
                 accessibilityTitle: "Scatter"
-            )
+            ),
+            size: CGSize(width: 720, height: 420)
         )
-        regularHost.view.frame = CGRect(x: 0, y: 0, width: 720, height: 420)
-        regularHost.view.layoutIfNeeded()
-        #expect(regularHost.view.bounds.width == 720)
+        #expect(regularBounds.width == 720)
     }
 }

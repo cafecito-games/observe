@@ -7,14 +7,18 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("ObserveUI Dashboard Shell Primitives")
 struct DashboardShellUITests {
-    @Test("Centralized named row height tokens are strictly ordered and meet HIG touch target minimum")
+    @Test("Centralized named row height tokens are strictly ordered and meet HIG hit target minimum")
     func rowHeightTokensAndTouchTargets() {
         #expect(DashboardLayoutTokens.columnCount == 12)
-        #expect(DashboardLayoutTokens.minimumTouchTarget >= 44)
+        #if os(macOS)
+            #expect(DashboardLayoutTokens.minimumTouchTarget == 28)
+            #expect(DashboardLayoutTokens.minimumTouchTarget >= 24)
+        #else
+            #expect(DashboardLayoutTokens.minimumTouchTarget >= 44)
+        #endif
 
         let viewerCompact = DashboardLayoutTokens.minimumHeight(for: .compact, mode: .viewer)
         let viewerMedium = DashboardLayoutTokens.minimumHeight(for: .medium, mode: .viewer)
@@ -120,10 +124,11 @@ struct DashboardShellUITests {
         }
         .environment(\.dynamicTypeSize, .accessibility5)
 
-        let controller = UIHostingController(rootView: sampleView)
-        controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 900)
-        controller.view.layoutIfNeeded()
-        let fittedSize = controller.sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude))
+        let fittedSize = ObserveUITestHost.sizeThatFits(
+            sampleView,
+            in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude),
+            layoutSize: CGSize(width: 390, height: 900)
+        )
         #expect(fittedSize.width > 0 && fittedSize.height > 0)
     }
 
@@ -153,13 +158,14 @@ struct DashboardShellUITests {
         }
 
         // Control check: adding a transient Refreshing pill wraps the constrained header and increases card height.
+        let constrainedWidth = Self.constrainedHeaderWrapWidth
         let baseline = DashboardShellTestHost.measureCard(
-            CardShellProbe(mode: .viewer, width: 240, valueText: "42 ms")
+            CardShellProbe(mode: .viewer, width: constrainedWidth, valueText: "42 ms")
         )
         let withTransientPill = DashboardShellTestHost.measureCard(
             CardShellProbe(
                 mode: .viewer,
-                width: 240,
+                width: constrainedWidth,
                 valueText: "42 ms",
                 headerStatus: DashboardWidgetHeaderStatus(label: "Refreshing", severity: .neutral, showsSpinner: true)
             )
@@ -170,8 +176,9 @@ struct DashboardShellUITests {
     @Test("Durable header statuses render visibly in DashboardWidgetCardShell")
     @MainActor
     func durableHeaderStatusesRemainVisible() {
+        let constrainedWidth = Self.constrainedHeaderWrapWidth
         let baseline = DashboardShellTestHost.measureCard(
-            CardShellProbe(mode: .viewer, width: 240, valueText: "42 ms")
+            CardShellProbe(mode: .viewer, width: constrainedWidth, valueText: "42 ms")
         )
         let statuses: [DashboardWidgetHeaderStatus] = [
             DashboardWidgetHeaderStatus(
@@ -199,11 +206,20 @@ struct DashboardShellUITests {
 
         for status in statuses {
             let measured = DashboardShellTestHost.measureCard(
-                CardShellProbe(mode: .viewer, width: 240, valueText: "42 ms", headerStatus: status)
+                CardShellProbe(mode: .viewer, width: constrainedWidth, valueText: "42 ms", headerStatus: status)
             )
             #expect(measured.size.height > baseline.size.height)
             #expect(measured.headerStatusLabel == status.label)
         }
+    }
+
+    private static var constrainedHeaderWrapWidth: CGFloat {
+        #if os(macOS)
+            // macOS cardTitle resolves to 13 pt (.body) vs 15 pt (.subheadline) on iOS.
+            return 196
+        #else
+            return 240
+        #endif
     }
 }
 
@@ -239,11 +255,11 @@ private enum DashboardShellTestHost {
         )
         let card = shell.environment(\.dashboardPresentationMode, probe.mode)
 
-        let controller = UIHostingController(rootView: card)
-        controller.view.frame = CGRect(x: 0, y: 0, width: probe.width, height: 220)
-        controller.view.layoutIfNeeded()
-
-        let size = controller.sizeThatFits(in: CGSize(width: probe.width, height: CGFloat.greatestFiniteMagnitude))
+        let size = ObserveUITestHost.sizeThatFits(
+            card,
+            in: CGSize(width: probe.width, height: CGFloat.greatestFiniteMagnitude),
+            layoutSize: CGSize(width: probe.width, height: 220)
+        )
         return MeasuredCard(
             size: size,
             headerStatusLabel: shell.headerStatus?.label

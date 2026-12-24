@@ -264,7 +264,7 @@ extension ObserveBoxPlotChart {
             if let numericValue = value.as(Double.self) {
                 AxisValueLabel {
                     Text(ObserveDistributionHistogramGeometry.formatValueAxisTick(numericValue, unit: model.unit))
-                        .font(ObserveTypography.codeCompact)
+                        .font(ObserveBoxPlotTypography.labelFont)
                         .foregroundStyle(Color.observeTextMuted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -287,13 +287,13 @@ extension ObserveBoxPlotChart {
     private func groupAxisLabel(for group: ObserveBoxPlotGroup) -> some View {
         VStack(alignment: .trailing, spacing: ObserveBoxPlotGeometry.groupLabelStackSpacing) {
             Text(group.label)
-                .font(ObserveTypography.codeCompact)
+                .font(ObserveBoxPlotTypography.labelFont)
                 .foregroundStyle(ObserveColors.textSecondary)
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(ObserveBoxPlotGeometry.sampleCountCaption(for: group))
-                .font(ObserveTypography.microLabel.monospacedDigit())
+                .font(ObserveBoxPlotTypography.countFont)
                 .foregroundStyle(ObserveColors.textTertiary)
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)

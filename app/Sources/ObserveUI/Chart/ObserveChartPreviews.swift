@@ -300,3 +300,15 @@ private enum ObserveChartPreviewData {
     .background(Color.observeBackground)
     .preferredColorScheme(.dark)
 }
+
+#if DEBUG
+    #Preview("Token parity (Dark)") {
+        ObserveTokenParityGallery()
+            .preferredColorScheme(.dark)
+    }
+
+    #Preview("Token parity (Light)") {
+        ObserveTokenParityGallery()
+            .preferredColorScheme(.light)
+    }
+#endif

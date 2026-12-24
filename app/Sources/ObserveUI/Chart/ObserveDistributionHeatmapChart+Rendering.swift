@@ -87,7 +87,7 @@ extension ObserveDistributionHeatmapChart {
             context.fill(Path(rect), with: .color(ObserveColors.surfaceCard))
             context.stroke(Path(rect), with: .color(ObserveColors.borderSubtle.opacity(0.45)), lineWidth: 0.5)
         case .observedCount(_, let tier):
-            let fillColor = Color(uiColor: tier.rgbColor(for: colorScheme).uiColor)
+            let fillColor = tier.rgbColor(for: colorScheme).swiftUIColor
             context.fill(Path(rect), with: .color(fillColor))
         }
     }

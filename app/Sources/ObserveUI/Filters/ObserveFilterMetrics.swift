@@ -6,8 +6,13 @@ import SwiftUI
 
 /// Centralized layout, sizing, and focus tokens shared across Observe telemetry filter primitives.
 public enum ObserveFilterMetrics: Sendable {
-    /// Minimum accessible touch target dimension (44×44 pt per Apple HIG).
-    public static let minimumTouchTarget: CGFloat = 44
+    #if os(macOS)
+        /// Minimum interactive pointer hit target dimension (pointer hit target; macOS regular control height).
+        public static let minimumTouchTarget: CGFloat = 28
+    #else
+        /// Minimum accessible touch target dimension (44×44 pt per Apple HIG).
+        public static let minimumTouchTarget: CGFloat = 44
+    #endif
 
     /// Default horizontal spacing between adjacent chips in a filter chip rail.
     public static let chipSpacing: CGFloat = ObserveSpacing.xs + ObserveSpacing.xxs

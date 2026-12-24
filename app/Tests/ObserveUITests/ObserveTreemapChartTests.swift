@@ -7,7 +7,10 @@ import Foundation
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
+
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 @Suite("ObserveTreemapChart Layout, Elision, Accessibility & Rendering")
 struct ObserveTreemapChartTests {
@@ -203,13 +206,11 @@ struct ObserveTreemapChartTests {
             #expect(descriptor.series.first?.dataPoints.count == 3)
 
             let width: CGFloat = variant.sizeClass == .regular ? 540 : 320
-            let controller = UIHostingController(
-                rootView: chart.environment(\.horizontalSizeClass, variant.sizeClass)
+            let fit = ObserveUITestHost.sizeThatFits(
+                chart.environment(\.horizontalSizeClass, variant.sizeClass),
+                in: CGSize(width: width, height: 1_000),
+                layoutSize: CGSize(width: width, height: 380)
             )
-            controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 380)
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            let fit = controller.sizeThatFits(in: CGSize(width: width, height: 1_000))
             #expect(fit.height > 0)
         }
     }
@@ -242,7 +243,7 @@ extension ObserveTreemapChartTests {
             chart
             .environment(\.horizontalSizeClass, .regular)
             .frame(width: 400)
-        // Render in-process via CALayer.render(in:) so iOS 27 Simulator software Metal
+        // Render in-process via CALayer.render(in:) on iOS so iOS 27 Simulator software Metal
         // cannot time out in CoreAnimation's out-of-process ImageRenderer render server.
         let cgImage = try #require(Self.renderInProcessCGImage(renderedView, targetWidth: 400))
         #expect(cgImage.width == 400)
@@ -260,54 +261,60 @@ extension ObserveTreemapChartTests {
         _ content: Content,
         targetWidth: CGFloat
     ) -> CGImage? {
-        let traits = UITraitCollection(traitsFrom: [
-            UITraitCollection(horizontalSizeClass: .regular),
-            UITraitCollection(displayScale: 1.0),
-        ])
+        #if canImport(UIKit)
+            let traits = UITraitCollection(traitsFrom: [
+                UITraitCollection(horizontalSizeClass: .regular),
+                UITraitCollection(displayScale: 1.0),
+            ])
 
-        var renderedImage = UIImage()
-        traits.performAsCurrent {
-            let hostingController = UIHostingController(rootView: content)
-            hostingController.traitOverrides.horizontalSizeClass = .regular
-            hostingController.safeAreaRegions = []
-            hostingController.view.backgroundColor = .clear
+            var renderedImage = UIImage()
+            traits.performAsCurrent {
+                let hostingController = UIHostingController(rootView: content)
+                hostingController.traitOverrides.horizontalSizeClass = .regular
+                hostingController.safeAreaRegions = []
+                hostingController.view.backgroundColor = .clear
 
-            let measuredSize = hostingController.sizeThatFits(
-                in: CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
-            )
-            let renderSize = CGSize(
-                width: ceil(targetWidth),
-                height: max(1, ceil(measuredSize.height))
-            )
+                let measuredSize = hostingController.sizeThatFits(
+                    in: CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+                )
+                let renderSize = CGSize(
+                    width: ceil(targetWidth),
+                    height: max(1, ceil(measuredSize.height))
+                )
 
-            let window = UIWindow(frame: CGRect(origin: .zero, size: renderSize))
-            window.backgroundColor = .clear
-            window.rootViewController = hostingController
-            window.isHidden = false
+                let window = UIWindow(frame: CGRect(origin: .zero, size: renderSize))
+                window.backgroundColor = .clear
+                window.rootViewController = hostingController
+                window.isHidden = false
 
-            hostingController.view.frame = CGRect(origin: .zero, size: renderSize)
-            window.setNeedsLayout()
-            window.layoutIfNeeded()
-            hostingController.view.setNeedsLayout()
-            hostingController.view.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            hostingController.view.layoutIfNeeded()
+                hostingController.view.frame = CGRect(origin: .zero, size: renderSize)
+                window.setNeedsLayout()
+                window.layoutIfNeeded()
+                hostingController.view.setNeedsLayout()
+                hostingController.view.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                hostingController.view.layoutIfNeeded()
 
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1.0
-            format.opaque = false
-            format.preferredRange = .standard
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1.0
+                format.opaque = false
+                format.preferredRange = .standard
 
-            let renderer = UIGraphicsImageRenderer(size: renderSize, format: format)
-            renderedImage = renderer.image { rendererContext in
-                hostingController.view.layer.render(in: rendererContext.cgContext)
+                let renderer = UIGraphicsImageRenderer(size: renderSize, format: format)
+                renderedImage = renderer.image { rendererContext in
+                    hostingController.view.layer.render(in: rendererContext.cgContext)
+                }
+
+                window.isHidden = true
+                window.rootViewController = nil
             }
 
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-
-        return renderedImage.cgImage
+            return renderedImage.cgImage
+        #else
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 1.0
+            return renderer.cgImage
+        #endif
     }
 
     @Test("Small intermediate parent without header remains reachable in regular-layout VoiceOver tree")
@@ -344,12 +351,11 @@ extension ObserveTreemapChartTests {
         #expect(tinyMountDescriptor.isLeaf)
         #expect(tinyMountDescriptor.label == tinyMountRect.node.accessibilitySummary)
 
-        let controller = UIHostingController(
-            rootView: chart.environment(\.horizontalSizeClass, .regular)
+        let fitted = ObserveUITestHost.sizeThatFits(
+            chart.environment(\.horizontalSizeClass, .regular),
+            in: CGSize(width: 400, height: 1_000),
+            layoutSize: CGSize(width: 400, height: 320)
         )
-        controller.view.frame = CGRect(x: 0, y: 0, width: 400, height: 320)
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        #expect(controller.sizeThatFits(in: CGSize(width: 400, height: 1_000)).height > 0)
+        #expect(fitted.height > 0)
     }
 }

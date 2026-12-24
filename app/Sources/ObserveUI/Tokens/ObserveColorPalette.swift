@@ -3,7 +3,6 @@
 
 import Foundation
 import SwiftUI
-import UIKit
 
 /// Linearized sRGB color components prior to gamma transfer.
 public struct ObserveLinearRGB: Sendable, Hashable {
@@ -67,11 +66,6 @@ public struct ObserveRGBColor: Sendable, Hashable {
     /// The resolved SwiftUI `Color` in the sRGB color space.
     public var swiftUIColor: Color {
         Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
-    }
-
-    /// The resolved `UIColor` in the sRGB color space.
-    public var uiColor: UIColor {
-        UIColor(red: red, green: green, blue: blue, alpha: alpha)
     }
 
     /// WCAG 2.1 relative luminance (`Y`) in `0...1`.

@@ -40,8 +40,13 @@ public enum DashboardLayoutTokens: Sendable {
     /// Vertical spacing between consecutive dashboard sections.
     public static let sectionSpacing: CGFloat = ObserveSpacing.xl
 
-    /// Minimum accessible touch target dimension (44×44 pt per Apple HIG).
-    public static let minimumTouchTarget: CGFloat = 44
+    #if os(macOS)
+        /// Minimum interactive pointer hit target dimension (pointer hit target; macOS regular control height).
+        public static let minimumTouchTarget: CGFloat = 28
+    #else
+        /// Minimum accessible touch target dimension (44×44 pt per Apple HIG).
+        public static let minimumTouchTarget: CGFloat = 44
+    #endif
 
     /// Named row minimum heights for standard interactive viewer presentation.
     public static let compactRowMinimumHeight: CGFloat = 128

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import SwiftUI
-import UIKit
 
 /// Semantic severity states used across alerts, issues, logs, and charts.
 public enum ObserveSeverity: String, Sendable, CaseIterable, Hashable {
@@ -71,56 +70,56 @@ public enum ObserveSeverity: String, Sendable, CaseIterable, Hashable {
 /// Dynamic semantic color tokens that adapt automatically to light and dark appearances.
 public enum ObserveColors: Sendable {
     // MARK: Surfaces
-    public static let backgroundPrimary = dynamicColor(\.backgroundPrimary)
-    public static let backgroundSecondary = dynamicColor(\.backgroundSecondary)
-    public static let surfaceRecessed = dynamicColor(\.surfaceRecessed)
-    public static let surfaceCard = dynamicColor(\.surfaceCard)
-    public static let surfaceElevated = dynamicColor(\.surfaceElevated)
-    public static let surfaceControl = dynamicColor(\.surfaceControl)
-    public static let surfaceSelected = dynamicColor(\.surfaceSelected)
-    public static let surfaceTrack = dynamicColor(\.surfaceTrack)
+    public static let backgroundPrimary = dynamicColor(name: "backgroundPrimary", \.backgroundPrimary)
+    public static let backgroundSecondary = dynamicColor(name: "backgroundSecondary", \.backgroundSecondary)
+    public static let surfaceRecessed = dynamicColor(name: "surfaceRecessed", \.surfaceRecessed)
+    public static let surfaceCard = dynamicColor(name: "surfaceCard", \.surfaceCard)
+    public static let surfaceElevated = dynamicColor(name: "surfaceElevated", \.surfaceElevated)
+    public static let surfaceControl = dynamicColor(name: "surfaceControl", \.surfaceControl)
+    public static let surfaceSelected = dynamicColor(name: "surfaceSelected", \.surfaceSelected)
+    public static let surfaceTrack = dynamicColor(name: "surfaceTrack", \.surfaceTrack)
 
     // MARK: Borders and Separators
-    public static let borderSubtle = dynamicColor(\.borderSubtle)
-    public static let borderDefault = dynamicColor(\.borderDefault)
-    public static let borderStrong = dynamicColor(\.borderStrong)
+    public static let borderSubtle = dynamicColor(name: "borderSubtle", \.borderSubtle)
+    public static let borderDefault = dynamicColor(name: "borderDefault", \.borderDefault)
+    public static let borderStrong = dynamicColor(name: "borderStrong", \.borderStrong)
 
     // MARK: Text
-    public static let textPrimary = dynamicColor(\.textPrimary)
-    public static let textSecondary = dynamicColor(\.textSecondary)
-    public static let textTertiary = dynamicColor(\.textTertiary)
-    public static let textMuted = dynamicColor(\.textMuted)
-    public static let textOnAccent = dynamicColor(\.textOnAccent)
+    public static let textPrimary = dynamicColor(name: "textPrimary", \.textPrimary)
+    public static let textSecondary = dynamicColor(name: "textSecondary", \.textSecondary)
+    public static let textTertiary = dynamicColor(name: "textTertiary", \.textTertiary)
+    public static let textMuted = dynamicColor(name: "textMuted", \.textMuted)
+    public static let textOnAccent = dynamicColor(name: "textOnAccent", \.textOnAccent)
 
     // MARK: Accent and Interactive
-    public static let accent = dynamicColor(\.accent)
-    public static let accentText = dynamicColor(\.accentText)
-    public static let accentSurface = dynamicColor(\.accentSurface)
-    public static let accentBorder = dynamicColor(\.accentBorder)
+    public static let accent = dynamicColor(name: "accent", \.accent)
+    public static let accentText = dynamicColor(name: "accentText", \.accentText)
+    public static let accentSurface = dynamicColor(name: "accentSurface", \.accentSurface)
+    public static let accentBorder = dynamicColor(name: "accentBorder", \.accentBorder)
 
     // MARK: Severity
-    public static let severityCritical = dynamicColor(\.severityCritical)
-    public static let severityCriticalSurface = dynamicColor(\.severityCriticalSurface)
-    public static let severityCriticalBorder = dynamicColor(\.severityCriticalBorder)
+    public static let severityCritical = dynamicColor(name: "severityCritical", \.severityCritical)
+    public static let severityCriticalSurface = dynamicColor(name: "severityCriticalSurface", \.severityCriticalSurface)
+    public static let severityCriticalBorder = dynamicColor(name: "severityCriticalBorder", \.severityCriticalBorder)
 
-    public static let severityWarning = dynamicColor(\.severityWarning)
-    public static let severityWarningSurface = dynamicColor(\.severityWarningSurface)
-    public static let severityWarningBorder = dynamicColor(\.severityWarningBorder)
+    public static let severityWarning = dynamicColor(name: "severityWarning", \.severityWarning)
+    public static let severityWarningSurface = dynamicColor(name: "severityWarningSurface", \.severityWarningSurface)
+    public static let severityWarningBorder = dynamicColor(name: "severityWarningBorder", \.severityWarningBorder)
 
-    public static let severityHealthy = dynamicColor(\.severityHealthy)
-    public static let severityHealthySurface = dynamicColor(\.severityHealthySurface)
-    public static let severityHealthyBorder = dynamicColor(\.severityHealthyBorder)
+    public static let severityHealthy = dynamicColor(name: "severityHealthy", \.severityHealthy)
+    public static let severityHealthySurface = dynamicColor(name: "severityHealthySurface", \.severityHealthySurface)
+    public static let severityHealthyBorder = dynamicColor(name: "severityHealthyBorder", \.severityHealthyBorder)
 
-    public static let severityNeutral = dynamicColor(\.severityNeutral)
+    public static let severityNeutral = dynamicColor(name: "severityNeutral", \.severityNeutral)
 
     // MARK: Charts
-    public static let chartGrid = dynamicColor(\.chartGrid)
-    public static let chartThresholdRule = dynamicColor(\.chartThresholdRule)
-    public static let chartNeutralBar = dynamicColor(\.chartNeutralBar)
+    public static let chartGrid = dynamicColor(name: "chartGrid", \.chartGrid)
+    public static let chartThresholdRule = dynamicColor(name: "chartThresholdRule", \.chartThresholdRule)
+    public static let chartNeutralBar = dynamicColor(name: "chartNeutralBar", \.chartNeutralBar)
 
     /// The six dynamic series colors for multi-series charts, adapting to light and dark mode.
     public static let chartSeriesPalette: [Color] = (0..<ObserveColorPalette.dark.chartSeries.count).map { index in
-        dynamicColor { palette in
+        dynamicColor(name: "chartSeries.\(index)") { palette in
             palette.chartSeriesColor(at: index)
         }
     }
@@ -132,20 +131,20 @@ public enum ObserveColors: Sendable {
         return chartSeriesPalette[safeIndex]
     }
 
-    private static func dynamicColor(_ keyPath: KeyPath<ObserveColorPalette, ObserveRGBColor> & Sendable) -> Color {
-        dynamicColor { palette in
+    private static func dynamicColor(
+        name: String,
+        _ keyPath: KeyPath<ObserveColorPalette, ObserveRGBColor> & Sendable
+    ) -> Color {
+        dynamicColor(name: name) { palette in
             palette[keyPath: keyPath]
         }
     }
 
-    private static func dynamicColor(_ select: @escaping @Sendable (ObserveColorPalette) -> ObserveRGBColor) -> Color {
-        let lightColor = select(.light).uiColor
-        let darkColor = select(.dark).uiColor
-        return Color(
-            uiColor: UIColor { traitCollection in
-                traitCollection.userInterfaceStyle == .dark ? darkColor : lightColor
-            }
-        )
+    private static func dynamicColor(
+        name: String,
+        _ select: @Sendable (ObserveColorPalette) -> ObserveRGBColor
+    ) -> Color {
+        ObserveDynamicColor.make(name: name, light: select(.light), dark: select(.dark))
     }
 }
 

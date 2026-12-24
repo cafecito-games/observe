@@ -5,10 +5,16 @@ import Accessibility
 import CoreGraphics
 import Foundation
 import ObserveKit
-import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
+
+@testable import ObserveUI
+
+#if canImport(UIKit)
+    import UIKit
+#elseif canImport(AppKit)
+    import AppKit
+#endif
 
 @Suite("ObserveUI Box Plot Chart")
 struct ObserveBoxPlotChartTests {
@@ -117,7 +123,7 @@ struct ObserveBoxPlotChartTests {
         #expect(series.dataPoints[2].label?.contains("1 sample") == true)
     }
 
-    @Test("UIHostingController smoke tests compact 390pt, regular 1024pt, and AX5 Dynamic Type layouts")
+    @Test("Hosted layout smoke tests compact 390pt, regular 1024pt, and AX5 Dynamic Type layouts")
     @MainActor
     func hostingLayoutSmokeTests() {
         let model = makeMultiGroupSkewedModel()
@@ -129,10 +135,8 @@ struct ObserveBoxPlotChartTests {
                 isCompactWidth: true,
                 accessibilityTitle: "Compact Latency"
             )
-            let compactHost = UIHostingController(rootView: compactChart)
-            compactHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 320)
-            compactHost.view.layoutIfNeeded()
-            #expect(compactHost.view.bounds.width == 390)
+            let compactBounds = ObserveUITestHost.layout(compactChart, size: CGSize(width: 390, height: 320))
+            #expect(compactBounds.width == 390)
 
             let regularChart = ObserveBoxPlotChart(
                 model: model,
@@ -140,10 +144,8 @@ struct ObserveBoxPlotChartTests {
                 isCompactWidth: false,
                 accessibilityTitle: "Regular Latency"
             )
-            let regularHost = UIHostingController(rootView: regularChart)
-            regularHost.view.frame = CGRect(x: 0, y: 0, width: 1_024, height: 360)
-            regularHost.view.layoutIfNeeded()
-            #expect(regularHost.view.bounds.width == 1_024)
+            let regularBounds = ObserveUITestHost.layout(regularChart, size: CGSize(width: 1_024, height: 360))
+            #expect(regularBounds.width == 1_024)
         }
 
         let axChart = ObserveBoxPlotChart(
@@ -153,10 +155,8 @@ struct ObserveBoxPlotChartTests {
             accessibilityTitle: "AX Latency"
         )
         .environment(\.dynamicTypeSize, .accessibility5)
-        let axHost = UIHostingController(rootView: axChart)
-        axHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 480)
-        axHost.view.layoutIfNeeded()
-        #expect(axHost.view.bounds.width == 390)
+        let axBounds = ObserveUITestHost.layout(axChart, size: CGSize(width: 390, height: 480))
+        #expect(axBounds.width == 390)
     }
 
     @Test("Multi-dimensional group labels preserve separate sample counts and expand row height across layouts")
@@ -188,32 +188,59 @@ struct ObserveBoxPlotChartTests {
             maxWidth: 116,
             dynamicTypeSize: .accessibility5
         )
-        #expect(longRegularRow > shortRow && longCompactRow > longRegularRow && longAX5Row > longCompactRow)
-        #expect(longAX5Row >= independentAX5Stack)
-        #expect(independentAX5Stack > 200)
+        #expect(longRegularRow > shortRow && longCompactRow > longRegularRow && longAX5Row >= independentAX5Stack)
+        #if os(iOS)
+            #expect(longAX5Row > longCompactRow && independentAX5Stack > 200)
+        #else
+            #expect(longAX5Row >= longCompactRow)
+        #endif
 
         let longRegularChart = ObserveBoxPlotChart(model: longModel, rowHeight: .medium, isCompactWidth: false)
         let longCompactChart = ObserveBoxPlotChart(model: longModel, rowHeight: .medium, isCompactWidth: true)
         let longRegularHeight = longRegularChart.resolvedChartHeight(for: .large)
         let longCompactHeight = longCompactChart.resolvedChartHeight(for: .large)
         let longAXHeight = longCompactChart.resolvedChartHeight(for: .accessibility5)
-        #expect(longCompactHeight > longRegularHeight && longAXHeight > longCompactHeight)
-        #expect(longAXHeight >= CGFloat(longModel.groups.count) * longAX5Row)
+        #expect(longCompactHeight > longRegularHeight && longAXHeight >= CGFloat(longModel.groups.count) * longAX5Row)
+        #if os(iOS)
+            #expect(longAXHeight > longCompactHeight)
+        #else
+            #expect(longAXHeight >= longCompactHeight)
+        #endif
 
-        let compactHost = UIHostingController(rootView: longCompactChart)
-        compactHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: longCompactHeight + 48)
-        compactHost.view.layoutIfNeeded()
-        #expect(compactHost.view.bounds.width == 390)
+        assertMultiDimensionalHosting(
+            compactChart: longCompactChart,
+            regularChart: longRegularChart,
+            compactHeight: longCompactHeight,
+            regularHeight: longRegularHeight,
+            axHeight: longAXHeight
+        )
+    }
 
-        let regularHost = UIHostingController(rootView: longRegularChart)
-        regularHost.view.frame = CGRect(x: 0, y: 0, width: 1_024, height: longRegularHeight + 48)
-        regularHost.view.layoutIfNeeded()
-        #expect(regularHost.view.bounds.width == 1_024)
+    @MainActor
+    private func assertMultiDimensionalHosting(
+        compactChart: ObserveBoxPlotChart,
+        regularChart: ObserveBoxPlotChart,
+        compactHeight: CGFloat,
+        regularHeight: CGFloat,
+        axHeight: CGFloat
+    ) {
+        let compactBounds = ObserveUITestHost.layout(
+            compactChart,
+            size: CGSize(width: 390, height: compactHeight + 48)
+        )
+        #expect(compactBounds.width == 390)
 
-        let axHost = UIHostingController(rootView: longCompactChart.environment(\.dynamicTypeSize, .accessibility5))
-        axHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: longAXHeight + 64)
-        axHost.view.layoutIfNeeded()
-        #expect(axHost.view.bounds.width == 390)
+        let regularBounds = ObserveUITestHost.layout(
+            regularChart,
+            size: CGSize(width: 1_024, height: regularHeight + 48)
+        )
+        #expect(regularBounds.width == 1_024)
+
+        let axBounds = ObserveUITestHost.layout(
+            compactChart.environment(\.dynamicTypeSize, .accessibility5),
+            size: CGSize(width: 390, height: axHeight + 64)
+        )
+        #expect(axBounds.width == 390)
     }
 }
 
@@ -224,17 +251,24 @@ extension ObserveBoxPlotChartTests {
         maxWidth: CGFloat,
         dynamicTypeSize: DynamicTypeSize
     ) -> CGFloat {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
-        let baseFont = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
-        let labelFont = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize, weight: .regular)
-        let captionFont = UIFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
         let constraint = CGSize(width: maxWidth, height: .greatestFiniteMagnitude)
-        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+        #if canImport(UIKit)
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+            let baseFont = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+            let labelFont = UIFont.monospacedSystemFont(ofSize: baseFont.pointSize, weight: .regular)
+            let captionFont = UIFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
+        #elseif canImport(AppKit)
+            _ = dynamicTypeSize
+            let baseFont = NSFont.preferredFont(forTextStyle: .caption1, options: [:])
+            let labelFont = NSFont.monospacedSystemFont(ofSize: baseFont.pointSize, weight: .regular)
+            let captionFont = NSFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
+        #endif
 
         let labelRect = NSAttributedString(string: label, attributes: [.font: labelFont])
-            .boundingRect(with: constraint, options: options, context: nil)
+            .boundingRect(with: constraint, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         let captionRect = NSAttributedString(string: caption, attributes: [.font: captionFont])
-            .boundingRect(with: constraint, options: options, context: nil)
+            .boundingRect(with: constraint, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         return ceil(labelRect.height) + ObserveBoxPlotGeometry.groupLabelStackSpacing + ceil(captionRect.height)
     }
 

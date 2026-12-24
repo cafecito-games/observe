@@ -5,9 +5,14 @@ import Accessibility
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveUI
+
+#if canImport(UIKit)
+    import UIKit
+#elseif canImport(AppKit)
+    import AppKit
+#endif
 
 @Suite("Observe Chart Event Annotations, Clustering & Accessibility")
 struct ObserveChartAnnotationsTests {
@@ -208,11 +213,12 @@ struct ObserveChartAnnotationsTests {
                 accessibilityTitle: "API Latency",
                 height: compact ? 96 : 160
             )
-            let controller = UIHostingController(rootView: view)
-            controller.view.frame = CGRect(x: 0, y: 0, width: compact ? 220 : 480, height: 260)
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            #expect(controller.sizeThatFits(in: CGSize(width: compact ? 220 : 480, height: 400)).height > 0)
+            let fitted = ObserveUITestHost.sizeThatFits(
+                view,
+                in: CGSize(width: compact ? 220 : 480, height: 400),
+                layoutSize: CGSize(width: compact ? 220 : 480, height: 260)
+            )
+            #expect(fitted.height > 0)
         }
     }
 
@@ -269,36 +275,76 @@ extension ObserveChartAnnotationsTests {
         _ view: Content,
         width: CGFloat
     ) -> HostedFooterLayout {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 240))
-        let controller = UIHostingController(rootView: view)
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        let fitted = controller.sizeThatFits(in: CGSize(width: width, height: 240))
-        controller.view.frame = CGRect(x: 0, y: 0, width: width, height: fitted.height)
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        let scrollView = Self.findFirstScrollView(in: controller.view)
-        let minY = scrollView.map { $0.convert($0.bounds, to: controller.view).minY } ?? 0
-        let contentWidth = scrollView?.contentSize.width ?? 0
-        return HostedFooterLayout(
-            fittedHeight: fitted.height,
-            scrollViewMinY: minY,
-            scrollViewContentWidth: contentWidth
-        )
+        #if canImport(UIKit)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 240))
+            let controller = UIHostingController(rootView: view)
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            let fitted = controller.sizeThatFits(in: CGSize(width: width, height: 240))
+            controller.view.frame = CGRect(x: 0, y: 0, width: width, height: fitted.height)
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            let scrollView = Self.findFirstScrollView(in: controller.view)
+            let minY = scrollView.map { $0.convert($0.bounds, to: controller.view).minY } ?? 0
+            let contentWidth = scrollView?.contentSize.width ?? 0
+            return HostedFooterLayout(
+                fittedHeight: fitted.height,
+                scrollViewMinY: minY,
+                scrollViewContentWidth: contentWidth
+            )
+        #elseif canImport(AppKit)
+            _ = NSApplication.shared
+            let controller = NSHostingController(rootView: view)
+            let fitted = controller.sizeThatFits(in: CGSize(width: width, height: 240))
+            let frame = CGRect(x: 0, y: 0, width: width, height: fitted.height)
+            let window = NSWindow(
+                contentRect: frame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentViewController = controller
+            controller.view.frame = frame
+            controller.view.needsLayout = true
+            controller.view.layoutSubtreeIfNeeded()
+            let scrollView = Self.findFirstScrollView(in: controller.view)
+            let minY = scrollView.map { $0.convert($0.bounds, to: controller.view).minY } ?? 0
+            let contentWidth = scrollView?.documentView?.frame.width ?? 0
+            return HostedFooterLayout(
+                fittedHeight: fitted.height,
+                scrollViewMinY: minY,
+                scrollViewContentWidth: contentWidth
+            )
+        #endif
     }
 
-    @MainActor
-    private static func findFirstScrollView(in root: UIView) -> UIScrollView? {
-        if let scrollView = root as? UIScrollView {
-            return scrollView
-        }
-        for subview in root.subviews {
-            if let found = findFirstScrollView(in: subview) {
-                return found
+    #if canImport(UIKit)
+        @MainActor
+        private static func findFirstScrollView(in root: UIView) -> UIScrollView? {
+            if let scrollView = root as? UIScrollView {
+                return scrollView
             }
+            for subview in root.subviews {
+                if let found = findFirstScrollView(in: subview) {
+                    return found
+                }
+            }
+            return nil
         }
-        return nil
-    }
+    #elseif canImport(AppKit)
+        @MainActor
+        private static func findFirstScrollView(in root: NSView) -> NSScrollView? {
+            if let scrollView = root as? NSScrollView {
+                return scrollView
+            }
+            for subview in root.subviews {
+                if let found = findFirstScrollView(in: subview) {
+                    return found
+                }
+            }
+            return nil
+        }
+    #endif
 
     private static func makeDenseClusters(
         count: Int,
