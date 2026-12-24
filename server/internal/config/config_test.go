@@ -1014,6 +1014,159 @@ alerts:
 		settings, err := ResolveAPNsSettings(cfg.Alerts.Notifiers["ios"], nil)
 		require.NoError(t, err)
 		assert.NotNil(t, settings.SigningKey)
+		iosTopic, ok := settings.TopicForPlatform(PushPlatformIOS)
+		require.True(t, ok)
+		assert.Equal(t, "com.cafecito.observe", iosTopic)
+		legacyTopic, ok := settings.TopicForPlatform("")
+		require.True(t, ok)
+		assert.Equal(t, "com.cafecito.observe", legacyTopic)
+		_, ok = settings.TopicForPlatform(PushPlatformMacOS)
+		assert.False(t, ok)
+	})
+
+	t.Run("apns multi-platform topics map", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    apple-push:
+      type: apns
+      key_id: ABC123DEF0
+      team_id: TEAM987654
+      topics:
+        ios: com.cafecito.observe
+        macos: com.cafecito.observe.mac
+      signing_key_env: APNS_SIGNING_KEY
+      default: true
+`
+		cfg, err := Parse([]byte(yamlData), func(key string) string {
+			if key == "APNS_SIGNING_KEY" {
+				return escapedPEM
+			}
+			return ""
+		})
+		require.NoError(t, err)
+		require.NoError(t, cfg.Validate())
+
+		notifier := cfg.Alerts.Notifiers["apple-push"]
+		settings, err := ResolveAPNsSettings(notifier, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "com.cafecito.observe", settings.Topic)
+		assert.Equal(t, map[string]string{
+			PushPlatformIOS:   "com.cafecito.observe",
+			PushPlatformMacOS: "com.cafecito.observe.mac",
+		}, settings.Topics)
+
+		iosTopic, ok := settings.TopicForPlatform(PushPlatformIOS)
+		require.True(t, ok)
+		assert.Equal(t, "com.cafecito.observe", iosTopic)
+
+		macTopic, ok := settings.TopicForPlatform(PushPlatformMacOS)
+		require.True(t, ok)
+		assert.Equal(t, "com.cafecito.observe.mac", macTopic)
+
+		legacyTopic, ok := settings.TopicForPlatform("")
+		require.True(t, ok)
+		assert.Equal(t, "com.cafecito.observe", legacyTopic)
+
+		_, ok = settings.TopicForPlatform("android")
+		assert.False(t, ok)
+
+		directMacTopic, ok := notifier.APNsTopicForPlatform(PushPlatformMacOS)
+		require.True(t, ok)
+		assert.Equal(t, "com.cafecito.observe.mac", directMacTopic)
+	})
+
+	t.Run("apns macos-only topics does not fall back legacy or ios to macos", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    mac-push:
+      type: apns
+      key_id: ABC123DEF0
+      team_id: TEAM987654
+      topics:
+        macos: com.cafecito.observe.mac
+      signing_key_env: APNS_SIGNING_KEY
+      default: true
+`
+		cfg, err := Parse([]byte(yamlData), func(key string) string {
+			if key == "APNS_SIGNING_KEY" {
+				return escapedPEM
+			}
+			return ""
+		})
+		require.NoError(t, err)
+		require.NoError(t, cfg.Validate())
+
+		settings, err := ResolveAPNsSettings(cfg.Alerts.Notifiers["mac-push"], nil)
+		require.NoError(t, err)
+		assert.Empty(t, settings.Topic)
+
+		macTopic, ok := settings.TopicForPlatform(PushPlatformMacOS)
+		require.True(t, ok)
+		assert.Equal(t, "com.cafecito.observe.mac", macTopic)
+
+		_, ok = settings.TopicForPlatform(PushPlatformIOS)
+		assert.False(t, ok)
+		_, ok = settings.TopicForPlatform("")
+		assert.False(t, ok)
+	})
+
+	t.Run("apns hybrid bundle_id plus topics.macos and matching topics.ios", func(t *testing.T) {
+		yamlData := baseHeader + `
+alerts:
+  notifiers:
+    apple-push:
+      type: apns
+      key_id: ABC123DEF0
+      team_id: TEAM987654
+      bundle_id: com.cafecito.observe
+      topics:
+        macos: com.cafecito.observe.mac
+      signing_key_env: APNS_SIGNING_KEY
+      default: true
+`
+		cfg, err := Parse([]byte(yamlData), func(key string) string {
+			if key == "APNS_SIGNING_KEY" {
+				return escapedPEM
+			}
+			return ""
+		})
+		require.NoError(t, err)
+		settings, err := ResolveAPNsSettings(cfg.Alerts.Notifiers["apple-push"], nil)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			PushPlatformIOS:   "com.cafecito.observe",
+			PushPlatformMacOS: "com.cafecito.observe.mac",
+		}, settings.Topics)
+
+		matchingYAML := baseHeader + `
+alerts:
+  notifiers:
+    apple-push:
+      type: apns
+      key_id: ABC123DEF0
+      team_id: TEAM987654
+      bundle_id: com.cafecito.observe
+      topics:
+        ios: com.cafecito.observe
+        macos: com.cafecito.observe.mac
+      signing_key_env: APNS_SIGNING_KEY
+      default: true
+`
+		matchingCfg, err := Parse([]byte(matchingYAML), func(key string) string {
+			if key == "APNS_SIGNING_KEY" {
+				return escapedPEM
+			}
+			return ""
+		})
+		require.NoError(t, err)
+		matchingSettings, err := ResolveAPNsSettings(matchingCfg.Alerts.Notifiers["apple-push"], nil)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			PushPlatformIOS:   "com.cafecito.observe",
+			PushPlatformMacOS: "com.cafecito.observe.mac",
+		}, matchingSettings.Topics)
 	})
 
 	t.Run("apns fail-closed validation rejects invalid configurations without leaking key", func(t *testing.T) {
@@ -1216,6 +1369,72 @@ alerts:
       sandbox_endpoint: https://api.sandbox.push.apple.com?token=secret`,
 				env:     map[string]string{"APNS_KEY": validPEM},
 				wantErr: "sandbox_endpoint",
+			},
+			{
+				name: "invalid platform key in topics rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      topics:
+        android: com.cafecito.observe.android
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: `topics["android"] must be ios or macos`,
+			},
+			{
+				name: "uppercase platform key in topics rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      topics:
+        IOS: com.cafecito.observe
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: `topics["IOS"] must be ios or macos`,
+			},
+			{
+				name: "empty topic value in topics rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      topics:
+        macos: ""
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "topics[macos] must not be empty",
+			},
+			{
+				name: "whitespace in topics value rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      topics:
+        macos: "com.cafecito.observe mac"
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "topics[macos] must not contain whitespace or control characters",
+			},
+			{
+				name: "conflicting bundle_id and topics.ios rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      bundle_id: com.cafecito.one
+      topics:
+        ios: com.cafecito.two
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "bundle_id/topic and topics[ios] cannot both be set to different values",
+			},
+			{
+				name: "empty topics map without bundle_id or topic rejected",
+				notifierBlock: `
+      key_id: ABC123DEF0
+      team_id: TEAM123456
+      topics: {}
+      signing_key_env: APNS_KEY`,
+				env:     map[string]string{"APNS_KEY": validPEM},
+				wantErr: "bundle_id or topic is required",
 			},
 		}
 

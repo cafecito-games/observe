@@ -72,6 +72,7 @@ type revokeDeviceOutput struct {
 type registerDevicePushRequest struct {
 	PushToken   string `json:"push_token" doc:"APNs device push token (pass empty string to clear registration)."`
 	Environment string `json:"environment,omitempty" enum:"sandbox,production" doc:"APNs delivery environment (sandbox or production). Required when registering a non-empty push_token."`
+	Platform    string `json:"platform,omitempty" enum:"ios,macos" doc:"Apple APNs client platform (ios or macos). Defaults to ios when omitted for compatibility with existing iOS clients."`
 }
 
 type registerDevicePushInput struct {
@@ -182,7 +183,7 @@ func (s *Server) registerDeviceHumaOperations(api huma.API) {
 		Method:             http.MethodPost,
 		Path:               "/v1/devices/push",
 		Summary:            "Register or update device push token",
-		Description:        "Registers, updates, or clears (when push_token is empty) the authenticated device's APNs push token and environment.",
+		Description:        "Registers, updates, or clears (when push_token is empty) the authenticated device's APNs push token, environment, and platform.",
 		Tags:               []string{"Devices"},
 		MaxBodyBytes:       maxQueryPatchBodyBytes,
 		SkipValidateParams: true,
@@ -194,6 +195,7 @@ func (s *Server) registerDeviceHumaOperations(api huma.API) {
 			http.StatusForbidden,
 			http.StatusRequestEntityTooLarge,
 			http.StatusUnsupportedMediaType,
+			http.StatusUnprocessableEntity,
 		},
 	}, s.humaRegisterDevicePushToken)
 
@@ -202,7 +204,7 @@ func (s *Server) registerDeviceHumaOperations(api huma.API) {
 		Method:      http.MethodDelete,
 		Path:        "/v1/devices/push",
 		Summary:     "Clear device push token",
-		Description: "Idempotently clears the authenticated device's registered APNs push token and environment.",
+		Description: "Idempotently clears the authenticated device's registered APNs push token, environment, and platform.",
 		Tags:        []string{"Devices"},
 		Middlewares: pushDeviceAuth,
 		Errors: []int{
@@ -435,21 +437,105 @@ func (s *Server) humaRegisterDevicePushToken(ctx context.Context, input *registe
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	if payload.PushToken == nil {
-		return nil, huma.Error400BadRequest("push_token is required")
+		return nil, huma.Error400BadRequest(
+			"push_token is required",
+			&huma.ErrorDetail{Location: "body.push_token", Message: "push_token is required"},
+		)
 	}
 
 	rawToken := *payload.PushToken
 	if rawToken == "" {
 		if payload.Environment != "" && !model.IsValidPushEnvironment(payload.Environment) {
-			return nil, huma.Error400BadRequest(storage.ErrInvalidPushEnvironment.Error())
+			return nil, huma.Error400BadRequest(
+				storage.ErrInvalidPushEnvironment.Error(),
+				&huma.ErrorDetail{
+					Location: "body.environment",
+					Message:  storage.ErrInvalidPushEnvironment.Error(),
+					Value:    payload.Environment,
+				},
+			)
+		}
+		if payload.Platform != "" && !model.IsValidPushPlatform(payload.Platform) {
+			return nil, huma.Error400BadRequest(
+				storage.ErrInvalidPushPlatform.Error(),
+				&huma.ErrorDetail{
+					Location: "body.platform",
+					Message:  storage.ErrInvalidPushPlatform.Error(),
+					Value:    payload.Platform,
+				},
+			)
 		}
 		return s.clearDevicePushTokenHuma(ctx, device.ID)
 	}
 
-	if err := s.store.SetDevicePushToken(ctx, device.ID, rawToken, payload.Environment); err != nil {
+	platform := payload.Platform
+	if platform == "" {
+		platform = model.PushPlatformIOS
+	}
+	if !model.IsValidPushPlatform(platform) {
+		return nil, huma.Error400BadRequest(
+			storage.ErrInvalidPushPlatform.Error(),
+			&huma.ErrorDetail{
+				Location: "body.platform",
+				Message:  storage.ErrInvalidPushPlatform.Error(),
+				Value:    payload.Platform,
+			},
+		)
+	}
+
+	if err := storage.ValidatePushTokenInput(rawToken); err != nil {
+		return nil, huma.Error400BadRequest(
+			err.Error(),
+			&huma.ErrorDetail{Location: "body.push_token", Message: err.Error()},
+		)
+	}
+	if strings.TrimSpace(payload.Environment) == "" {
+		detail := fmt.Sprintf("%s: environment is required", storage.ErrInvalidPushEnvironment.Error())
+		return nil, huma.Error400BadRequest(
+			detail,
+			&huma.ErrorDetail{Location: "body.environment", Message: detail},
+		)
+	}
+	if !model.IsValidPushEnvironment(payload.Environment) {
+		return nil, huma.Error400BadRequest(
+			storage.ErrInvalidPushEnvironment.Error(),
+			&huma.ErrorDetail{
+				Location: "body.environment",
+				Message:  storage.ErrInvalidPushEnvironment.Error(),
+				Value:    payload.Environment,
+			},
+		)
+	}
+
+	if !s.hasConfiguredAPNsTopicForPlatform(platform) {
+		detail := fmt.Sprintf("no APNs topic is configured for platform %q", platform)
+		return nil, huma.Error422UnprocessableEntity(
+			detail,
+			&huma.ErrorDetail{
+				Location: "body.platform",
+				Message:  detail,
+				Value:    platform,
+			},
+		)
+	}
+
+	if err := s.store.SetDevicePushToken(ctx, device.ID, rawToken, payload.Environment, platform); err != nil {
 		switch {
-		case errors.Is(err, storage.ErrInvalidPushToken), errors.Is(err, storage.ErrInvalidPushEnvironment):
-			return nil, huma.Error400BadRequest(err.Error())
+		case errors.Is(err, storage.ErrInvalidPushToken):
+			return nil, huma.Error400BadRequest(
+				err.Error(),
+				&huma.ErrorDetail{Location: "body.push_token", Message: err.Error()},
+			)
+		case errors.Is(err, storage.ErrInvalidPushEnvironment):
+			return nil, huma.Error400BadRequest(
+				err.Error(),
+				&huma.ErrorDetail{Location: "body.environment", Message: err.Error(), Value: payload.Environment},
+			)
+		case errors.Is(err, storage.ErrInvalidPushPlatform):
+			return nil, huma.Error400BadRequest(
+				err.Error(),
+				&huma.ErrorDetail{Location: "body.platform", Message: err.Error(), Value: payload.Platform},
+			)
 		case errors.Is(err, storage.ErrDeviceNotFound):
 			return nil, s.humaDeviceUnauthorized(device.ID)
 		default:
@@ -467,8 +553,21 @@ func (s *Server) humaRegisterDevicePushToken(ctx context.Context, input *registe
 			DeviceID:    device.ID,
 			Registered:  true,
 			Environment: payload.Environment,
+			Platform:    platform,
 		},
 	}, nil
+}
+
+func (s *Server) hasConfiguredAPNsTopicForPlatform(platform string) bool {
+	if s == nil || s.cfg == nil {
+		return false
+	}
+	for _, notifier := range configuredNotifiers(s.cfg.Alerts) {
+		if _, ok := notifier.APNsTopicForPlatform(platform); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) humaClearDevicePushToken(ctx context.Context, _ *struct{}) (*devicePushOutput, error) {

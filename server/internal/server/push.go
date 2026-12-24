@@ -6,4 +6,5 @@ package server
 type devicePushRequestPayload struct {
 	PushToken   *string `json:"push_token"`
 	Environment string  `json:"environment"`
+	Platform    string  `json:"platform"`
 }

@@ -1195,6 +1195,11 @@ components:
             - sandbox
             - production
           type: string
+        platform:
+          enum:
+            - ios
+            - macos
+          type: string
         registered:
           type: boolean
       required:
@@ -3238,6 +3243,12 @@ components:
           enum:
             - sandbox
             - production
+          type: string
+        platform:
+          description: Apple APNs client platform (ios or macos). Defaults to ios when omitted for compatibility with existing iOS clients.
+          enum:
+            - ios
+            - macos
           type: string
         push_token:
           description: APNs device push token (pass empty string to clear registration).
@@ -5780,7 +5791,7 @@ paths:
         - Devices
   /v1/devices/push:
     delete:
-      description: Idempotently clears the authenticated device's registered APNs push token and environment.
+      description: Idempotently clears the authenticated device's registered APNs push token, environment, and platform.
       operationId: clearDevicePushToken
       responses:
         "200":
@@ -5816,7 +5827,7 @@ paths:
       tags:
         - Devices
     post:
-      description: Registers, updates, or clears (when push_token is empty) the authenticated device's APNs push token and environment.
+      description: Registers, updates, or clears (when push_token is empty) the authenticated device's APNs push token, environment, and platform.
       operationId: registerDevicePushToken
       requestBody:
         content:

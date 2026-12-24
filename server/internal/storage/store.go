@@ -347,6 +347,10 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		_ = metaWriteDB.Close()
 		return nil, fmt.Errorf("initialize meta schema: %w", err)
 	}
+	if _, err := ensureDevicePushColumns(metaWriteDB); err != nil {
+		_ = metaWriteDB.Close()
+		return nil, fmt.Errorf("migrate devices schema: %w", err)
+	}
 
 	metaReadDB, err := openReaderDB(metaPath, false)
 	if err != nil {

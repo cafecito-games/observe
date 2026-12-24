@@ -762,13 +762,22 @@ func (c *Client) RevokeDevice(ctx context.Context, deviceID string) error {
 
 // RegisterPushToken registers or updates the calling enrolled device's APNs push token
 // and environment ("sandbox" or "production") via POST /v1/devices/push.
+// Existing callers that omit platform default server-side to PushPlatformIOS.
 func (c *Client) RegisterPushToken(ctx context.Context, pushToken, environment string) (DevicePushResponse, error) {
+	return c.RegisterPushTokenWithPlatform(ctx, pushToken, environment, "")
+}
+
+// RegisterPushTokenWithPlatform registers or updates the calling enrolled device's APNs
+// push token, environment ("sandbox" or "production"), and platform ("ios" or "macos")
+// via POST /v1/devices/push.
+func (c *Client) RegisterPushTokenWithPlatform(ctx context.Context, pushToken, environment, platform string) (DevicePushResponse, error) {
 	if strings.TrimSpace(pushToken) == "" {
 		return DevicePushResponse{}, errors.New("observe client: push token is required (use ClearPushToken to unregister)")
 	}
 	return c.postDevicePush(ctx, DevicePushRequest{
 		PushToken:   pushToken,
 		Environment: environment,
+		Platform:    platform,
 	})
 }
 

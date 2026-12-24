@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -54,10 +55,10 @@ var (
 	ErrAPNsQueueFull = errors.New("apns notification queue is full")
 )
 
-// PushTargetStore provides active enrolled iOS push targets and clears stale tokens.
+// PushTargetStore provides active enrolled push targets and clears stale or mismatched tokens.
 type PushTargetStore interface {
 	ListActivePushTargets(ctx context.Context) ([]model.PushTarget, error)
-	ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment string) error
+	ClearDevicePushTokenIfMatch(ctx context.Context, deviceID, pushToken, environment, platform string) error
 }
 
 // APNsOption configures optional dependencies for an APNsNotifier.
@@ -112,7 +113,7 @@ func WithAPNsQueueSize(queueSize int) APNsOption {
 type APNsNotifier struct {
 	keyID              string
 	teamID             string
-	topic              string
+	topics             map[string]string
 	signingKey         *ecdsa.PrivateKey
 	productionEndpoint string
 	sandboxEndpoint    string
@@ -153,7 +154,7 @@ func NewAPNsNotifier(notifierConfig config.NotifierConfig, options ...APNsOption
 	notifier := &APNsNotifier{
 		keyID:              settings.KeyID,
 		teamID:             settings.TeamID,
-		topic:              settings.Topic,
+		topics:             maps.Clone(settings.Topics),
 		signingKey:         settings.SigningKey,
 		productionEndpoint: settings.ProductionEndpoint,
 		sandboxEndpoint:    settings.SandboxEndpoint,
@@ -385,13 +386,27 @@ func (n *APNsNotifier) deliverToTarget(
 	if !ok {
 		logger.Warn("apns skipping push target with unsupported environment",
 			"device_id", target.DeviceID,
+			"platform", target.PushPlatform,
 			"environment", target.PushEnvironment,
 			"rule_id", event.RuleID,
+			"destination", event.Destination,
 		)
 		return
 	}
 
 	if target.PushToken == "" {
+		return
+	}
+
+	topic, ok := n.topicForPlatform(target.PushPlatform)
+	if !ok {
+		logger.Warn("apns skipping push target with unresolvable platform topic",
+			"device_id", target.DeviceID,
+			"platform", target.PushPlatform,
+			"environment", target.PushEnvironment,
+			"rule_id", event.RuleID,
+			"destination", event.Destination,
+		)
 		return
 	}
 
@@ -407,6 +422,8 @@ func (n *APNsNotifier) deliverToTarget(
 	if err != nil {
 		logger.Error("apns failed to create push request",
 			"device_id", target.DeviceID,
+			"platform", target.PushPlatform,
+			"topic", topic,
 			"environment", target.PushEnvironment,
 			"rule_id", event.RuleID,
 			"error", err,
@@ -415,7 +432,7 @@ func (n *APNsNotifier) deliverToTarget(
 	}
 
 	request.Header.Set("authorization", "bearer "+jwtToken)
-	request.Header.Set("apns-topic", n.topic)
+	request.Header.Set("apns-topic", topic)
 	request.Header.Set("apns-push-type", apnsPushTypeAlert)
 	request.Header.Set("apns-priority", priority)
 	request.Header.Set("content-type", "application/json")
@@ -427,6 +444,8 @@ func (n *APNsNotifier) deliverToTarget(
 		}
 		logger.Error("apns request failed",
 			"device_id", target.DeviceID,
+			"platform", target.PushPlatform,
+			"topic", topic,
 			"environment", target.PushEnvironment,
 			"rule_id", event.RuleID,
 			"destination", event.Destination,
@@ -442,29 +461,60 @@ func (n *APNsNotifier) deliverToTarget(
 	}
 
 	reason := parseAPNsErrorReason(bodyBytes)
-	shouldClearToken := response.StatusCode == http.StatusGone ||
-		(response.StatusCode == http.StatusBadRequest &&
-			(reason == apnsReasonBadDeviceToken || reason == apnsReasonDeviceTokenNotForTopic))
+	isTopicMismatch := response.StatusCode == http.StatusBadRequest && reason == apnsReasonDeviceTokenNotForTopic
+	isStaleToken := response.StatusCode == http.StatusGone ||
+		(response.StatusCode == http.StatusBadRequest && reason == apnsReasonBadDeviceToken)
 
-	if shouldClearToken {
-		if clearErr := store.ClearDevicePushTokenIfMatch(ctx, target.DeviceID, target.PushToken, target.PushEnvironment); clearErr != nil {
+	if isTopicMismatch || isStaleToken {
+		failureKind := "stale_token"
+		if isTopicMismatch {
+			failureKind = "topic_mismatch"
+		}
+		if clearErr := store.ClearDevicePushTokenIfMatch(ctx, target.DeviceID, target.PushToken, target.PushEnvironment, target.PushPlatform); clearErr != nil {
 			if !errors.Is(clearErr, context.Canceled) {
-				logger.Error("apns failed to clear stale device push token",
+				message := "apns failed to clear stale device push token"
+				if isTopicMismatch {
+					message = "apns failed to clear device push token after topic mismatch"
+				}
+				logger.Error(message,
 					"device_id", target.DeviceID,
+					"platform", target.PushPlatform,
+					"topic", topic,
 					"environment", target.PushEnvironment,
 					"status", response.StatusCode,
 					"reason", reason,
+					"failure_kind", failureKind,
+					"rule_id", event.RuleID,
+					"destination", event.Destination,
 					"error", clearErr,
 				)
 			}
 			return
 		}
-		logger.Info("apns handled stale device push token response",
+		if isTopicMismatch {
+			logger.Warn("apns cleared device push token due to topic mismatch; verify configured apns topic for device platform",
+				"device_id", target.DeviceID,
+				"platform", target.PushPlatform,
+				"topic", topic,
+				"environment", target.PushEnvironment,
+				"status", response.StatusCode,
+				"reason", reason,
+				"failure_kind", failureKind,
+				"rule_id", event.RuleID,
+				"destination", event.Destination,
+			)
+			return
+		}
+		logger.Info("apns cleared stale device push token",
 			"device_id", target.DeviceID,
+			"platform", target.PushPlatform,
+			"topic", topic,
 			"environment", target.PushEnvironment,
 			"status", response.StatusCode,
 			"reason", reason,
+			"failure_kind", failureKind,
 			"rule_id", event.RuleID,
+			"destination", event.Destination,
 		)
 		return
 	}
@@ -477,12 +527,31 @@ func (n *APNsNotifier) deliverToTarget(
 
 	logger.Warn("apns rejected push notification",
 		"device_id", target.DeviceID,
+		"platform", target.PushPlatform,
+		"topic", topic,
 		"environment", target.PushEnvironment,
 		"status", response.StatusCode,
 		"reason", reason,
 		"rule_id", event.RuleID,
 		"destination", event.Destination,
 	)
+}
+
+func (n *APNsNotifier) topicForPlatform(platform string) (string, bool) {
+	if len(n.topics) == 0 {
+		return "", false
+	}
+	if platform == "" {
+		// Pre-upgrade device rows predate the push_platform column and resolve
+		// only to the configured iOS default topic (never to another platform).
+		topic, ok := n.topics[config.PushPlatformIOS]
+		return topic, ok && topic != ""
+	}
+	if !config.IsValidPushPlatform(platform) {
+		return "", false
+	}
+	topic, ok := n.topics[platform]
+	return topic, ok && topic != ""
 }
 
 func (n *APNsNotifier) endpointForEnvironment(environment string) (string, bool) {

@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS devices (
     last_seen_at     INTEGER,
     revoked_at       INTEGER,
     push_token       TEXT,
-    push_environment TEXT
+    push_environment TEXT,
+    push_platform    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_devices_created ON devices(created_at DESC);
 

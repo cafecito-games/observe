@@ -6,7 +6,10 @@
 #   observe alerts submit --file alerts.yaml --dry-run
 #   observe alerts submit --file alerts.yaml
 #
-# Full documentation: docs/alerts.md
+# Destinations named in `notify:` are declared by the server operator under
+# `alerts.notifiers` in observe.yaml (Discord `vox` webhooks/bots or Apple APNs
+# push notifiers with per-platform `topics` for multiple bundle IDs such as
+# `ios` and `macos`). Full documentation: docs/alerts.md
 
 ruleset: game-server           # required; ^[a-z0-9][a-z0-9_-]{0,63}$
 project: game-server           # default project for rules that omit `project`

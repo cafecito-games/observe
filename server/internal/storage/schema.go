@@ -36,6 +36,9 @@ var addErrorCountSQL string
 //go:embed schema/add_services_json.sql
 var addServicesJSONSQL string
 
+//go:embed schema/add_device_push_platform.sql
+var addDevicePushPlatformSQL string
+
 //go:embed schema/logs_delete_trigger.sql
 var logsDeleteTriggerSQL string
 
@@ -228,6 +231,8 @@ func tableColumns(db *sql.DB, tableName string) (map[string]bool, error) {
 		pragmaSQL = `PRAGMA table_info(events)`
 	case "transactions":
 		pragmaSQL = `PRAGMA table_info(transactions)`
+	case "devices":
+		pragmaSQL = `PRAGMA table_info(devices)`
 	default:
 		return nil, fmt.Errorf("unsupported table inspection target %q", tableName)
 	}
@@ -265,6 +270,10 @@ func eventTableColumns(db *sql.DB) (map[string]bool, error) {
 
 func transactionTableColumns(db *sql.DB) (map[string]bool, error) {
 	return tableColumns(db, "transactions")
+}
+
+func deviceTableColumns(db *sql.DB) (map[string]bool, error) {
+	return tableColumns(db, "devices")
 }
 
 func partitionHasSymbolicationColumns(db *sql.DB) (bool, error) {
@@ -558,6 +567,58 @@ func ensureTransactionSummaryColumns(db *sql.DB) (bool, error) {
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit transactions schema migration: %w", err)
+	}
+	return true, nil
+}
+
+// ensureDevicePushColumns additively migrates the devices table in meta.db so
+// enrolled devices can persist their APNs push platform without rewriting
+// pre-upgrade rows. Existing rows keep NULL push_platform, which resolves to
+// the default iOS topic at delivery time. Missing columns are added atomically
+// inside a single SQLite transaction, and replaying converges cleanly.
+func ensureDevicePushColumns(db *sql.DB) (bool, error) {
+	cols, err := deviceTableColumns(db)
+	if err != nil {
+		return false, fmt.Errorf("inspect devices columns: %w", err)
+	}
+	if len(cols) == 0 {
+		return false, errors.New("inspect devices columns: devices table does not exist")
+	}
+
+	type columnMigration struct {
+		name string
+		ddl  string
+	}
+	migrations := []columnMigration{
+		{
+			name: "push_platform",
+			ddl:  addDevicePushPlatformSQL,
+		},
+	}
+
+	var pending []columnMigration
+	for _, migration := range migrations {
+		if !cols[migration.name] {
+			pending = append(pending, migration)
+		}
+	}
+	if len(pending) == 0 {
+		return false, nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("begin devices schema migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, migration := range pending {
+		if _, execErr := tx.Exec(migration.ddl); execErr != nil {
+			return false, fmt.Errorf("add %s column: %w", migration.name, execErr)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit devices schema migration: %w", err)
 	}
 	return true, nil
 }

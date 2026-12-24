@@ -614,24 +614,26 @@ func TestEnrollStoreDevicePushColumnsAndReadOnlyArchiveMode(t *testing.T) {
 	claimed, err := store.ClaimCode(ctx, created.Code, "Push Phone")
 	require.NoError(t, err)
 
-	// Verify additive push_token and push_environment nullable columns round-trip cleanly.
+	// Verify additive push_token, push_environment, and push_platform nullable columns round-trip cleanly.
 	_, err = store.metaWriteDB.ExecContext(ctx, `
 		UPDATE devices
-		SET push_token = ?, push_environment = ?
+		SET push_token = ?, push_environment = ?, push_platform = ?
 		WHERE id = ?
-	`, "apns-device-hex-token", "production", claimed.Device.ID)
+	`, "apns-device-hex-token", "production", "macos", claimed.Device.ID)
 	require.NoError(t, err)
 
 	lookedUp, err := store.LookupDeviceByToken(ctx, claimed.Token)
 	require.NoError(t, err)
 	assert.Equal(t, "apns-device-hex-token", lookedUp.PushToken)
 	assert.Equal(t, "production", lookedUp.PushEnvironment)
+	assert.Equal(t, "macos", lookedUp.PushPlatform)
 
 	devices, err := store.ListDevices(ctx)
 	require.NoError(t, err)
 	require.Len(t, devices, 1)
 	assert.Equal(t, "apns-device-hex-token", devices[0].PushToken)
 	assert.Equal(t, "production", devices[0].PushEnvironment)
+	assert.Equal(t, "macos", devices[0].PushPlatform)
 
 	// Write a partition so we can verify archive read-only behavior.
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
@@ -666,9 +668,9 @@ func TestEnrollStoreDevicePushColumnsAndReadOnlyArchiveMode(t *testing.T) {
 
 	require.ErrorIs(t, archiveStore.RevokeDevice(ctx, claimed.Device.ID), ErrReadOnly)
 	require.ErrorIs(t, archiveStore.TouchDevice(ctx, claimed.Device.ID), ErrReadOnly)
-	require.ErrorIs(t, archiveStore.SetDevicePushToken(ctx, claimed.Device.ID, "tok", model.PushEnvironmentProduction), ErrReadOnly)
+	require.ErrorIs(t, archiveStore.SetDevicePushToken(ctx, claimed.Device.ID, "tok", model.PushEnvironmentProduction, model.PushPlatformIOS), ErrReadOnly)
 	require.ErrorIs(t, archiveStore.ClearDevicePushToken(ctx, claimed.Device.ID), ErrReadOnly)
-	require.ErrorIs(t, archiveStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "tok", model.PushEnvironmentProduction), ErrReadOnly)
+	require.ErrorIs(t, archiveStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "tok", model.PushEnvironmentProduction, model.PushPlatformIOS), ErrReadOnly)
 
 	archiveTargets, err := archiveStore.ListActivePushTargets(ctx)
 	require.NoError(t, err)
@@ -708,15 +710,15 @@ func TestEnrollStoreDevicePushLifecycleAndRevocation(t *testing.T) {
 	thirdDevice, err := enrollStore.ClaimCode(ctx, thirdCode.Code, "Unregistered Phone")
 	require.NoError(t, err)
 
-	// Register push tokens in both environments.
-	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-sandbox", model.PushEnvironmentSandbox))
-	require.NoError(t, enrollStore.SetDevicePushToken(ctx, secondDevice.Device.ID, "apns-second-prod", model.PushEnvironmentProduction))
+	// Register push tokens in both environments and platforms.
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-sandbox", model.PushEnvironmentSandbox, model.PushPlatformIOS))
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, secondDevice.Device.ID, "apns-second-prod", model.PushEnvironmentProduction, model.PushPlatformMacOS))
 
-	// Idempotent re-registration with identical token and environment succeeds.
-	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-sandbox", model.PushEnvironmentSandbox))
+	// Idempotent re-registration with identical token, environment, and platform succeeds.
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-sandbox", model.PushEnvironmentSandbox, model.PushPlatformIOS))
 
-	// Updating replaces both token and environment.
-	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-prod", model.PushEnvironmentProduction))
+	// Updating replaces token, environment, and platform.
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "apns-first-prod", model.PushEnvironmentProduction, model.PushPlatformIOS))
 
 	targets, err := enrollStore.ListActivePushTargets(ctx)
 	require.NoError(t, err)
@@ -725,11 +727,13 @@ func TestEnrollStoreDevicePushLifecycleAndRevocation(t *testing.T) {
 			DeviceID:        secondDevice.Device.ID,
 			PushToken:       "apns-second-prod",
 			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformMacOS,
 		},
 		{
 			DeviceID:        firstDevice.Device.ID,
 			PushToken:       "apns-first-prod",
 			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformIOS,
 		},
 	}, targets)
 
@@ -738,11 +742,13 @@ func TestEnrollStoreDevicePushLifecycleAndRevocation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "apns-first-prod", lookedUpFirst.PushToken)
 	assert.Equal(t, model.PushEnvironmentProduction, lookedUpFirst.PushEnvironment)
+	assert.Equal(t, model.PushPlatformIOS, lookedUpFirst.PushPlatform)
 
 	lookedUpThird, err := enrollStore.LookupDeviceByToken(ctx, thirdDevice.Token)
 	require.NoError(t, err)
 	assert.Empty(t, lookedUpThird.PushToken)
 	assert.Empty(t, lookedUpThird.PushEnvironment)
+	assert.Empty(t, lookedUpThird.PushPlatform)
 
 	// Revoking a device MUST immediately exclude its push token from ListActivePushTargets
 	// and forbid subsequent SetDevicePushToken updates.
@@ -754,36 +760,38 @@ func TestEnrollStoreDevicePushLifecycleAndRevocation(t *testing.T) {
 			DeviceID:        firstDevice.Device.ID,
 			PushToken:       "apns-first-prod",
 			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformIOS,
 		},
 	}, targets)
 
-	err = enrollStore.SetDevicePushToken(ctx, secondDevice.Device.ID, "apns-revoked-attempt", model.PushEnvironmentSandbox)
+	err = enrollStore.SetDevicePushToken(ctx, secondDevice.Device.ID, "apns-revoked-attempt", model.PushEnvironmentSandbox, model.PushPlatformMacOS)
 	require.ErrorIs(t, err, ErrDeviceNotFound)
 
 	// ClearDevicePushToken works on revoked devices (for APNs unregistered feedback cleanup) and is idempotent.
 	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, secondDevice.Device.ID))
 	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, secondDevice.Device.ID))
 
-	// ClearDevicePushToken on an active device sets both columns to SQL NULL and is idempotent.
+	// ClearDevicePushToken on an active device sets all three push columns to SQL NULL and is idempotent.
 	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, firstDevice.Device.ID))
 	require.NoError(t, enrollStore.ClearDevicePushToken(ctx, firstDevice.Device.ID))
 
-	var storedToken, storedEnvironment sql.NullString
+	var storedToken, storedEnvironment, storedPlatform sql.NullString
 	require.NoError(t, store.metaReadDB.QueryRowContext(ctx, `
-		SELECT push_token, push_environment
+		SELECT push_token, push_environment, push_platform
 		FROM devices
 		WHERE id = ?
-	`, firstDevice.Device.ID).Scan(&storedToken, &storedEnvironment))
+	`, firstDevice.Device.ID).Scan(&storedToken, &storedEnvironment, &storedPlatform))
 	assert.False(t, storedToken.Valid)
 	assert.False(t, storedEnvironment.Valid)
+	assert.False(t, storedPlatform.Valid)
 
 	targets, err = enrollStore.ListActivePushTargets(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, targets)
 
 	// Fail-closed input validation.
-	require.ErrorIs(t, enrollStore.SetDevicePushToken(ctx, "", "apns-tok", model.PushEnvironmentSandbox), ErrDeviceNotFound)
-	require.ErrorIs(t, enrollStore.SetDevicePushToken(ctx, "dev_does_not_exist", "apns-tok", model.PushEnvironmentSandbox), ErrDeviceNotFound)
+	require.ErrorIs(t, enrollStore.SetDevicePushToken(ctx, "", "apns-tok", model.PushEnvironmentSandbox, model.PushPlatformIOS), ErrDeviceNotFound)
+	require.ErrorIs(t, enrollStore.SetDevicePushToken(ctx, "dev_does_not_exist", "apns-tok", model.PushEnvironmentSandbox, model.PushPlatformIOS), ErrDeviceNotFound)
 	require.ErrorIs(t, enrollStore.ClearDevicePushToken(ctx, ""), ErrDeviceNotFound)
 	require.ErrorIs(t, enrollStore.ClearDevicePushToken(ctx, "dev_does_not_exist"), ErrDeviceNotFound)
 
@@ -796,13 +804,18 @@ func TestEnrollStoreDevicePushLifecycleAndRevocation(t *testing.T) {
 		"line\nbreak",
 		strings.Repeat("a", model.MaxPushTokenLength+1),
 	} {
-		err = enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, invalidToken, model.PushEnvironmentSandbox)
+		err = enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, invalidToken, model.PushEnvironmentSandbox, model.PushPlatformIOS)
 		require.ErrorIs(t, err, ErrInvalidPushToken, "token=%q", invalidToken)
 	}
 
 	for _, invalidEnvironment := range []string{"", " ", "dev", "staging", "SANDBOX", "PRODUCTION", " sandbox "} {
-		err = enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "valid-apns-token", invalidEnvironment)
+		err = enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "valid-apns-token", invalidEnvironment, model.PushPlatformIOS)
 		require.ErrorIs(t, err, ErrInvalidPushEnvironment, "environment=%q", invalidEnvironment)
+	}
+
+	for _, invalidPlatform := range []string{"", " ", "android", "watchos", "tvos", "IOS", "MACOS", " ios "} {
+		err = enrollStore.SetDevicePushToken(ctx, firstDevice.Device.ID, "valid-apns-token", model.PushEnvironmentProduction, invalidPlatform)
+		require.ErrorIs(t, err, ErrInvalidPushPlatform, "platform=%q", invalidPlatform)
 	}
 
 	// Legacy or malformed database rows with empty token or invalid environment are excluded from push targets.
@@ -836,53 +849,202 @@ func TestEnrollStoreClearDevicePushTokenIfMatch(t *testing.T) {
 	claimed, err := enrollStore.ClaimCode(ctx, code.Code, "On-Call iPhone")
 	require.NoError(t, err)
 
-	require.NoError(t, enrollStore.SetDevicePushToken(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction))
+	siblingCode, err := enrollStore.CreateCode(ctx, "mac", model.DefaultDeviceGrants(), 5*time.Minute)
+	require.NoError(t, err)
+	sibling, err := enrollStore.ClaimCode(ctx, siblingCode.Code, "On-Call Mac")
+	require.NoError(t, err)
+
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction, model.PushPlatformIOS))
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, sibling.Device.ID, "token-v1", model.PushEnvironmentProduction, model.PushPlatformMacOS))
 
 	// Mismatched token leaves token-v1 intact and returns nil.
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-stale", model.PushEnvironmentProduction))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-stale", model.PushEnvironmentProduction, model.PushPlatformIOS))
+	// Mismatched environment leaves token-v1 intact and returns nil.
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentSandbox, model.PushPlatformIOS))
+	// Mismatched platform leaves token-v1 intact and returns nil.
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction, model.PushPlatformMacOS))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction, ""))
+
 	targets, err := enrollStore.ListActivePushTargets(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []model.PushTarget{{
-		DeviceID:        claimed.Device.ID,
-		PushToken:       "token-v1",
-		PushEnvironment: model.PushEnvironmentProduction,
-	}}, targets)
-
-	// Mismatched environment leaves token-v1 intact and returns nil.
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentSandbox))
-	targets, err = enrollStore.ListActivePushTargets(ctx)
-	require.NoError(t, err)
-	require.Equal(t, []model.PushTarget{{
-		DeviceID:        claimed.Device.ID,
-		PushToken:       "token-v1",
-		PushEnvironment: model.PushEnvironmentProduction,
-	}}, targets)
+	require.ElementsMatch(t, []model.PushTarget{
+		{
+			DeviceID:        claimed.Device.ID,
+			PushToken:       "token-v1",
+			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformIOS,
+		},
+		{
+			DeviceID:        sibling.Device.ID,
+			PushToken:       "token-v1",
+			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformMacOS,
+		},
+	}, targets)
 
 	// Empty or unknown device ID / invalid inputs are harmless no-ops.
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, "", "token-v1", model.PushEnvironmentProduction))
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, "dev_missing", "token-v1", model.PushEnvironmentProduction))
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "", model.PushEnvironmentProduction))
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", "invalid"))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, "", "token-v1", model.PushEnvironmentProduction, model.PushPlatformIOS))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, "dev_missing", "token-v1", model.PushEnvironmentProduction, model.PushPlatformIOS))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "", model.PushEnvironmentProduction, model.PushPlatformIOS))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", "invalid", model.PushPlatformIOS))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction, "android"))
 
 	// Rotate to token-v2, then attempt stale clear for token-v1: token-v2 must survive.
-	require.NoError(t, enrollStore.SetDevicePushToken(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox))
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction))
+	require.NoError(t, enrollStore.SetDevicePushToken(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox, model.PushPlatformIOS))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v1", model.PushEnvironmentProduction, model.PushPlatformIOS))
 
 	lookedUp, err := enrollStore.LookupDeviceByToken(ctx, claimed.Token)
 	require.NoError(t, err)
 	assert.Equal(t, "token-v2", lookedUp.PushToken)
 	assert.Equal(t, model.PushEnvironmentSandbox, lookedUp.PushEnvironment)
+	assert.Equal(t, model.PushPlatformIOS, lookedUp.PushPlatform)
 
-	// Matching (deviceID, token-v2, sandbox) clears both columns atomically and is idempotent.
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox))
-	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox))
+	// Matching (deviceID, token-v2, sandbox, ios) clears only that device's columns atomically and leaves sibling intact.
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox, model.PushPlatformIOS))
+	require.NoError(t, enrollStore.ClearDevicePushTokenIfMatch(ctx, claimed.Device.ID, "token-v2", model.PushEnvironmentSandbox, model.PushPlatformIOS))
 
 	lookedUp, err = enrollStore.LookupDeviceByToken(ctx, claimed.Token)
 	require.NoError(t, err)
 	assert.Empty(t, lookedUp.PushToken)
 	assert.Empty(t, lookedUp.PushEnvironment)
+	assert.Empty(t, lookedUp.PushPlatform)
 
+	// Sibling Mac device MUST remain untouched.
 	targets, err = enrollStore.ListActivePushTargets(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, targets)
+	assert.Equal(t, []model.PushTarget{{
+		DeviceID:        sibling.Device.ID,
+		PushToken:       "token-v1",
+		PushEnvironment: model.PushEnvironmentProduction,
+		PushPlatform:    model.PushPlatformMacOS,
+	}}, targets)
+}
+
+func TestEnrollStorePreUpgradeDevicesTableMigrationAndReplay(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	metaPath := filepath.Join(dataDir, "meta.db")
+
+	// Seed a pre-upgrade meta.db whose devices table predates the push_platform column.
+	legacyDB, err := openWriterDB(metaPath)
+	require.NoError(t, err)
+
+	_, err = legacyDB.Exec(`
+CREATE TABLE devices (
+    id               TEXT PRIMARY KEY,
+    display_name     TEXT NOT NULL,
+    token_hash       TEXT NOT NULL UNIQUE,
+    grants           TEXT NOT NULL DEFAULT '[]',
+    created_at       INTEGER NOT NULL,
+    last_seen_at     INTEGER,
+    revoked_at       INTEGER,
+    push_token       TEXT,
+    push_environment TEXT
+);`)
+	require.NoError(t, err)
+
+	legacyToken := "obs_dev_pre_upgrade_token_1234567890"
+	legacyHash := hashEnrollSecret(legacyToken)
+	_, err = legacyDB.Exec(`
+		INSERT INTO devices (id, display_name, token_hash, grants, created_at, push_token, push_environment)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "dev_legacy_ios", "Legacy iPhone", legacyHash, `["query","alert-push"]`, time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC).UnixNano(), "legacy-ios-push-token", model.PushEnvironmentProduction)
+	require.NoError(t, err)
+
+	// Confirm pre-upgrade devices table has no push_platform column.
+	preCols, err := deviceTableColumns(legacyDB)
+	require.NoError(t, err)
+	assert.False(t, preCols["push_platform"])
+	require.NoError(t, legacyDB.Close())
+
+	// Opening storage.Store must additively migrate devices in one transaction while preserving existing rows.
+	store, err := Open(config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       14,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       50 * time.Millisecond,
+	}, testProjects())
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	postCols, err := deviceTableColumns(store.metaWriteDB)
+	require.NoError(t, err)
+	assert.True(t, postCols["push_platform"])
+
+	// Replaying ensureDevicePushColumns directly is a clean idempotent no-op.
+	migratedAgain, err := ensureDevicePushColumns(store.metaWriteDB)
+	require.NoError(t, err)
+	assert.False(t, migratedAgain)
+
+	// Pre-upgrade device row survived intact with empty PushPlatform (NULL in SQLite).
+	legacyDevice, err := store.LookupDeviceByToken(ctx, legacyToken)
+	require.NoError(t, err)
+	assert.Equal(t, "dev_legacy_ios", legacyDevice.ID)
+	assert.Equal(t, "legacy-ios-push-token", legacyDevice.PushToken)
+	assert.Equal(t, model.PushEnvironmentProduction, legacyDevice.PushEnvironment)
+	assert.Empty(t, legacyDevice.PushPlatform)
+
+	targets, err := store.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []model.PushTarget{{
+		DeviceID:        "dev_legacy_ios",
+		PushToken:       "legacy-ios-push-token",
+		PushEnvironment: model.PushEnvironmentProduction,
+		PushPlatform:    "",
+	}}, targets)
+
+	// Enroll a new macOS device alongside the migrated legacy iOS device.
+	macCode, err := store.CreateCode(ctx, "mac", model.DefaultDeviceGrants(), 5*time.Minute)
+	require.NoError(t, err)
+	macClaimed, err := store.ClaimCode(ctx, macCode.Code, "Studio Mac")
+	require.NoError(t, err)
+	require.NoError(t, store.SetDevicePushToken(ctx, macClaimed.Device.ID, "mac-push-token", model.PushEnvironmentProduction, model.PushPlatformMacOS))
+
+	// ClearDevicePushTokenIfMatch with empty platform clears a legacy NULL push_platform row only when matched,
+	// without disturbing the sibling Mac row.
+	require.NoError(t, store.ClearDevicePushTokenIfMatch(ctx, "dev_legacy_ios", "legacy-ios-push-token", model.PushEnvironmentProduction, model.PushPlatformIOS))
+	stillLegacy, err := store.LookupDeviceByToken(ctx, legacyToken)
+	require.NoError(t, err)
+	assert.Equal(t, "legacy-ios-push-token", stillLegacy.PushToken, "mismatched non-empty platform must not clear legacy NULL platform row")
+
+	require.NoError(t, store.Close())
+
+	// Reopening storage.Open converges cleanly and preserves both rows.
+	reopened, err := Open(config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       14,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       50 * time.Millisecond,
+	}, testProjects())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reopened.Close()) }()
+
+	reopenedTargets, err := reopened.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []model.PushTarget{
+		{
+			DeviceID:        "dev_legacy_ios",
+			PushToken:       "legacy-ios-push-token",
+			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    "",
+		},
+		{
+			DeviceID:        macClaimed.Device.ID,
+			PushToken:       "mac-push-token",
+			PushEnvironment: model.PushEnvironmentProduction,
+			PushPlatform:    model.PushPlatformMacOS,
+		},
+	}, reopenedTargets)
+
+	// Clearing the legacy row with platform="" succeeds and leaves the Mac row untouched.
+	require.NoError(t, reopened.ClearDevicePushTokenIfMatch(ctx, "dev_legacy_ios", "legacy-ios-push-token", model.PushEnvironmentProduction, ""))
+	afterClearTargets, err := reopened.ListActivePushTargets(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []model.PushTarget{{
+		DeviceID:        macClaimed.Device.ID,
+		PushToken:       "mac-push-token",
+		PushEnvironment: model.PushEnvironmentProduction,
+		PushPlatform:    model.PushPlatformMacOS,
+	}}, afterClearTargets)
 }

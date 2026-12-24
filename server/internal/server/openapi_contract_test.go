@@ -578,7 +578,11 @@ func startPopulatedContractServer(t *testing.T) populatedContractFixture {
 		Alerts: config.AlertsConfig{
 			EvalInterval: time.Hour,
 			Notifier: config.NotifierConfig{
-				Type: "noop",
+				Type: "apns",
+				Topics: map[string]string{
+					config.PushPlatformIOS:   "com.cafecito.observe",
+					config.PushPlatformMacOS: "com.cafecito.observe.mac",
+				},
 			},
 			Rules: []config.AlertRuleEntry{
 				{
@@ -2214,27 +2218,46 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(pushBody, &pushResult))
 		assert.True(t, pushResult.Registered)
 		assert.Equal(t, model.PushEnvironmentSandbox, pushResult.Environment)
+		assert.Equal(t, model.PushPlatformIOS, pushResult.Platform)
 
-		// Clearing via POST with empty push_token also matches the schema (environment omitted).
+		// Clearing via POST with empty push_token also matches the schema (environment and platform omitted).
 		clearViaPostBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":""}`), http.StatusOK)
 		var clearedViaPostResult model.DevicePushResponse
 		require.NoError(t, json.Unmarshal(clearViaPostBody, &clearedViaPostResult))
 		assert.False(t, clearedViaPostResult.Registered)
 		assert.Empty(t, clearedViaPostResult.Environment)
+		assert.Empty(t, clearedViaPostResult.Platform)
 
-		// Re-register with production environment before exercising DELETE /v1/devices/push.
-		reRegisterBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":"apns-contract-token-prod","environment":"production"}`), http.StatusOK)
+		// Re-register with production environment and explicit macos platform before exercising DELETE /v1/devices/push.
+		reRegisterBody := assertJSONContract(t, "populated", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":"apns-contract-token-prod","environment":"production","platform":"macos"}`), http.StatusOK)
 		var reRegisterResult model.DevicePushResponse
 		require.NoError(t, json.Unmarshal(reRegisterBody, &reRegisterResult))
 		assert.True(t, reRegisterResult.Registered)
 		assert.Equal(t, model.PushEnvironmentProduction, reRegisterResult.Environment)
+		assert.Equal(t, model.PushPlatformMacOS, reRegisterResult.Platform)
 
 		assertJSONContract(t, "empty", http.MethodPost, "/v1/devices/push", emptyBaseURL, "/v1/devices/push", "", []byte(`{"push_token":""}`), http.StatusUnauthorized)
 		assertJSONContract(t, "error-400", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":"apns-contract-token","environment":"staging"}`), http.StatusBadRequest)
+		assertJSONContract(t, "error-400-platform", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, []byte(`{"push_token":"apns-contract-token","environment":"sandbox","platform":"android"}`), http.StatusBadRequest)
 		assertJSONContract(t, "error-401", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", populated.queryToken, []byte(`{"push_token":"apns-contract-token","environment":"sandbox"}`), http.StatusUnauthorized)
 		assertJSONContract(t, "error-403", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", populated.queryOnlyDeviceToken, []byte(`{"push_token":"apns-contract-token","environment":"sandbox"}`), http.StatusForbidden)
 		assertJSONContract(t, "error-413", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, bytes.Repeat([]byte(" "), maxQueryPatchBodyBytes+1), http.StatusRequestEntityTooLarge)
 		assertJSONContractWithHeaders(t, "error-415", http.MethodPost, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, "text/plain", []byte(`{"push_token":"apns-contract-token","environment":"sandbox"}`), http.StatusUnsupportedMediaType)
+
+		// Exercise 422 contract when registering a platform whose APNs topic is not configured on the server.
+		iosOnlyCfg := newTestConfig(t)
+		iosOnlyCfg.Server.AdminToken = "ios-only-admin-token"
+		iosOnlyCfg.Alerts.Notifier = config.NotifierConfig{
+			Type:     "apns",
+			BundleID: "com.cafecito.observe",
+		}
+		iosOnlyServer, iosOnlyStore := startTestServer(t, iosOnlyCfg)
+		iosOnlyDevice := enrollDeviceWithGrants(t, iosOnlyStore, "mac-unresolvable", model.DefaultDeviceGrants())
+		unresolvableBody := assertJSONContract(t, "error-422", http.MethodPost, "/v1/devices/push", "http://"+iosOnlyServer.QueryAddr(), "/v1/devices/push", iosOnlyDevice.Token, []byte(`{"push_token":"apns-contract-mac","environment":"production","platform":"macos"}`), http.StatusUnprocessableEntity)
+		var unresolvableProblem huma.ErrorModel
+		require.NoError(t, json.Unmarshal(unresolvableBody, &unresolvableProblem))
+		require.NotEmpty(t, unresolvableProblem.Errors)
+		assert.Equal(t, "body.platform", unresolvableProblem.Errors[0].Location)
 
 		clearHeaders, clearBody := assertJSONContractWithHeaders(t, "populated", http.MethodDelete, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", enrolledPrimaryDevice.Token, "", nil, http.StatusOK)
 		assert.Equal(t, "no-store", clearHeaders.Get("Cache-Control"))
@@ -2242,6 +2265,7 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		require.NoError(t, json.Unmarshal(clearBody, &clearResult))
 		assert.False(t, clearResult.Registered)
 		assert.Empty(t, clearResult.Environment)
+		assert.Empty(t, clearResult.Platform)
 
 		assertJSONContract(t, "empty", http.MethodDelete, "/v1/devices/push", emptyBaseURL, "/v1/devices/push", "", nil, http.StatusUnauthorized)
 		assertJSONContract(t, "error-401", http.MethodDelete, "/v1/devices/push", populated.queryBaseURL, "/v1/devices/push", populated.adminToken, nil, http.StatusUnauthorized)

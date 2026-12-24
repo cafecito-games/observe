@@ -68,7 +68,7 @@ func NewNotifierRegistry(cfg config.AlertsConfig, opts ...NotifierRegistryOption
 	}
 	source := cfg.Notifiers
 	if len(source) == 0 {
-		if cfg.Notifier == (config.NotifierConfig{}) {
+		if cfg.Notifier.IsZero() {
 			return nil, errors.New("alerts: at least one notifier destination must be configured")
 		}
 		singular := cfg.Notifier
@@ -76,8 +76,8 @@ func NewNotifierRegistry(cfg config.AlertsConfig, opts ...NotifierRegistryOption
 		source = map[string]config.NotifierConfig{
 			config.DefaultNotifierName: singular,
 		}
-	} else if cfg.Notifier != (config.NotifierConfig{}) {
-		if existing, ok := source[config.DefaultNotifierName]; !ok || existing != cfg.Notifier {
+	} else if !cfg.Notifier.IsZero() {
+		if existing, ok := source[config.DefaultNotifierName]; !ok || !existing.Equal(cfg.Notifier) {
 			return nil, errors.New("alerts: alerts.notifier conflicts with alerts.notifiers")
 		}
 	}

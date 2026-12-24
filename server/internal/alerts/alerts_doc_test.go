@@ -4,6 +4,11 @@
 package alerts_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,4 +105,39 @@ func TestAlertsDocOperatorConfigParsesCleanly(t *testing.T) {
 	assert.Contains(t, cfg.Alerts.Notifiers, "infra-critical")
 	assert.False(t, cfg.Alerts.Notifiers["infra-critical"].Default)
 	assert.Len(t, cfg.Alerts.Rules, 1)
+
+	apnsKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	apnsDER, err := x509.MarshalPKCS8PrivateKey(apnsKey)
+	require.NoError(t, err)
+	apnsPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: apnsDER}))
+
+	apnsYAML := extractMarkedYAML(t, string(docBytes), "<!-- example-apns-operator-config:start -->", "<!-- example-apns-operator-config:end -->")
+	apnsCfg, err := config.Parse([]byte(apnsYAML), func(key string) string {
+		switch key {
+		case "OBSERVE_QUERY_TOKEN":
+			return "test-query-token"
+		case "OBSERVE_ADMIN_TOKEN":
+			return "test-admin-token"
+		case "OBSERVE_KEY_GAME_SERVER":
+			return "0123456789abcdef0123456789abcdef"
+		case "DISCORD_GAME_ALERTS_WEBHOOK":
+			return "https://discord.com/api/webhooks/123/abc"
+		case "APNS_SIGNING_KEY":
+			return apnsPEM
+		default:
+			return ""
+		}
+	})
+	require.NoError(t, err, "APNs multi-platform operator config example in docs/alerts.md must parse and validate cleanly")
+	apnsNotifier, ok := apnsCfg.Alerts.Notifiers["apple-push"]
+	require.True(t, ok)
+	settings, err := config.ResolveAPNsSettings(apnsNotifier, nil)
+	require.NoError(t, err)
+	iosTopic, ok := settings.TopicForPlatform(config.PushPlatformIOS)
+	require.True(t, ok)
+	assert.Equal(t, "com.cafecito.observe", iosTopic)
+	macTopic, ok := settings.TopicForPlatform(config.PushPlatformMacOS)
+	require.True(t, ok)
+	assert.Equal(t, "com.cafecito.observe.mac", macTopic)
 }

@@ -4,18 +4,33 @@
 package alertsintegration
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/alerts"
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/server"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 const (
@@ -407,4 +422,207 @@ func hasTransition(history []client.AlertTransition, ruleID string, toState clie
 		}
 	}
 	return false
+}
+
+func TestAPNsMultiPlatformLiveServerRoundTrip(t *testing.T) {
+	if os.Getenv(integrationEnvVar) == "" {
+		t.Skipf("set %s=1 (or run `task alerts:integration`) to run the alerts end-to-end round trip", integrationEnvVar)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	derBytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	require.NoError(t, err)
+	pemText := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: derBytes}))
+
+	type apnsRequestRecord struct {
+		path  string
+		topic string
+	}
+	var (
+		mu       sync.Mutex
+		requests []apnsRequestRecord
+	)
+	mockAPNs := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		mu.Lock()
+		requests = append(requests, apnsRequestRecord{
+			path:  r.URL.Path,
+			topic: r.Header.Get("apns-topic"),
+		})
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	mockAPNs.EnableHTTP2 = true
+	mockAPNs.StartTLS()
+	t.Cleanup(mockAPNs.Close)
+
+	const (
+		iosTopic = "com.cafecito.observe"
+		macTopic = "com.cafecito.observe.mac"
+	)
+
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			IngestAddr:                      "127.0.0.1:0",
+			QueryAddr:                       "127.0.0.1:0",
+			AdvertiseURL:                    "http://127.0.0.1:8081",
+			EnrollmentAllowInsecureLoopback: true,
+			QueryToken:                      testQueryToken,
+			AdminToken:                      testAdminToken,
+			MaxEnvelopeBytes:                config.DefaultMaxEnvelopeBytes,
+			MaxAttachmentBytes:              config.DefaultMaxAttachmentBytes,
+			QueueSize:                       512,
+		},
+		Storage: config.StorageConfig{
+			DataDir:             t.TempDir(),
+			RetentionDays:       14,
+			MaxSeriesPerProject: 5000,
+			FlushInterval:       50 * time.Millisecond,
+		},
+		Projects: []config.ProjectConfig{{
+			ID:         testProjectID,
+			Slug:       testProjectSlug,
+			PublicKeys: []string{testProjectKey},
+		}},
+		Alerts: config.AlertsConfig{
+			EvalInterval: 50 * time.Millisecond,
+			Notifiers: map[string]config.NotifierConfig{
+				"apple-push": {
+					Type:   "apns",
+					KeyID:  "KEYID12345",
+					TeamID: "TEAMID6789",
+					Topics: map[string]string{
+						config.PushPlatformIOS:   iosTopic,
+						config.PushPlatformMacOS: macTopic,
+					},
+					SigningKey:         pemText,
+					ProductionEndpoint: mockAPNs.URL,
+					SandboxEndpoint:    mockAPNs.URL,
+					Default:            true,
+				},
+			},
+			Rules: []config.AlertRuleEntry{
+				{
+					ID:        "high-tick-apns",
+					Type:      "metric_threshold",
+					Severity:  "critical",
+					Project:   testProjectSlug,
+					Metric:    firingMetric,
+					Agg:       "max",
+					Window:    5 * time.Minute,
+					Op:        ">",
+					Threshold: 40,
+					Notify:    "apple-push",
+				},
+			},
+		},
+	}
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	registry, err := alerts.NewNotifierRegistry(cfg.Alerts, alerts.WithRegistryHTTPClient(mockAPNs.Client()))
+	require.NoError(t, err)
+	clock := newTestClock(time.Now().UTC())
+	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, registry, alerts.WithClock(clock.Now))
+
+	srv, err := server.New(cfg, store, server.WithEvaluator(evaluator))
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutdownCancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	queryURL := "http://" + srv.QueryAddr()
+	ingestURL := "http://" + srv.IngestAddr()
+	adminClient := client.New(queryURL, testQueryToken, client.WithAdminToken(testAdminToken))
+	anonClient := client.New(queryURL, "")
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+
+	registerPush := func(deviceToken string, reqBody model.DevicePushRequest) (*http.Response, []byte) {
+		raw, marshalErr := json.Marshal(reqBody)
+		require.NoError(t, marshalErr)
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, queryURL+"/v1/devices/push", bytes.NewReader(raw))
+		require.NoError(t, reqErr)
+		req.Header.Set("Authorization", "Bearer "+deviceToken)
+		req.Header.Set("Content-Type", "application/json")
+		resp, doErr := httpClient.Do(req)
+		require.NoError(t, doErr)
+		body, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, resp.Body.Close())
+		require.NoError(t, readErr)
+		return resp, body
+	}
+
+	// Enroll and register an iOS device and a macOS device.
+	iosEnroll, err := adminClient.CreateEnrollCode(ctx, "ios-e2e")
+	require.NoError(t, err)
+	iosDevice, err := anonClient.ClaimEnrollCode(ctx, iosEnroll.Code, "E2E iPhone")
+	require.NoError(t, err)
+
+	macEnroll, err := adminClient.CreateEnrollCode(ctx, "macos-e2e")
+	require.NoError(t, err)
+	macDevice, err := anonClient.ClaimEnrollCode(ctx, macEnroll.Code, "E2E Mac Studio")
+	require.NoError(t, err)
+
+	iosResp, iosBody := registerPush(iosDevice.Token, model.DevicePushRequest{
+		PushToken:   "e2e-ios-token-aaa",
+		Environment: model.PushEnvironmentProduction,
+		Platform:    model.PushPlatformIOS,
+	})
+	require.Equal(t, http.StatusOK, iosResp.StatusCode, string(iosBody))
+
+	macResp, macBody := registerPush(macDevice.Token, model.DevicePushRequest{
+		PushToken:   "e2e-mac-token-bbb",
+		Environment: model.PushEnvironmentProduction,
+		Platform:    model.PushPlatformMacOS,
+	})
+	require.Equal(t, http.StatusOK, macResp.StatusCode, string(macBody))
+
+	// Invalid platform fails closed with body.platform field path without disturbing valid registrations.
+	badResp, badBody := registerPush(macDevice.Token, model.DevicePushRequest{
+		PushToken:   "e2e-bad-token",
+		Environment: model.PushEnvironmentProduction,
+		Platform:    "watchos",
+	})
+	require.Equal(t, http.StatusBadRequest, badResp.StatusCode, string(badBody))
+	var problem huma.ErrorModel
+	require.NoError(t, json.Unmarshal(badBody, &problem))
+	require.NotEmpty(t, problem.Errors)
+	assert.Equal(t, "body.platform", problem.Errors[0].Location)
+
+	// Ingest a breaching metric and verify live evaluator fires APNs pushes with per-device topics.
+	metricTimestamp := clock.Now()
+	ingestGaugeMetric(t, ctx, ingestURL, testProjectID, testProjectKey, metricTimestamp, firingMetric, 88.0, "gameserver")
+	require.NoError(t, srv.Flush(ctx))
+
+	requireEventually(t, ctx, 10*time.Second, "per-platform APNs deliveries", func() error {
+		mu.Lock()
+		count := len(requests)
+		mu.Unlock()
+		if count < 2 {
+			return errNotYet("received %d of 2 APNs deliveries", count)
+		}
+		return nil
+	})
+
+	mu.Lock()
+	got := slices.Clone(requests)
+	mu.Unlock()
+
+	topicByPath := make(map[string]string, len(got))
+	for _, req := range got {
+		topicByPath[req.path] = req.topic
+	}
+	assert.Equal(t, map[string]string{
+		"/3/device/e2e-ios-token-aaa": iosTopic,
+		"/3/device/e2e-mac-token-bbb": macTopic,
+	}, topicByPath)
 }
