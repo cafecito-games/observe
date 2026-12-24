@@ -63,8 +63,7 @@ extension DashboardNamedQueryInspectorView {
                 TextField("Query name", text: $renameDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Named query name")
                     .onSubmit { applyRename(for: query) }
 
@@ -121,8 +120,7 @@ extension DashboardNamedQueryInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Metric name")
         }
 
@@ -216,8 +214,7 @@ extension DashboardNamedQueryInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Log search query")
         }
 
@@ -272,8 +269,7 @@ extension DashboardNamedQueryInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Query project override")
         }
 
@@ -303,8 +299,7 @@ extension DashboardNamedQueryInspectorView {
             TextField("e.g. 1m", text: $stepDraft)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Query step override")
                 .onChange(of: stepDraft) { _, newValue in
                     commitDuration(newValue, errorBinding: $stepError) { normalized in
@@ -322,8 +317,7 @@ extension DashboardNamedQueryInspectorView {
             TextField("Inherit board range", text: $rangeDraft)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Query range override")
                 .onChange(of: rangeDraft) { _, newValue in
                     commitDuration(newValue, errorBinding: $rangeError) { normalized in

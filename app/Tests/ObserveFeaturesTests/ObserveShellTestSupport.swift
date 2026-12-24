@@ -64,16 +64,28 @@ internal final class ShellTestHarness {
 
     func makeShellStore() -> ObserveAppShellStore {
         let repository = localDashboardRepository
-        return ObserveAppShellStore(
-            profileStore: profileStore,
-            serviceSessionFactory: sessionFactory,
-            localDashboardRepositoryProvider: { repository },
-            enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
-            cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
-            pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
-            remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
-            userDefaults: userDefaults
-        )
+        #if os(iOS)
+            return ObserveAppShellStore(
+                profileStore: profileStore,
+                serviceSessionFactory: sessionFactory,
+                localDashboardRepositoryProvider: { repository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                cameraAuthorizationProvider: EnrollmentStubCameraProvider(initialStatus: .denied),
+                pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
+                remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
+                userDefaults: userDefaults
+            )
+        #else
+            return ObserveAppShellStore(
+                profileStore: profileStore,
+                serviceSessionFactory: sessionFactory,
+                localDashboardRepositoryProvider: { repository },
+                enrollmentClientFactory: FakeEnrollmentClientFactory(service: FakeEnrollmentService.empty()),
+                pushNotificationCenter: FakePushNotificationCenter(initialStatus: .notDetermined),
+                remoteNotificationRegistrar: FakeRemoteNotificationRegistrar(),
+                userDefaults: userDefaults
+            )
+        #endif
     }
 
     func populateAllStacks(on router: AppRouter) {

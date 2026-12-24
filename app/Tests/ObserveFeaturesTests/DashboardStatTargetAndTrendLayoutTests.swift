@@ -7,7 +7,6 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("Dashboard Stat Formula/Log Trends and Compact/Regular/Glance Layouts")
 struct DashboardStatTargetAndTrendLayoutTests {
@@ -144,7 +143,7 @@ struct DashboardStatTargetAndTrendLayoutTests {
         for layoutCase in cases {
             let view = StatWidgetView(title: "Daily signups", rowHeight: layoutCase.rowHeight, outcome: outcome)
                 .environment(\.dashboardPresentationMode, layoutCase.presentationMode)
-            let controller = UIHostingController(rootView: view)
+            let controller = ObserveHostingController(rootView: view)
             controller.view.frame = CGRect(x: 0, y: 0, width: 260, height: layoutCase.containerHeight)
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()

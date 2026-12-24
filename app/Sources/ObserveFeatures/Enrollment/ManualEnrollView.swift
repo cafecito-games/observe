@@ -1,20 +1,56 @@
 // Copyright (c) 2026 Cafecito Games LLC
 // SPDX-License-Identifier: MIT
 
+import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Manual enrolment fallback screen allowing the user to enter a server URL, bearer token,
-/// and pinned SHA-256 certificate fingerprint when camera scanning is blocked or unavailable.
+/// Enrolment setup view supporting manual URL/token/fingerprint entry on iOS and the primary
+/// Enrollment Link + manual disclosure workflow on macOS (§3.3).
 @MainActor
 public struct ManualEnrollView: View {
-    @Bindable private var store: EnrollmentStore
+    internal static let enrollmentCommand = "observe enroll --link"
 
-    public init(store: EnrollmentStore) {
+    @Bindable internal var store: EnrollmentStore
+    internal let bannerGuidance: ObserveErrorGuidance?
+    internal let onCancel: (() -> Void)?
+    internal let pasteboard: any ObservePasteboardProviding
+
+    #if os(macOS)
+        @SceneStorage("observe.window.enrollDisclosure") internal var storedManualExpanded: Bool = false
+        @State internal var manualExpandedOverride: Bool?
+        @State internal var didCopyCommand: Bool = false
+    #endif
+
+    public init(
+        store: EnrollmentStore,
+        bannerGuidance: ObserveErrorGuidance? = nil,
+        onCancel: (() -> Void)? = nil,
+        pasteboard: any ObservePasteboardProviding = SystemObservePasteboard.shared,
+        initialManualEntryExpanded: Bool? = nil
+    ) {
         self.store = store
+        self.bannerGuidance = bannerGuidance
+        self.onCancel = onCancel
+        self.pasteboard = pasteboard
+        #if os(macOS)
+            _manualExpandedOverride = State(initialValue: initialManualEntryExpanded)
+        #else
+            _ = initialManualEntryExpanded
+        #endif
     }
 
     public var body: some View {
+        #if os(macOS)
+            macOSBody
+        #else
+            iOSBody
+        #endif
+    }
+
+    // MARK: - iOS Body (Unchanged)
+
+    private var iOSBody: some View {
         VStack(spacing: 0) {
             headerBar
 
@@ -41,11 +77,17 @@ public struct ManualEnrollView: View {
 
     private var headerBar: some View {
         HStack {
-            Button("Scanner") {
-                store.returnToScanner()
-            }
-            .font(ObserveTypography.body)
-            .foregroundStyle(ObserveColors.accentText)
+            #if os(iOS)
+                Button("Scanner") {
+                    store.returnToScanner()
+                }
+                .font(ObserveTypography.body)
+                .foregroundStyle(ObserveColors.accentText)
+            #else
+                Color.clear
+                    .frame(width: 60, height: 24)
+                    .accessibilityHidden(true)
+            #endif
 
             Spacer()
 
@@ -86,9 +128,8 @@ public struct ManualEnrollView: View {
                 TextField("https://observe.example.com:8443", text: $store.manualServerURL)
                     .font(ObserveTypography.code)
                     .foregroundStyle(ObserveColors.textPrimary)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .observeKeyboard(.url)
+                    .observePlainTextEntry()
                     .padding(ObserveSpacing.md)
                     .background(ObserveColors.surfaceRecessed)
                     .overlay(fieldBorder)
@@ -99,8 +140,7 @@ public struct ManualEnrollView: View {
                 TextField("prod", text: $store.manualProfileName)
                     .font(ObserveTypography.body)
                     .foregroundStyle(ObserveColors.textPrimary)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .observePlainTextEntry()
                     .padding(ObserveSpacing.md)
                     .background(ObserveColors.surfaceRecessed)
                     .overlay(fieldBorder)
@@ -111,8 +151,7 @@ public struct ManualEnrollView: View {
                 SecureField("obs_dev_…", text: $store.manualToken)
                     .font(ObserveTypography.code)
                     .foregroundStyle(ObserveColors.textPrimary)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .observePlainTextEntry()
                     .padding(ObserveSpacing.md)
                     .background(ObserveColors.surfaceRecessed)
                     .overlay(fieldBorder)
@@ -123,8 +162,7 @@ public struct ManualEnrollView: View {
                 TextField("sha256:0123456789abcdef…", text: $store.manualFingerprint)
                     .font(ObserveTypography.code)
                     .foregroundStyle(ObserveColors.textPrimary)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .observePlainTextEntry()
                     .padding(ObserveSpacing.md)
                     .background(ObserveColors.surfaceRecessed)
                     .overlay(fieldBorder)
@@ -158,7 +196,7 @@ public struct ManualEnrollView: View {
             .stroke(ObserveColors.borderSubtle, lineWidth: 1)
     }
 
-    private func validationErrorBanner(_ message: String) -> some View {
+    internal func validationErrorBanner(_ message: String) -> some View {
         HStack(alignment: .top, spacing: ObserveSpacing.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(ObserveTypography.bodySemibold)
@@ -188,8 +226,8 @@ public struct ManualEnrollView: View {
                 .accessibilityHidden(true)
 
             Text(
-                "Stored in this device's Keychain only (never backed up or synced) and verified "
-                    + "against the pinned certificate fingerprint on every request."
+                "Stored in this \(ObserveDeviceNoun.current)'s Keychain only (never backed up or synced) "
+                    + "and verified against the pinned certificate fingerprint on every request."
             )
             .font(ObserveTypography.caption)
             .foregroundStyle(ObserveColors.textTertiary)

@@ -125,8 +125,7 @@ extension DashboardWidgetInspectorView {
                     )
                 )
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .frame(minHeight: 130)
                 .padding(ObserveSpacing.xs)
                 .background(

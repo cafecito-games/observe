@@ -8,18 +8,25 @@ extension EnrollmentStore {
     /// Switches into the manual fallback entry flow.
     public func openManualEntry() {
         clearPendingPersistence()
-        isTorchEnabled = false
+        #if os(iOS)
+            isTorchEnabled = false
+        #endif
         manualValidationError = nil
+        enrollmentLinkError = nil
         errorGuidance = nil
         step = .manualEntry
     }
 
-    /// Returns to the QR scanner screen, clearing transient error and manual secret inputs.
-    public func returnToScanner() {
-        clearManualForm()
-        resetScannedCode()
-        step = .scanner
-    }
+    #if os(iOS)
+        /// Returns to the QR scanner screen, clearing transient error and manual secret inputs.
+        ///
+        /// Reviewed omission on macOS: camera QR scanning is iOS-only; macOS uses `openManualEntry()`.
+        public func returnToScanner() {
+            clearManualForm()
+            resetScannedCode()
+            step = .scanner
+        }
+    #endif
 
     /// Validates manual server URL, token, and pinned certificate fingerprint strictly, saves the
     /// server profile and Keychain credentials, clears the raw token from form state, and advances
@@ -50,10 +57,12 @@ extension EnrollmentStore {
     public func startAddingAnotherServer() {
         clearManualForm()
         resetScannedCode()
-        step = .scanner
+        step = Self.defaultInitialStep
     }
 
     internal func clearManualForm() {
+        enrollmentLinkInput = ""
+        enrollmentLinkError = nil
         manualToken = ""
         manualServerURL = ""
         manualProfileName = ""
@@ -118,6 +127,14 @@ private enum ManualEnrollmentValidator {
         do {
             normalizedURL = try ObserveServerURLValidator.normalize(rawServerURL, httpsRequirement: .enrolment)
         } catch let error as ObserveServerURLValidationError {
+            #if os(macOS)
+                if error == .insecureSchemeForEnrollment {
+                    throw ManualInputValidationError(
+                        message: "Enrollment requires an https:// server URL. "
+                            + "Over http the device token would be sent in cleartext."
+                    )
+                }
+            #endif
             throw ManualInputValidationError(message: error.errorDescription ?? "Server URL is invalid.")
         }
 

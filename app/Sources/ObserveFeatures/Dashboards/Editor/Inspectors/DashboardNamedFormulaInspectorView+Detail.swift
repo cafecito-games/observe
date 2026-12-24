@@ -16,8 +16,7 @@ extension DashboardNamedFormulaInspectorView {
                 TextField("New formula name", text: $newFormulaName)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("New named formula name")
                     .onSubmit { addFormula() }
 
@@ -126,8 +125,7 @@ extension DashboardNamedFormulaInspectorView {
                 TextField("Formula name", text: $renameDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Named formula name")
                     .onSubmit { applyRename(for: formula) }
 

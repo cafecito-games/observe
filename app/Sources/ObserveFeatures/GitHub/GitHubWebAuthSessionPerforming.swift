@@ -3,7 +3,6 @@
 
 import AuthenticationServices
 import Foundation
-import UIKit
 
 /// Shared OAuth callback constants registered in `ObserveApp`'s `CFBundleURLTypes` and accepted
 /// by Observe server's `githubapp.ValidateReturnURI`.
@@ -127,12 +126,16 @@ public protocol GitHubWebAuthSessionPerforming: AnyObject {
     func authenticate(url: URL, callbackURLScheme: String) async throws -> URL
 }
 
-/// Live `ASWebAuthenticationSession` runner anchored to the active foreground key window.
+/// Live `ASWebAuthenticationSession` runner anchored via ``ObservePresentationAnchorProviding``.
 @MainActor
 public final class SystemGitHubWebAuthSessionPerformer: NSObject, GitHubWebAuthSessionPerforming {
     private var activeSession: ASWebAuthenticationSession?
+    private let anchorProvider: any ObservePresentationAnchorProviding
 
-    public override init() {
+    public init(
+        anchorProvider: any ObservePresentationAnchorProviding = SystemObservePresentationAnchorProvider()
+    ) {
+        self.anchorProvider = anchorProvider
         super.init()
     }
 
@@ -181,15 +184,6 @@ public final class SystemGitHubWebAuthSessionPerformer: NSObject, GitHubWebAuthS
 extension SystemGitHubWebAuthSessionPerformer: ASWebAuthenticationPresentationContextProviding {
     public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         _ = session
-        let scenes = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-        let foregroundScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        if let keyWindow = foregroundScene?.windows.first(where: { $0.isKeyWindow }) {
-            return keyWindow
-        }
-        if let firstWindow = foregroundScene?.windows.first {
-            return firstWindow
-        }
-        return ASPresentationAnchor()
+        return anchorProvider.presentationAnchor()
     }
 }

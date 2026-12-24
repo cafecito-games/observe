@@ -237,9 +237,15 @@ struct DashboardLayoutResolverTests {
 
     @Test("Width mode matches ObserveShellLayoutMode for compact, regular, and nil size classes")
     func widthModeMatchesShellLayoutMode() {
-        #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: .regular) == .regular)
-        #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: .compact) == .compact)
-        #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: nil) == .compact)
+        #if os(macOS)
+            #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: .regular) == .regular)
+            #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: .compact) == .regular)
+            #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: nil) == .regular)
+        #else
+            #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: .regular) == .regular)
+            #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: .compact) == .compact)
+            #expect(DashboardLayoutWidthMode.resolve(horizontalSizeClass: nil) == .compact)
+        #endif
     }
 }
 

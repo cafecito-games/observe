@@ -67,6 +67,7 @@ internal struct IssueFilterChipsBar: View {
                 isActive: selectedLevel != nil
             )
         }
+        .observeChipMenuStyle()
         .accessibilityLabel("Filter by level, currently \(selectedLevel?.rawValue ?? "any")")
     }
 
@@ -95,6 +96,7 @@ internal struct IssueFilterChipsBar: View {
                 isActive: selectedService != nil
             )
         }
+        .observeChipMenuStyle()
         .accessibilityLabel("Filter by service, currently \(selectedService ?? "any")")
     }
 
@@ -116,6 +118,7 @@ internal struct IssueFilterChipsBar: View {
                 isActive: false
             )
         }
+        .observeChipMenuStyle()
         .accessibilityLabel(
             "Filter by time window, currently \(IssuePresentation.timeRangeChipLabel(for: selectedTimeRange))"
         )
@@ -125,7 +128,8 @@ internal struct IssueFilterChipsBar: View {
         ObserveFilterChipLabel(
             title: text,
             tone: isActive ? .accent : .neutral,
-            isSelected: isActive
+            isSelected: isActive,
+            trailingSystemImage: "chevron.down"
         )
     }
 

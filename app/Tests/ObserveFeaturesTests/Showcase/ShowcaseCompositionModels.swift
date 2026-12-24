@@ -5,9 +5,12 @@ import Foundation
 import ObserveKit
 import ObserveUI
 import SwiftUI
-import UIKit
 
 @testable import ObserveFeatures
+
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 /// Appearance mode captured for each showcase board (`dark` and `light`).
 internal enum ShowcaseAppearance: String, Sendable, CaseIterable {
@@ -23,14 +26,16 @@ internal enum ShowcaseAppearance: String, Sendable, CaseIterable {
         }
     }
 
-    var userInterfaceStyle: UIUserInterfaceStyle {
-        switch self {
-        case .dark:
-            return .dark
-        case .light:
-            return .light
+    #if canImport(UIKit)
+        var userInterfaceStyle: UIUserInterfaceStyle {
+            switch self {
+            case .dark:
+                return .dark
+            case .light:
+                return .light
+            }
         }
-    }
+    #endif
 }
 
 /// One widget placed in a showcase board together with its deterministic loaded payload.

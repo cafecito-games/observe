@@ -8,7 +8,6 @@ import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -43,7 +42,7 @@ struct DashboardServiceGraphWidgetTests {
                 presentationMode: config.mode,
                 onOpenExample: { _ in }
             )
-            let host = UIHostingController(rootView: view)
+            let host = ObserveHostingController(rootView: view)
             host.view.frame = CGRect(x: 0, y: 0, width: config.width, height: 420)
             host.view.layoutIfNeeded()
             #expect(host.view.bounds.width == config.width)
@@ -72,7 +71,7 @@ struct DashboardServiceGraphWidgetTests {
         )
         #expect(viewerView.activeDenseNotice?.contains("all 200 edges listed below") == true)
 
-        let host = UIHostingController(rootView: glanceView)
+        let host = ObserveHostingController(rootView: glanceView)
         host.view.frame = CGRect(x: 0, y: 0, width: 540, height: 420)
         host.view.layoutIfNeeded()
         #expect(host.view.bounds.width == 540)

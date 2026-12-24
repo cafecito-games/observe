@@ -24,7 +24,7 @@ public struct NowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Now")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Color.clear
@@ -117,7 +117,7 @@ public struct NowView: View {
             .padding(.bottom, ObserveSpacing.xxl)
         }
         .scrollIndicators(.automatic)
-        .refreshable {
+        .observeRefreshable {
             await store.pullToRefresh()
         }
     }

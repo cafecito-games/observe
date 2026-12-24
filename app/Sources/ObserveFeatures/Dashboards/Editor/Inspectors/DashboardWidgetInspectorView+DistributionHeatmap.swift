@@ -54,8 +54,7 @@ extension DashboardWidgetInspectorView {
             TextField(placeholder, text: $stepDraft)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Bucket step")
                 .onChange(of: stepDraft) { _, newValue in
                     commitStep(newValue, requiresDivisibleByTenSeconds: isDistributionHeatmap)

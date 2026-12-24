@@ -25,27 +25,48 @@ public struct EnrollDoneView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        #if os(macOS)
             ScrollView {
                 VStack(alignment: .leading, spacing: ObserveSpacing.xl) {
                     heroHeader
-
                     metadataCard
-
                     capabilitiesSection
-
                     if !summary.projects.isEmpty {
                         projectsSection
                     }
+                    macOSFooterActions
                 }
+                .frame(maxWidth: 560, alignment: .leading)
                 .padding(.horizontal, ObserveSpacing.xl)
-                .padding(.top, ObserveSpacing.xxl)
-                .padding(.bottom, ObserveSpacing.xl)
+                .padding(.top, 48)
+                .padding(.bottom, ObserveSpacing.xxl)
+                .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
+        #else
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: ObserveSpacing.xl) {
+                        heroHeader
 
-            footerActions
-        }
-        .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
+                        metadataCard
+
+                        capabilitiesSection
+
+                        if !summary.projects.isEmpty {
+                            projectsSection
+                        }
+                    }
+                    .padding(.horizontal, ObserveSpacing.xl)
+                    .padding(.top, ObserveSpacing.xxl)
+                    .padding(.bottom, ObserveSpacing.xl)
+                }
+
+                footerActions
+            }
+            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
+        #endif
     }
 
     private var heroHeader: some View {
@@ -109,7 +130,7 @@ public struct EnrollDoneView: View {
 
             metadataRow(
                 label: "Stored in",
-                value: "Keychain · this device only",
+                value: "Keychain · this \(ObserveDeviceNoun.current) only",
                 valueFont: ObserveTypography.caption,
                 valueColor: ObserveColors.textPrimary
             )
@@ -153,7 +174,7 @@ public struct EnrollDoneView: View {
 
     private var capabilitiesSection: some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
-            Text("THIS DEVICE MAY")
+            Text("THIS \(ObserveDeviceNoun.current.uppercased()) MAY")
                 .font(ObserveTypography.sectionHeader)
                 .tracking(ObserveTypography.sectionHeaderTracking)
                 .foregroundStyle(ObserveColors.textTertiary)
@@ -223,7 +244,33 @@ public struct EnrollDoneView: View {
         }
     }
 
-    private var footerActions: some View {
+    private var expiryDisplayText: String {
+        guard let expiresAt = summary.expiresAt else {
+            return "No expiry · revoke via CLI"
+        }
+        let relative = ObserveRelativeTimestampFormatter.format(expiresAt, relativeTo: summary.createdAt)
+        return "\(relative) · revoke via CLI"
+    }
+}
+
+extension EnrollDoneView {
+    #if os(macOS)
+        internal var macOSFooterActions: some View {
+            HStack(spacing: ObserveSpacing.md) {
+                Button("Add Another Server", action: onAddAnotherServer)
+                    .buttonStyle(.bordered)
+
+                Spacer()
+
+                Button("Open Dashboards", action: onStartTriaging)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, ObserveSpacing.xs)
+        }
+    #endif
+
+    internal var footerActions: some View {
         VStack(spacing: ObserveSpacing.md) {
             Button(action: onStartTriaging) {
                 Text("Start triaging")
@@ -246,18 +293,10 @@ public struct EnrollDoneView: View {
         .background(ObserveColors.backgroundPrimary)
     }
 
-    private var certificateDisplayText: String {
+    internal var certificateDisplayText: String {
         if let fingerprint = summary.pinnedFingerprint {
             return "pinned · \(fingerprint.shortDisplay)"
         }
         return "unpinned"
-    }
-
-    private var expiryDisplayText: String {
-        guard let expiresAt = summary.expiresAt else {
-            return "No expiry · revoke via CLI"
-        }
-        let relative = ObserveRelativeTimestampFormatter.format(expiresAt, relativeTo: summary.createdAt)
-        return "\(relative) · revoke via CLI"
     }
 }

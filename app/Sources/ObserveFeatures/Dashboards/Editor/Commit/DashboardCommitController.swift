@@ -136,12 +136,12 @@ public final class DashboardCommitController {
             phase = .failure(
                 DashboardCommitFailure(
                     kind: .localPersistence,
-                    title: "Save on This iPad Failed",
+                    title: "Save on This \(ObserveDeviceNoun.current) Failed",
                     message: error.localizedDescription,
                     canSaveLocal: true
                 )
             )
-            onAnnouncement?("Save on this iPad failed")
+            onAnnouncement?("Save on this \(ObserveDeviceNoun.current) failed")
             return false
         }
     }
@@ -196,11 +196,11 @@ public final class DashboardCommitController {
         let success = DashboardCommitSuccess.savedLocal(
             catalogID: nextCatalogID,
             isBuiltInOverride: saved.isBuiltInOverride,
-            message: "Saved on this iPad."
+            message: "Saved on this \(ObserveDeviceNoun.current)."
         )
         lastSuccessBanner = success
         phase = .succeeded(success)
-        onAnnouncement?("Saved on this iPad.")
+        onAnnouncement?("Saved on this \(ObserveDeviceNoun.current).")
     }
 
     // MARK: - Internal Target & Error Classification Helpers
@@ -248,7 +248,8 @@ public final class DashboardCommitController {
             return DashboardCommitFailure(
                 kind: .offline,
                 title: "Server Offline",
-                message: "\(observeError.localizedDescription) You can still Save on This iPad.",
+                message:
+                    "\(observeError.localizedDescription) You can still Save on This \(ObserveDeviceNoun.current).",
                 canSaveLocal: true
             )
         case .serverError:

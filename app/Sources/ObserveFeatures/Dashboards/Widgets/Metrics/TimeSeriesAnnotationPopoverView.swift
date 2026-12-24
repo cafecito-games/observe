@@ -24,21 +24,19 @@ internal struct TimeSeriesAnnotationPopoverView: View {
     }()
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(cluster.events) { event in
-                    eventRow(event)
-                }
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle(headerTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done", action: onDismiss)
-                }
+        List {
+            ForEach(cluster.events) { event in
+                eventRow(event)
+                    .observeSheetListRowBackground()
             }
         }
+        .observeGroupedListStyle()
+        .scrollContentBackground(.hidden)
+        .background(ObserveColors.backgroundPrimary)
+        .observeSheetChrome(
+            title: headerTitle,
+            cancellation: ObserveSheetAction("Done", action: onDismiss)
+        )
         .frame(minWidth: 320, idealWidth: 380, minHeight: 220, idealHeight: 340)
     }
 

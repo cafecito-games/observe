@@ -44,11 +44,11 @@ internal struct LogFilterDiscoverView: View {
 
             customAttributeSection
         }
-        .listStyle(.insetGrouped)
+        .observeGroupedListStyle()
         .scrollContentBackground(.hidden)
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle("Add Filter")
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", action: onDismiss)
@@ -252,8 +252,7 @@ extension LogFilterDiscoverView {
             HStack(spacing: ObserveSpacing.sm) {
                 TextField("Custom attribute key (e.g. region)", text: $customAttributeKey)
                     .font(ObserveTypography.code)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .observePlainTextEntry()
                     .submitLabel(.next)
                     .onSubmit { openCustomAttributeComposer() }
                     .onChange(of: customAttributeKey) { _, _ in

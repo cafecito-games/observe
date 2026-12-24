@@ -16,7 +16,7 @@ import SwiftUI
 /// ``DashboardWidgetRendererRegistry`` without modifying this shell.
 @MainActor
 public struct DashboardViewerView: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.observeHorizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
     public let store: DashboardStore
@@ -135,7 +135,7 @@ public struct DashboardViewerView: View {
             .padding(.bottom, ObserveSpacing.xxl)
         }
         .scrollIndicators(.automatic)
-        .refreshable {
+        .observeRefreshable {
             if store.documentRefreshError != nil {
                 await store.refreshCatalogAndSync()
             }

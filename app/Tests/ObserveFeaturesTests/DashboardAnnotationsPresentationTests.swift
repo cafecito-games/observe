@@ -6,7 +6,6 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -196,7 +195,7 @@ struct DashboardAnnotationsPresentationTests {
                     outcome: outcome,
                     onOpenScopedLogs: { _ in }
                 )
-                let controller = UIHostingController(rootView: view)
+                let controller = ObserveHostingController(rootView: view)
                 controller.view.frame = CGRect(x: 0, y: 0, width: widthMode == .compact ? 240 : 480, height: 240)
                 controller.view.setNeedsLayout()
                 controller.view.layoutIfNeeded()

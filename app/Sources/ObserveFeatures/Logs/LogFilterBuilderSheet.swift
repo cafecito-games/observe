@@ -127,8 +127,7 @@ internal struct LogFilterBuilderSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .observeSheetSizing(.page)
         .onDisappear {
             store.cancelFacetDiscovery()
         }

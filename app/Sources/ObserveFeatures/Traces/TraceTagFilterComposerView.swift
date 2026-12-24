@@ -38,14 +38,12 @@ internal struct TraceTagFilterComposerView: View {
             Section {
                 TextField("Tag key (for example, region)", text: $tagKey)
                     .font(ObserveTypography.code)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .observePlainTextEntry()
                     .onChange(of: tagKey) { _, _ in validationMessage = nil }
 
                 TextField("Exact value (for example, us-east)", text: $tagValue)
                     .font(ObserveTypography.code)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                    .observePlainTextEntry()
                     .submitLabel(.done)
                     .onSubmit(addTag)
                     .onChange(of: tagValue) { _, _ in validationMessage = nil }
@@ -99,7 +97,7 @@ internal struct TraceTagFilterComposerView: View {
             }
         }
         .navigationTitle("Add Tag Filter")
-        .navigationBarTitleDisplayMode(.inline)
+        .observeNavigationTitleDisplayMode(.inline)
     }
 
     private func addTag() {

@@ -35,8 +35,11 @@ internal struct IssueControlsHeaderView: View {
                     .padding(.horizontal, ObserveSpacing.xl)
             }
 
-            searchField
-                .padding(.horizontal, ObserveSpacing.xl)
+            #if !os(macOS)
+                // On macOS, IssuesView places search in the unified window toolbar via `.observeSearchable`.
+                searchField
+                    .padding(.horizontal, ObserveSpacing.xl)
+            #endif
 
             statusSegmentedControl
                 .padding(.horizontal, ObserveSpacing.xl)
@@ -77,8 +80,7 @@ internal struct IssueControlsHeaderView: View {
             )
             .font(ObserveTypography.body)
             .foregroundStyle(ObserveColors.textPrimary)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+            .observePlainTextEntry()
             .submitLabel(.search)
             .onSubmit(onSubmitSearch)
 
@@ -102,31 +104,50 @@ internal struct IssueControlsHeaderView: View {
         .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
     }
 
+    @ViewBuilder
     private var statusSegmentedControl: some View {
-        HStack(spacing: ObserveSpacing.xs) {
-            ForEach(IssueStatus.allCases, id: \.self) { status in
-                let isSelected = selectedStatus == status
-                Button {
-                    onSelectStatus(status)
-                } label: {
+        #if os(macOS)
+            Picker(
+                "Issue status",
+                selection: Binding(
+                    get: { selectedStatus },
+                    set: { onSelectStatus($0) }
+                )
+            ) {
+                ForEach(IssueStatus.allCases, id: \.self) { status in
                     Text(IssuePresentation.statusTitle(for: status))
-                        .font(isSelected ? ObserveTypography.captionSemibold : ObserveTypography.caption)
-                        .foregroundStyle(isSelected ? ObserveColors.textPrimary : ObserveColors.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(isSelected ? ObserveColors.surfaceSelected : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+                        .tag(status)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
-        }
-        .padding(3)
-        .background(ObserveColors.surfaceCard)
-        .overlay(
-            RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                .stroke(ObserveColors.borderDefault, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+        #else
+            HStack(spacing: ObserveSpacing.xs) {
+                ForEach(IssueStatus.allCases, id: \.self) { status in
+                    let isSelected = selectedStatus == status
+                    Button {
+                        onSelectStatus(status)
+                    } label: {
+                        Text(IssuePresentation.statusTitle(for: status))
+                            .font(isSelected ? ObserveTypography.captionSemibold : ObserveTypography.caption)
+                            .foregroundStyle(isSelected ? ObserveColors.textPrimary : ObserveColors.textTertiary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(isSelected ? ObserveColors.surfaceSelected : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                }
+            }
+            .padding(3)
+            .background(ObserveColors.surfaceCard)
+            .overlay(
+                RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
+                    .stroke(ObserveColors.borderDefault, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+        #endif
     }
 }

@@ -43,68 +43,131 @@ public struct ObserveRootView: View {
         initialShellStore?.rootRoute
     }
 
-    public init(
-        modelContainer: ModelContainer? = nil,
-        credentialStore: any CredentialStore = ObserveKeychainStore(),
-        serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
-        localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
-            try SwiftDataLocalDashboardRepository.openSharedPersistent()
-        },
-        enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
-        cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
-        pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
-        remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
-        pushEnvironment: PushEnvironment = .currentBuildDefault,
-        pushBridge: ObservePushBridge = ObservePushBridge(),
-        userDefaults: UserDefaults = .standard,
-        screenRegistry: ObserveShellScreenRegistry = .default,
-        persistentContainerProvider: () throws -> ModelContainer = {
-            try ObserveModelContainerFactory.makeContainer(inMemory: false)
-        }
-    ) {
-        self.screenRegistry = screenRegistry
+    #if os(iOS)
+        public init(
+            modelContainer: ModelContainer? = nil,
+            credentialStore: any CredentialStore = ObserveKeychainStore(),
+            serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
+            localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
+                try SwiftDataLocalDashboardRepository.openSharedPersistent()
+            },
+            enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
+            cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
+            pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
+            remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
+            pushEnvironment: PushEnvironment = .currentBuildDefault,
+            pushBridge: ObservePushBridge = ObservePushBridge(),
+            userDefaults: UserDefaults = .standard,
+            screenRegistry: ObserveShellScreenRegistry = .default,
+            persistentContainerProvider: () throws -> ModelContainer = {
+                try ObserveModelContainerFactory.makeContainer(inMemory: false)
+            }
+        ) {
+            self.screenRegistry = screenRegistry
 
-        let resolvedContainer: ModelContainer?
-        let openError: String?
-        if let modelContainer {
-            resolvedContainer = modelContainer
-            openError = nil
-        } else {
-            do {
-                resolvedContainer = try persistentContainerProvider()
+            let resolvedContainer: ModelContainer?
+            let openError: String?
+            if let modelContainer {
+                resolvedContainer = modelContainer
                 openError = nil
-            } catch {
-                resolvedContainer = nil
-                openError = error.localizedDescription
+            } else {
+                do {
+                    resolvedContainer = try persistentContainerProvider()
+                    openError = nil
+                } catch {
+                    resolvedContainer = nil
+                    openError = error.localizedDescription
+                }
+            }
+
+            if let resolvedContainer {
+                let profileStore = ServerProfileStore(
+                    modelContainer: resolvedContainer,
+                    credentialStore: credentialStore
+                )
+                let store = ObserveAppShellStore(
+                    profileStore: profileStore,
+                    serviceSessionFactory: serviceSessionFactory,
+                    localDashboardRepositoryProvider: localDashboardRepositoryProvider,
+                    enrollmentClientFactory: enrollmentClientFactory,
+                    cameraAuthorizationProvider: cameraAuthorizationProvider,
+                    pushNotificationCenter: pushNotificationCenter,
+                    remoteNotificationRegistrar: remoteNotificationRegistrar,
+                    pushEnvironment: pushEnvironment,
+                    pushBridge: pushBridge,
+                    userDefaults: userDefaults
+                )
+                self._shellStore = State(wrappedValue: store)
+                self.initialShellStore = store
+                self.storageError = nil
+            } else {
+                self._shellStore = State(wrappedValue: nil)
+                self.initialShellStore = nil
+                self.storageError = openError
             }
         }
+    #else
+        public init(
+            modelContainer: ModelContainer? = nil,
+            credentialStore: any CredentialStore = ObserveKeychainStore(),
+            serviceSessionFactory: any ObserveServiceSessionFactory = LiveObserveServiceSessionFactory(),
+            localDashboardRepositoryProvider: @escaping @MainActor () throws -> any LocalDashboardRepository = {
+                try SwiftDataLocalDashboardRepository.openSharedPersistent()
+            },
+            enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
+            pushNotificationCenter: any PushNotificationCenterProviding = SystemPushNotificationCenterProvider(),
+            remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
+            pushEnvironment: PushEnvironment = .currentBuildDefault,
+            pushBridge: ObservePushBridge = ObservePushBridge(),
+            userDefaults: UserDefaults = .standard,
+            screenRegistry: ObserveShellScreenRegistry = .default,
+            persistentContainerProvider: () throws -> ModelContainer = {
+                try ObserveModelContainerFactory.makeContainer(inMemory: false)
+            }
+        ) {
+            self.screenRegistry = screenRegistry
 
-        if let resolvedContainer {
-            let profileStore = ServerProfileStore(
-                modelContainer: resolvedContainer,
-                credentialStore: credentialStore
-            )
-            let store = ObserveAppShellStore(
-                profileStore: profileStore,
-                serviceSessionFactory: serviceSessionFactory,
-                localDashboardRepositoryProvider: localDashboardRepositoryProvider,
-                enrollmentClientFactory: enrollmentClientFactory,
-                cameraAuthorizationProvider: cameraAuthorizationProvider,
-                pushNotificationCenter: pushNotificationCenter,
-                remoteNotificationRegistrar: remoteNotificationRegistrar,
-                pushEnvironment: pushEnvironment,
-                pushBridge: pushBridge,
-                userDefaults: userDefaults
-            )
-            self._shellStore = State(wrappedValue: store)
-            self.initialShellStore = store
-            self.storageError = nil
-        } else {
-            self._shellStore = State(wrappedValue: nil)
-            self.initialShellStore = nil
-            self.storageError = openError
+            let resolvedContainer: ModelContainer?
+            let openError: String?
+            if let modelContainer {
+                resolvedContainer = modelContainer
+                openError = nil
+            } else {
+                do {
+                    resolvedContainer = try persistentContainerProvider()
+                    openError = nil
+                } catch {
+                    resolvedContainer = nil
+                    openError = error.localizedDescription
+                }
+            }
+
+            if let resolvedContainer {
+                let profileStore = ServerProfileStore(
+                    modelContainer: resolvedContainer,
+                    credentialStore: credentialStore
+                )
+                let store = ObserveAppShellStore(
+                    profileStore: profileStore,
+                    serviceSessionFactory: serviceSessionFactory,
+                    localDashboardRepositoryProvider: localDashboardRepositoryProvider,
+                    enrollmentClientFactory: enrollmentClientFactory,
+                    pushNotificationCenter: pushNotificationCenter,
+                    remoteNotificationRegistrar: remoteNotificationRegistrar,
+                    pushEnvironment: pushEnvironment,
+                    pushBridge: pushBridge,
+                    userDefaults: userDefaults
+                )
+                self._shellStore = State(wrappedValue: store)
+                self.initialShellStore = store
+                self.storageError = nil
+            } else {
+                self._shellStore = State(wrappedValue: nil)
+                self.initialShellStore = nil
+                self.storageError = openError
+            }
         }
-    }
+    #endif
 
     /// Hosts an externally created ``ObserveAppShellStore`` (useful for previews and tests).
     public init(

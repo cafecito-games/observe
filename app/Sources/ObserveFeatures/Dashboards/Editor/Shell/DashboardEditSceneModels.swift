@@ -5,7 +5,12 @@ import CoreGraphics
 import Foundation
 import ObserveKit
 import SwiftUI
-import UIKit
+
+#if canImport(UIKit)
+    import UIKit
+#elseif canImport(AppKit)
+    import AppKit
+#endif
 
 /// Injectable VoiceOver announcement sink so edit-mode mode/selection/validation/commit
 /// announcements can be asserted deterministically in Swift Testing suites.
@@ -14,13 +19,70 @@ public protocol DashboardAccessibilityAnnouncing: AnyObject {
     func announce(_ message: String)
 }
 
-/// Default UIKit VoiceOver announcer posting `.announcement` notifications.
+#if canImport(UIKit)
+    /// Default UIKit VoiceOver announcer posting `.announcement` notifications on iOS/iPadOS.
+    @MainActor
+    public final class UIKitDashboardAccessibilityAnnouncer: DashboardAccessibilityAnnouncing {
+        public init() {}
+
+        public func announce(_ message: String) {
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
+    }
+#elseif canImport(AppKit)
+    /// Default AppKit VoiceOver announcer posting `.announcementRequested` notifications on macOS.
+    @MainActor
+    public final class AppKitDashboardAccessibilityAnnouncer: DashboardAccessibilityAnnouncing {
+        public typealias AnnouncementPoster = @MainActor (Any, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
+
+        private let poster: AnnouncementPoster
+
+        public init(poster: AnnouncementPoster? = nil) {
+            self.poster =
+                poster
+                ?? { element, userInfo in
+                    NSAccessibility.post(
+                        element: element,
+                        notification: .announcementRequested,
+                        userInfo: userInfo
+                    )
+                }
+        }
+
+        public func announce(_ message: String) {
+            let element: Any = NSApp?.mainWindow ?? NSApp as Any
+            poster(
+                element,
+                [
+                    .announcement: message,
+                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                ]
+            )
+        }
+    }
+#endif
+
+/// Platform factory resolving the default ``DashboardAccessibilityAnnouncing`` implementation.
 @MainActor
-public final class UIKitDashboardAccessibilityAnnouncer: DashboardAccessibilityAnnouncing {
+public enum SystemDashboardAccessibilityAnnouncer {
+    public static func makeDefault() -> any DashboardAccessibilityAnnouncing {
+        #if canImport(UIKit)
+            return UIKitDashboardAccessibilityAnnouncer()
+        #elseif canImport(AppKit)
+            return AppKitDashboardAccessibilityAnnouncer()
+        #else
+            return NoOpDashboardAccessibilityAnnouncer()
+        #endif
+    }
+}
+
+/// Fallback no-op announcer used on platforms without UIKit or AppKit accessibility services.
+@MainActor
+public final class NoOpDashboardAccessibilityAnnouncer: DashboardAccessibilityAnnouncing {
     public init() {}
 
     public func announce(_ message: String) {
-        UIAccessibility.post(notification: .announcement, argument: message)
+        _ = message
     }
 }
 

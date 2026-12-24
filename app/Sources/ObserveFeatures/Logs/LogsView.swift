@@ -74,9 +74,9 @@ public struct LogsView: View {
         }
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(store.isScoped ? .inline : .large)
+        .observeNavigationTitleDisplayMode(store.isScoped ? .inline : .large)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 timeRangeMenu
             }
         }
@@ -133,18 +133,24 @@ public struct LogsView: View {
                 }
             }
         } label: {
-            Text(store.activeTimeRange.shortLabel)
-                .font(ObserveTypography.captionSemibold)
-                .foregroundStyle(ObserveColors.textSecondary)
-                .padding(.horizontal, ObserveSpacing.sm)
-                .padding(.vertical, ObserveSpacing.xs)
-                .background(ObserveColors.surfaceControl)
-                .overlay(
-                    RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous)
-                        .stroke(ObserveColors.borderDefault, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            #if os(macOS)
+                Label(store.activeTimeRange.shortLabel, systemImage: "clock")
+                    .labelStyle(.titleAndIcon)
+            #else
+                Text(store.activeTimeRange.shortLabel)
+                    .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.textSecondary)
+                    .padding(.horizontal, ObserveSpacing.sm)
+                    .padding(.vertical, ObserveSpacing.xs)
+                    .background(ObserveColors.surfaceControl)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous)
+                            .stroke(ObserveColors.borderDefault, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            #endif
         }
+        .help("Select Log Time Window")
         .accessibilityLabel("Select log time window, currently \(store.activeTimeRange.shortLabel)")
     }
 

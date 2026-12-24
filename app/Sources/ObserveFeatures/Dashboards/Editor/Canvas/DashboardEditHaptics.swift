@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
-import UIKit
+
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 /// Injectable haptic service for dashboard layout editing so column snapping emits at most one
 /// light haptic per crossed column and commits normally even when haptic hardware is unavailable.
@@ -12,22 +15,40 @@ public protocol DashboardEditHapticFeedback: AnyObject {
     func emitColumnCrossed()
 }
 
-/// Default UIKit light-impact haptic provider for iPad dashboard editing.
+#if canImport(UIKit)
+    /// Default UIKit light-impact haptic provider for iPad dashboard editing.
+    @MainActor
+    public final class UIKitDashboardEditHaptics: DashboardEditHapticFeedback {
+        private let generator: UIImpactFeedbackGenerator
+
+        public init(style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+            self.generator = UIImpactFeedbackGenerator(style: style)
+        }
+
+        public func prepareDividerDrag() {
+            generator.prepare()
+        }
+
+        public func emitColumnCrossed() {
+            generator.impactOccurred()
+            generator.prepare()
+        }
+    }
+#endif
+
+/// Platform factory resolving the default ``DashboardEditHapticFeedback`` implementation.
+///
+/// Uses UIKit tactile feedback on iOS/iPadOS and ``NoOpDashboardEditHaptics`` on macOS where
+/// pointer-driven resizing intentionally emits no haptic feedback.
 @MainActor
-public final class UIKitDashboardEditHaptics: DashboardEditHapticFeedback {
-    private let generator: UIImpactFeedbackGenerator
-
-    public init(style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
-        self.generator = UIImpactFeedbackGenerator(style: style)
-    }
-
-    public func prepareDividerDrag() {
-        generator.prepare()
-    }
-
-    public func emitColumnCrossed() {
-        generator.impactOccurred()
-        generator.prepare()
+public enum SystemDashboardEditHaptics {
+    public static func makeDefault() -> any DashboardEditHapticFeedback {
+        #if canImport(UIKit)
+            return UIKitDashboardEditHaptics()
+        #else
+            // Reviewed omission: macOS uses pointer editing with no haptic path (issue #510 / spec §3.1).
+            return NoOpDashboardEditHaptics()
+        #endif
     }
 }
 

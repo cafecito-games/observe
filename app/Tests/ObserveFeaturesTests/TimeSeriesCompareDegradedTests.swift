@@ -7,7 +7,6 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @Suite("Dashboard Time Series Compare — Degraded Baselines & Row Heights")
 struct TimeSeriesCompareDegradedTests {
@@ -131,7 +130,7 @@ struct TimeSeriesCompareDegradedTests {
         )
         for rowHeight in [DashboardRowHeight.compact, .medium, .tall] {
             let view = TimeSeriesWidgetView(title: "Latency", rowHeight: rowHeight, outcome: warningOutcome)
-            let controller = UIHostingController(rootView: view)
+            let controller = ObserveHostingController(rootView: view)
             controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()

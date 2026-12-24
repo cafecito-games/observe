@@ -25,7 +25,7 @@ public struct DashboardCatalogListView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle(ObserveTab.dashboards.title)
-            .navigationBarTitleDisplayMode(.large)
+            .observeNavigationTitleDisplayMode(.large)
             .task {
                 await context.dashboardSession.loadCatalogIfNeeded()
             }
@@ -94,9 +94,9 @@ public struct DashboardCatalogListView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .observeGroupedListStyle()
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .observeRefreshable {
             await context.dashboardSession.refreshCatalog()
         }
     }

@@ -123,8 +123,7 @@ public struct DashboardVariableInspectorView: View {
                 TextField("New variable name", text: $newVariableName)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("New variable name")
                     .onSubmit { addVariable() }
 

@@ -53,8 +53,7 @@ extension DashboardWidgetInspectorView {
             TextField("5m", text: $freshnessDraft)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Freshness window")
                 .onChange(of: freshnessDraft) { _, newValue in
                     commitFreshness(newValue)

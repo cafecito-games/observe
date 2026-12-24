@@ -5,7 +5,6 @@ import Foundation
 import ObserveKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -220,7 +219,7 @@ struct DashboardStatTargetAndTrendEditorTests {
             focusedTarget: .widgetField(id: statID, field: .compareOffset)
         )
         for category: ContentSizeCategory in [.large, .accessibilityExtraExtraExtraLarge] {
-            let controller = UIHostingController(rootView: view.environment(\.sizeCategory, category))
+            let controller = ObserveHostingController(rootView: view.environment(\.sizeCategory, category))
             controller.view.frame = CGRect(x: 0, y: 0, width: 340, height: 1_200)
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()

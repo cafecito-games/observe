@@ -259,74 +259,71 @@ internal struct DashboardCreateSectionSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Section") {
-                    TextField("Title", text: $title)
-                        .onChange(of: title) { _, newTitle in
-                            if !hasEditedIDManually {
-                                sectionID = session.suggestedSectionID(from: newTitle)
-                            }
-                        }
-
-                    TextField("Section ID (e.g. checkout-health)", text: $sectionID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onChange(of: sectionID) { _, newValue in
-                            let suggested = session.suggestedSectionID(from: title)
-                            if !newValue.isEmpty, newValue != suggested {
-                                hasEditedIDManually = true
-                            }
-                        }
-                }
-
-                Section("Initial Widget") {
-                    Picker("Widget type", selection: $initialWidgetType) {
-                        ForEach(
-                            DashboardWidgetPaletteCatalog.allItems.filter {
-                                session.addPaletteWidgetAvailability($0.widgetType).isEnabled
-                            }
-                        ) { item in
-                            Label(item.title, systemImage: item.systemImage)
-                                .tag(item.widgetType)
+        Form {
+            Section("Section") {
+                TextField("Title", text: $title)
+                    .onChange(of: title) { _, newTitle in
+                        if !hasEditedIDManually {
+                            sectionID = session.suggestedSectionID(from: newTitle)
                         }
                     }
-                }
 
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .foregroundStyle(ObserveColors.severityCritical)
-                            .font(ObserveTypography.bodySecondary)
+                TextField("Section ID (e.g. checkout-health)", text: $sectionID)
+                    .observePlainTextEntry()
+                    .onChange(of: sectionID) { _, newValue in
+                        let suggested = session.suggestedSectionID(from: title)
+                        if !newValue.isEmpty, newValue != suggested {
+                            hasEditedIDManually = true
+                        }
+                    }
+            }
+
+            Section("Initial Widget") {
+                Picker("Widget type", selection: $initialWidgetType) {
+                    ForEach(
+                        DashboardWidgetPaletteCatalog.allItems.filter {
+                            session.addPaletteWidgetAvailability($0.widgetType).isEnabled
+                        }
+                    ) { item in
+                        Label(item.title, systemImage: item.systemImage)
+                            .tag(item.widgetType)
                     }
                 }
             }
-            .navigationTitle("New Section")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        do {
-                            let resolvedID =
-                                sectionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? session.suggestedSectionID(from: title)
-                                : sectionID
-                            _ = try session.createSectionWithInitialWidget(
-                                sectionID: resolvedID,
-                                title: title,
-                                initialWidgetType: initialWidgetType
-                            )
-                            dismiss()
-                        } catch {
-                            errorMessage = error.localizedDescription
-                        }
-                    }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if let errorMessage {
+                Section {
+                    Text(errorMessage)
+                        .foregroundStyle(ObserveColors.severityCritical)
+                        .font(ObserveTypography.bodySecondary)
                 }
             }
         }
+        .observeGroupedFormStyle()
+        .scrollContentBackground(.hidden)
+        .observeSheetChrome(
+            title: "New Section",
+            cancellation: ObserveSheetAction("Cancel") { dismiss() },
+            confirmation: ObserveSheetAction(
+                "Create",
+                isDisabled: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ) {
+                do {
+                    let resolvedID =
+                        sectionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? session.suggestedSectionID(from: title)
+                        : sectionID
+                    _ = try session.createSectionWithInitialWidget(
+                        sectionID: resolvedID,
+                        title: title,
+                        initialWidgetType: initialWidgetType
+                    )
+                    dismiss()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        )
     }
 }
 
@@ -350,44 +347,41 @@ internal struct DashboardRenameSectionSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Section") {
-                    TextField("Title", text: $title)
-                    TextField("Section ID", text: $sectionID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .foregroundStyle(ObserveColors.severityCritical)
-                            .font(ObserveTypography.bodySecondary)
-                    }
-                }
+        Form {
+            Section("Section") {
+                TextField("Title", text: $title)
+                TextField("Section ID", text: $sectionID)
+                    .observePlainTextEntry()
             }
-            .navigationTitle("Rename Section")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        do {
-                            try session.renameSectionValidated(
-                                id: section.id,
-                                title: title,
-                                sectionID: sectionID
-                            )
-                            dismiss()
-                        } catch {
-                            errorMessage = error.localizedDescription
-                        }
-                    }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if let errorMessage {
+                Section {
+                    Text(errorMessage)
+                        .foregroundStyle(ObserveColors.severityCritical)
+                        .font(ObserveTypography.bodySecondary)
                 }
             }
         }
+        .observeGroupedFormStyle()
+        .scrollContentBackground(.hidden)
+        .observeSheetChrome(
+            title: "Rename Section",
+            cancellation: ObserveSheetAction("Cancel") { dismiss() },
+            confirmation: ObserveSheetAction(
+                "Save",
+                isDisabled: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ) {
+                do {
+                    try session.renameSectionValidated(
+                        id: section.id,
+                        title: title,
+                        sectionID: sectionID
+                    )
+                    dismiss()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        )
     }
 }

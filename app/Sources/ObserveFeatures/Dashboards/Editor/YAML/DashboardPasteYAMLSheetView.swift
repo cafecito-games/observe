@@ -4,7 +4,6 @@
 import ObserveKit
 import ObserveUI
 import SwiftUI
-import UIKit
 
 /// Modal sheet for atomic, server-dry-run-gated Paste YAML replacement.
 ///
@@ -29,43 +28,34 @@ public struct DashboardPasteYAMLSheetView: View {
         self.controller = controller
         self.onDismiss = onDismiss
         self.onReplaced = onReplaced
-        self.clipboardReader = clipboardReader ?? { UIPasteboard.general.string }
+        self.clipboardReader = clipboardReader ?? { SystemObservePasteboard.shared.readString() }
     }
 
     public var body: some View {
-        NavigationStack {
-            VStack(spacing: ObserveSpacing.md) {
-                guidanceBanner
-                yamlInputSection
-                statusSection
-            }
-            .padding(ObserveSpacing.lg)
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Paste YAML")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        controller.cancel()
-                        onDismiss()
-                    }
-                }
-                ToolbarItemGroup(placement: .confirmationAction) {
-                    Button("Validate") {
-                        replaceErrorMessage = nil
-                        Task {
-                            await controller.validateCandidate()
-                        }
-                    }
-                    .disabled(!controller.canValidate)
-
-                    Button("Replace Board") {
-                        performAtomicReplace()
-                    }
-                    .disabled(!controller.canConfirmReplace)
-                }
-            }
+        VStack(spacing: ObserveSpacing.md) {
+            guidanceBanner
+            yamlInputSection
+            statusSection
         }
+        .padding(.horizontal, 20)
+        .padding(.bottom, ObserveSpacing.md)
+        .observeSheetChrome(
+            title: "Paste YAML",
+            cancellation: ObserveSheetAction("Cancel") {
+                controller.cancel()
+                onDismiss()
+            },
+            secondary: ObserveSheetAction("Validate", isDisabled: !controller.canValidate) {
+                replaceErrorMessage = nil
+                Task {
+                    await controller.validateCandidate()
+                }
+            },
+            confirmation: ObserveSheetAction("Replace Board", isDisabled: !controller.canConfirmReplace) {
+                performAtomicReplace()
+            }
+        )
+        .observeSheetSizing(.pasteYAML, showDragIndicatorOnIOS: false)
     }
 
     private var guidanceBanner: some View {
@@ -100,20 +90,29 @@ public struct DashboardPasteYAMLSheetView: View {
     }
 
     private var yamlInputSection: some View {
-        TextEditor(text: $controller.pastedText)
-            .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .scrollContentBackground(.hidden)
-            .padding(ObserveSpacing.sm)
-            .frame(minHeight: 220, maxHeight: .infinity)
-            .background(ObserveColors.surfaceRecessed)
-            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md))
-            .overlay(
-                RoundedRectangle(cornerRadius: ObserveRadius.md)
-                    .stroke(ObserveColors.borderDefault, lineWidth: 1)
-            )
-            .accessibilityLabel("Pasted dashboard YAML input")
+        Group {
+            #if canImport(AppKit) && !canImport(UIKit)
+                ObserveASCIITextEditor(
+                    text: $controller.pastedText,
+                    fontSize: 12,
+                    accessibilityLabelText: "Pasted dashboard YAML input"
+                )
+            #else
+                TextEditor(text: $controller.pastedText)
+                    .font(ObserveTypography.code)
+                    .observePlainTextEntry()
+                    .scrollContentBackground(.hidden)
+                    .accessibilityLabel("Pasted dashboard YAML input")
+            #endif
+        }
+        .padding(ObserveSpacing.sm)
+        .frame(minHeight: 220, maxHeight: .infinity)
+        .background(ObserveColors.surfaceRecessed)
+        .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md))
+        .overlay(
+            RoundedRectangle(cornerRadius: ObserveRadius.md)
+                .stroke(ObserveColors.borderDefault, lineWidth: 1)
+        )
     }
 
     @ViewBuilder

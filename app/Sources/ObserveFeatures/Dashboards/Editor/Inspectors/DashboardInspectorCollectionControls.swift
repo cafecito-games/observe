@@ -58,8 +58,7 @@ internal struct DashboardInspectorKeyValueEditor: View {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Filter value for \(key)")
 
             Button {
@@ -80,15 +79,13 @@ internal struct DashboardInspectorKeyValueEditor: View {
             TextField("Key", text: $newKey)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("New \(label) key")
 
             TextField("Value or $var", text: $newValue)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("New \(label) value")
                 .onSubmit { addFilter() }
 

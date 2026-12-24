@@ -214,7 +214,7 @@ extension DashboardWidgetInspectorView {
             .textFieldStyle(.roundedBorder)
             .font(config.isCode ? ObserveTypography.code : ObserveTypography.body)
             .autocorrectionDisabled(config.isCode)
-            .textInputAutocapitalization(config.isCode ? .never : .sentences)
+            .observePlainTextEntry(enabled: config.isCode)
             .accessibilityLabel(config.accessibilityLabel)
         }
     }
@@ -244,9 +244,8 @@ private struct ScatterMaxPointsField: View {
             TextField("\(DashboardWidget.defaultScatterMaxPoints) (default)", text: $draftText)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .keyboardType(.numberPad)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observeKeyboard(.numberPad)
+                .observePlainTextEntry()
                 .accessibilityLabel("Scatter max points")
                 .onChange(of: draftText) { _, newValue in
                     validateAndMaybeCommit(newValue)

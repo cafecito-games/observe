@@ -88,7 +88,7 @@ internal struct TraceFilterEditorSheet: View {
                 tagsSection
             }
             .navigationTitle("Trace Filters")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -97,7 +97,7 @@ internal struct TraceFilterEditorSheet: View {
                     .accessibilityIdentifier("trace-filter-cancel-button")
                 }
 
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .automatic) {
                     Button("Reset") {
                         resetDraft()
                     }
@@ -109,7 +109,7 @@ internal struct TraceFilterEditorSheet: View {
                 applyFooterBar
             }
         }
-        .presentationDragIndicator(.visible)
+        .observeSheetSizing(.page)
     }
 
     private var outcomeSection: some View {
@@ -177,9 +177,8 @@ internal struct TraceFilterEditorSheet: View {
                 .foregroundStyle(ObserveColors.textMuted)
             TextField("Any", text: text)
                 .font(ObserveTypography.code)
-                .keyboardType(.decimalPad)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                .observeKeyboard(.decimalPad)
+                .observePlainTextEntry()
                 .onChange(of: text.wrappedValue) { _, newValue in
                     onChange(newValue)
                 }

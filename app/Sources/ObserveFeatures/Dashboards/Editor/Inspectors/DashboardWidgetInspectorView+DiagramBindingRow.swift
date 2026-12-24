@@ -156,8 +156,7 @@ extension DashboardWidgetInspectorView {
                 )
             )
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .textFieldStyle(.roundedBorder)
         } else {
             bindingQueryPicker(widget: widget, binding: binding, index: index)

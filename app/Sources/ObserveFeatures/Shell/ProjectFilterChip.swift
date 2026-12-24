@@ -47,6 +47,7 @@ struct ProjectPickerMenu<LabelContent: View>: View {
         } label: {
             labelContent(project.map { label(for: $0) })
         }
+        .observeChipMenuStyle()
         .task(id: retry) {
             failed = false
             do {

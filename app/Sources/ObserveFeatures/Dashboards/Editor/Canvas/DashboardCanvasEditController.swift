@@ -6,7 +6,6 @@ import Foundation
 import Observation
 import ObserveKit
 import SwiftUI
-import UIKit
 
 /// Transient live preview state held during an active divider drag gesture.
 ///
@@ -65,6 +64,7 @@ public enum DashboardCanvasKeyboardCommand: Sendable, Hashable {
 public final class DashboardCanvasEditController {
     public let session: DashboardEditSession
     internal let haptics: any DashboardEditHapticFeedback
+    internal let announcer: any DashboardAccessibilityAnnouncing
 
     /// Ephemeral active drag payload while a palette, widget, row, or section drag is in flight.
     public internal(set) var activeDragPayload: DashboardEditDragPayload?
@@ -85,10 +85,12 @@ public final class DashboardCanvasEditController {
 
     public init(
         session: DashboardEditSession,
-        haptics: (any DashboardEditHapticFeedback)? = nil
+        haptics: (any DashboardEditHapticFeedback)? = nil,
+        announcer: (any DashboardAccessibilityAnnouncing)? = nil
     ) {
         self.session = session
-        self.haptics = haptics ?? UIKitDashboardEditHaptics()
+        self.haptics = haptics ?? SystemDashboardEditHaptics.makeDefault()
+        self.announcer = announcer ?? SystemDashboardAccessibilityAnnouncer.makeDefault()
     }
 
     // MARK: - Effective Display Widths (Preview-Aware)
@@ -291,7 +293,7 @@ public final class DashboardCanvasEditController {
 
     internal func announce(_ message: String) {
         lastAccessibilityAnnouncement = message
-        UIAccessibility.post(notification: .announcement, argument: message)
+        announcer.announce(message)
     }
 
     private func isPayloadValid(_ payload: DashboardEditDragPayload) -> Bool {

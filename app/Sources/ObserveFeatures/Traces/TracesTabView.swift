@@ -61,7 +61,7 @@ public struct TracesTabView: View {
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(ObserveTab.traces.title)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 timeRangeMenu
             }
         }
@@ -233,18 +233,24 @@ public struct TracesTabView: View {
                 }
             }
         } label: {
-            Text(store.timeRange.shortLabel)
-                .font(ObserveTypography.captionSemibold)
-                .foregroundStyle(ObserveColors.textSecondary)
-                .padding(.horizontal, ObserveSpacing.sm)
-                .padding(.vertical, ObserveSpacing.xs)
-                .background(ObserveColors.surfaceControl)
-                .overlay(
-                    RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous)
-                        .stroke(ObserveColors.borderDefault, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            #if os(macOS)
+                Label(store.timeRange.shortLabel, systemImage: "clock")
+                    .labelStyle(.titleAndIcon)
+            #else
+                Text(store.timeRange.shortLabel)
+                    .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.textSecondary)
+                    .padding(.horizontal, ObserveSpacing.sm)
+                    .padding(.vertical, ObserveSpacing.xs)
+                    .background(ObserveColors.surfaceControl)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous)
+                            .stroke(ObserveColors.borderDefault, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            #endif
         }
+        .help("Select Trace Time Window")
         .accessibilityLabel("Select trace time window, currently \(store.timeRange.shortLabel)")
     }
 

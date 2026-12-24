@@ -4,7 +4,6 @@
 import ObserveKit
 import ObserveUI
 import SwiftUI
-import UIKit
 
 /// Trace waterfall & span detail screen matching `Trace.html`.
 ///
@@ -18,15 +17,18 @@ public struct TraceDetailView: View {
     @State private var didCopyTraceID: Bool = false
     @State private var activeDragStartViewport: TraceTimeViewport?
     private let context: ObserveShellContext
+    private let pasteboard: any ObservePasteboardProviding
 
     public init(
         traceID: String,
         timeRange: TimeRange,
         projectID: String? = nil,
         context: ObserveShellContext,
-        store: TraceStore? = nil
+        store: TraceStore? = nil,
+        pasteboard: any ObservePasteboardProviding = SystemObservePasteboard.shared
     ) {
         self.context = context
+        self.pasteboard = pasteboard
         let initialStore =
             store
             ?? TraceStore(
@@ -46,9 +48,9 @@ public struct TraceDetailView: View {
         contentBody
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Trace")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     copyTraceIDButton
                 }
             }
@@ -178,7 +180,7 @@ public struct TraceDetailView: View {
             .padding(.horizontal, TraceWaterfallLayout.horizontalInset)
             .padding(.bottom, ObserveSpacing.md)
         }
-        .refreshable {
+        .observeRefreshable {
             await store.refresh()
         }
         .frame(maxHeight: .infinity)
@@ -220,13 +222,14 @@ public struct TraceDetailView: View {
 
     private var copyTraceIDButton: some View {
         Button {
-            UIPasteboard.general.string = store.traceID
+            pasteboard.writeString(store.traceID)
             didCopyTraceID = true
         } label: {
             Image(systemName: didCopyTraceID ? "checkmark" : "doc.on.doc")
                 .foregroundStyle(didCopyTraceID ? ObserveSeverity.healthy.color : ObserveColors.textSecondary)
         }
         .accessibilityLabel(didCopyTraceID ? "Trace ID copied" : "Copy trace ID")
+        .help(didCopyTraceID ? "Trace ID copied" : "Copy Trace ID")
     }
 
     private func horizontalPanGesture(trackWidth: CGFloat) -> some Gesture {

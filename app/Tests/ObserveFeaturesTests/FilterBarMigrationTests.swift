@@ -8,7 +8,6 @@ import ObserveTestKit
 import ObserveUI
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -48,8 +47,8 @@ struct FilterBarMigrationTests {
                 .preferredColorScheme(scheme)
                 .environment(\.dynamicTypeSize, dynamicTypeSize)
 
-            let controller = UIHostingController(rootView: bar)
-            controller.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            let controller = ObserveHostingController(rootView: bar)
+            controller.applyColorScheme(scheme)
             controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 400)
             controller.view.layoutIfNeeded()
 
@@ -114,8 +113,8 @@ struct FilterBarMigrationTests {
             .preferredColorScheme(state.scheme)
             .environment(\.dynamicTypeSize, state.dynamicTypeSize)
 
-            let controller = UIHostingController(rootView: bar)
-            controller.overrideUserInterfaceStyle = state.scheme == .dark ? .dark : .light
+            let controller = ObserveHostingController(rootView: bar)
+            controller.applyColorScheme(state.scheme)
             controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 200)
             controller.view.layoutIfNeeded()
 

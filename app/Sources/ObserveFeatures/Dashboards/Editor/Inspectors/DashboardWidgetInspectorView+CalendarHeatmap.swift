@@ -50,8 +50,7 @@ extension DashboardWidgetInspectorView {
                 TextField("UTC", text: $timeZoneDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Calendar time zone")
                     .onChange(of: timeZoneDraft) { _, newValue in
                         commitTimeZone(newValue)

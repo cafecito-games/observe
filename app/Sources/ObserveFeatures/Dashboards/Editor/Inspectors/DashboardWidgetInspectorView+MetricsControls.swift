@@ -30,8 +30,7 @@ extension DashboardWidgetInspectorView {
             )
             .textFieldStyle(.roundedBorder)
             .font(ObserveTypography.code)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+            .observePlainTextEntry()
             .accessibilityLabel("Display unit")
         }
     }
@@ -122,8 +121,7 @@ extension DashboardWidgetInspectorView {
                     TextField("e.g. 6h, 48h, 1h30m", text: $timeseriesCompareDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(ObserveTypography.code)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .observePlainTextEntry()
                         .accessibilityLabel("Custom comparison offset")
                         .onChange(of: timeseriesCompareDraft) { _, newValue in
                             commitCustomCompareOffset(newValue)

@@ -108,8 +108,7 @@ extension DashboardVariableInspectorView {
                 TextField("Variable name", text: $renameDraft)
                     .textFieldStyle(.roundedBorder)
                     .font(ObserveTypography.code)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .observePlainTextEntry()
                     .accessibilityLabel("Variable name")
                     .onSubmit { applyRename(for: variable) }
 
@@ -210,8 +209,7 @@ extension DashboardVariableInspectorView {
             TextField("Optional default", text: $dimensionDefaultDraft)
                 .textFieldStyle(.roundedBorder)
                 .font(ObserveTypography.code)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .observePlainTextEntry()
                 .accessibilityLabel("Optional default value")
                 .onChange(of: dimensionDefaultDraft) { _, newValue in
                     try? session.updateVariable(id: variable.id) { $0.setDefaultValue(newValue) }

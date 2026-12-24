@@ -4,24 +4,46 @@
 import Foundation
 import Observation
 import ObserveKit
-import UIKit
 
-/// `@MainActor @Observable` store owning the complete Observe iOS enrolment flow:
-/// camera permission, strict QR payload parsing, single-use code claim, Keychain + SwiftData
-/// persistence, manual entry fallback, multi-server enrolment, and error guidance.
+#if canImport(UIKit)
+    import UIKit
+#endif
+
+/// `@MainActor @Observable` store owning the complete Observe enrolment flow:
+/// QR/link payload parsing, single-use code claim, Keychain + SwiftData persistence,
+/// manual entry fallback, multi-server enrolment, and error guidance.
 @MainActor
 @Observable
 public final class EnrollmentStore {
-    public internal(set) var step: EnrollmentStep = .scanner
-    public private(set) var cameraAuthorization: CameraAuthorizationStatus = .notDetermined
+    /// Platform-appropriate initial step (`.manualEntry` on macOS, `.scanner` on iOS).
+    public static var defaultInitialStep: EnrollmentStep {
+        #if os(macOS)
+            // macOS does not use camera QR scanning; enrollment starts directly at link/manual setup.
+            return .manualEntry
+        #else
+            return .scanner
+        #endif
+    }
+
+    public internal(set) var step: EnrollmentStep = EnrollmentStore.defaultInitialStep
+    #if os(iOS)
+        // Reviewed omission on macOS: camera scanning and torch are iOS-only.
+        public private(set) var cameraAuthorization: CameraAuthorizationStatus = .notDetermined
+    #endif
     public internal(set) var scannedPayload: EnrollmentQRPayload?
     public internal(set) var qrParseError: EnrollmentQRPayloadError?
     public internal(set) var claimPhase: Loadable<EnrolledServerSummary> = .idle
     public internal(set) var errorGuidance: ObserveErrorGuidance?
     public private(set) var enrolledProfiles: [ServerProfileSnapshot] = []
 
-    public var isTorchEnabled: Bool = false
+    #if os(iOS)
+        public var isTorchEnabled: Bool = false
+    #endif
     public var deviceDisplayName: String
+
+    // Enrollment link input (primary flow on macOS).
+    public var enrollmentLinkInput: String = ""
+    public internal(set) var enrollmentLinkError: String?
 
     // Manual entry form fields.
     public var manualServerURL: String = ""
@@ -32,52 +54,87 @@ public final class EnrollmentStore {
 
     private let enrollmentClientFactory: any EnrollmentClientFactory
     private let profileStore: ServerProfileStore
-    private let cameraAuthorizationProvider: any CameraAuthorizationProviding
+    #if os(iOS)
+        private let cameraAuthorizationProvider: any CameraAuthorizationProviding
+    #endif
     private var pendingClaimPersistence: PendingClaimPersistence?
     internal let now: @Sendable () -> Date
 
-    public init(
-        enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
-        profileStore: ServerProfileStore,
-        cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
-        deviceDisplayName: String? = nil,
-        initialDeepLink: PendingEnrollmentDeepLink? = nil,
-        now: @escaping @Sendable () -> Date = { Date() }
-    ) {
-        self.enrollmentClientFactory = enrollmentClientFactory
-        self.profileStore = profileStore
-        self.cameraAuthorizationProvider = cameraAuthorizationProvider
-        let resolvedName = (deviceDisplayName ?? UIDevice.current.name).trimmingCharacters(in: .whitespacesAndNewlines)
-        self.deviceDisplayName = resolvedName.isEmpty ? "iPhone" : resolvedName
-        self.now = now
-        if let initialDeepLink {
-            applyPendingDeepLink(initialDeepLink)
+    #if os(iOS)
+        public init(
+            enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
+            profileStore: ServerProfileStore,
+            cameraAuthorizationProvider: any CameraAuthorizationProviding = SystemCameraAuthorizationProvider(),
+            deviceDisplayName: String? = nil,
+            initialDeepLink: PendingEnrollmentDeepLink? = nil,
+            now: @escaping @Sendable () -> Date = { Date() }
+        ) {
+            self.enrollmentClientFactory = enrollmentClientFactory
+            self.profileStore = profileStore
+            self.cameraAuthorizationProvider = cameraAuthorizationProvider
+            let resolvedName = (deviceDisplayName ?? Self.defaultSystemDeviceName())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self.deviceDisplayName = resolvedName.isEmpty ? ObserveDeviceNoun.current : resolvedName
+            self.now = now
+            if let initialDeepLink {
+                applyPendingDeepLink(initialDeepLink)
+            }
         }
-    }
-
-    /// `true` when camera access was denied, restricted, or unavailable on this device/simulator.
-    public var isCameraBlockedOrUnavailable: Bool {
-        switch cameraAuthorization {
-        case .denied,
-            .restricted,
-            .unavailable:
-            return true
-        case .notDetermined,
-            .authorized:
-            return false
+    #else
+        public init(
+            enrollmentClientFactory: any EnrollmentClientFactory = LiveEnrollmentClientFactory(),
+            profileStore: ServerProfileStore,
+            deviceDisplayName: String? = nil,
+            initialDeepLink: PendingEnrollmentDeepLink? = nil,
+            now: @escaping @Sendable () -> Date = { Date() }
+        ) {
+            self.enrollmentClientFactory = enrollmentClientFactory
+            self.profileStore = profileStore
+            let resolvedName = (deviceDisplayName ?? Self.defaultSystemDeviceName())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self.deviceDisplayName = resolvedName.isEmpty ? ObserveDeviceNoun.current : resolvedName
+            self.now = now
+            if let initialDeepLink {
+                applyPendingDeepLink(initialDeepLink)
+            }
         }
+    #endif
+
+    private static func defaultSystemDeviceName() -> String {
+        #if canImport(UIKit)
+            return UIDevice.current.name
+        #elseif os(macOS)
+            return Host.current().localizedName ?? ObserveDeviceNoun.current
+        #else
+            return ObserveDeviceNoun.current
+        #endif
     }
 
-    /// `true` when the viewfinder should actively scan for QR codes.
-    public var isScannerActive: Bool {
-        step == .scanner
-            && cameraAuthorization == .authorized
-            && scannedPayload == nil
-            && !hasPendingPersistence
-            && !claimPhase.isLoading
-    }
+    #if os(iOS)
+        /// `true` when camera access was denied, restricted, or unavailable on this device/simulator.
+        public var isCameraBlockedOrUnavailable: Bool {
+            switch cameraAuthorization {
+            case .denied,
+                .restricted,
+                .unavailable:
+                return true
+            case .notDetermined,
+                .authorized:
+                return false
+            }
+        }
 
-    /// `true` when a valid QR payload is staged and ready to be claimed.
+        /// `true` when the viewfinder should actively scan for QR codes.
+        public var isScannerActive: Bool {
+            step == .scanner
+                && cameraAuthorization == .authorized
+                && scannedPayload == nil
+                && !hasPendingPersistence
+                && !claimPhase.isLoading
+        }
+    #endif
+
+    /// `true` when a valid QR or enrollment-link payload is staged and ready to be claimed.
     public var canClaimScannedPayload: Bool {
         scannedPayload != nil && !claimPhase.isLoading
     }
@@ -88,12 +145,14 @@ public final class EnrollmentStore {
         pendingClaimPersistence != nil
     }
 
-    /// Loads persisted server profiles and resolves camera permission state when scanning.
+    /// Loads persisted server profiles and resolves camera permission state when scanning on iOS.
     public func onAppear() async {
         refreshProfiles()
-        if step == .scanner {
-            await resolveCameraAuthorization()
-        }
+        #if os(iOS)
+            if step == .scanner {
+                await resolveCameraAuthorization()
+            }
+        #endif
     }
 
     /// Reloads the list of persisted server profiles from SwiftData.
@@ -101,31 +160,33 @@ public final class EnrollmentStore {
         enrolledProfiles = (try? profileStore.fetchSnapshots()) ?? []
     }
 
-    /// Checks current camera authorization and requests access when `.notDetermined`.
-    public func resolveCameraAuthorization() async {
-        let currentStatus = cameraAuthorizationProvider.authorizationStatus()
-        cameraAuthorization = currentStatus
-        guard currentStatus == .notDetermined else {
-            return
+    #if os(iOS)
+        /// Checks current camera authorization and requests access when `.notDetermined`.
+        public func resolveCameraAuthorization() async {
+            let currentStatus = cameraAuthorizationProvider.authorizationStatus()
+            cameraAuthorization = currentStatus
+            guard currentStatus == .notDetermined else {
+                return
+            }
+            let granted = await cameraAuthorizationProvider.requestAccess()
+            cameraAuthorization = granted ? .authorized : .denied
         }
-        let granted = await cameraAuthorizationProvider.requestAccess()
-        cameraAuthorization = granted ? .authorized : .denied
-    }
 
-    /// Records a runtime camera configuration failure (such as missing hardware on Simulator).
-    public func reportCameraUnavailable() {
-        isTorchEnabled = false
-        cameraAuthorization = .unavailable
-    }
-
-    /// Toggles the scanner torch when camera scanning is active.
-    public func toggleTorch() {
-        guard cameraAuthorization == .authorized else {
+        /// Records a runtime camera configuration failure (such as missing hardware on Simulator).
+        public func reportCameraUnavailable() {
             isTorchEnabled = false
-            return
+            cameraAuthorization = .unavailable
         }
-        isTorchEnabled.toggle()
-    }
+
+        /// Toggles the scanner torch when camera scanning is active.
+        public func toggleTorch() {
+            guard cameraAuthorization == .authorized else {
+                isTorchEnabled = false
+                return
+            }
+            isTorchEnabled.toggle()
+        }
+    #endif
 
     /// Strictly parses a scanned QR payload string, rejecting malformed or foreign codes without
     /// partial acceptance.
@@ -205,13 +266,15 @@ public final class EnrollmentStore {
 
     internal var resolvedDeviceDisplayName: String {
         let trimmed = deviceDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "iPhone" : trimmed
+        return trimmed.isEmpty ? ObserveDeviceNoun.current : trimmed
     }
 
     internal func clearPendingPersistence() {
         pendingClaimPersistence = nil
     }
+}
 
+extension EnrollmentStore {
     internal func saveRegistrationAndSummarize(
         _ registration: EnrolledServerRegistration,
         serverURL: URL,
@@ -257,7 +320,9 @@ public final class EnrollmentStore {
             )
             pendingClaimPersistence = nil
             scannedPayload = nil
-            isTorchEnabled = false
+            #if os(iOS)
+                isTorchEnabled = false
+            #endif
             errorGuidance = nil
             claimPhase = .loaded(summary)
             step = .confirmed(summary)

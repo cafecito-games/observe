@@ -46,7 +46,7 @@ public struct DashboardSidebarView: View {
         .scrollContentBackground(.hidden)
         .background(ObserveColors.backgroundSecondary)
         .navigationTitle("Observe")
-        .refreshable {
+        .observeRefreshable {
             await context.dashboardSession.refreshCatalog()
         }
         .task {
@@ -95,7 +95,7 @@ public struct DashboardSidebarView: View {
                     }
                     .accessibilityAction(
                         named: entry.source == .local
-                            ? "Delete local board \(entry.title) from this iPad"
+                            ? "Delete local board \(entry.title) from this \(ObserveDeviceNoun.current)"
                             : entry.source == .published
                                 ? "Delete published board \(entry.title) from server"
                                 : "Reset On call override to default"
@@ -222,7 +222,10 @@ public struct DashboardSidebarView: View {
         }
         if entry.source == .local || entry.source == .published {
             Divider()
-            let title = entry.source == .local ? "Delete from This iPad…" : "Delete Published Board…"
+            let title =
+                entry.source == .local
+                ? "Delete from This \(ObserveDeviceNoun.current)…"
+                : "Delete Published Board…"
             Button(role: .destructive) {
                 editSceneController.requestDeleteBoard(
                     entry: entry,

@@ -6,7 +6,6 @@ import ObserveKit
 import ObserveTestKit
 import SwiftUI
 import Testing
-import UIKit
 
 @testable import ObserveFeatures
 
@@ -33,7 +32,7 @@ struct TracesPartialCoverageHostedUITests {
         defer { hosted.teardown() }
         await flushMainRunLoop()
 
-        #expect(hosted.controller.view.bounds.size == CGSize(width: 390, height: 844))
+        #expect(hosted.bounds.size == CGSize(width: 390, height: 844))
         #expect(fixture.store.hasPartialListCoverage == true)
 
         // Detail navigation and back return keep loaded partial rows and coverage intact.
@@ -68,7 +67,7 @@ struct TracesPartialCoverageHostedUITests {
         )
         defer { editorHosted.teardown() }
         await flushMainRunLoop()
-        #expect(editorHosted.controller.view.bounds.height == 844)
+        #expect(editorHosted.bounds.height == 844)
         #expect(fixture.store.facets.isPartialCoverage == true)
         #expect(fixture.store.facets.isFieldsTruncated == true)
 
@@ -116,16 +115,7 @@ struct TracesPartialCoverageHostedUITests {
         let partialCoverage: TraceQueryCoverage
     }
 
-    private struct HostedWindow {
-        let window: UIWindow
-        let controller: UIViewController
-
-        @MainActor
-        func teardown() {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-    }
+    private typealias HostedWindow = ObserveFeaturesTestHost.HostedWindow
 
     private func makeHostedPartialFixture() throws -> PartialHostedContext {
         let partialCoverage = try Self.makeSamplePartialCoverage()
@@ -214,13 +204,10 @@ struct TracesPartialCoverageHostedUITests {
     }
 
     private func makeHostedView<V: View>(_ rootView: V) -> HostedWindow {
-        let controller = UIHostingController(rootView: rootView)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        return HostedWindow(window: window, controller: controller)
+        ObserveFeaturesTestHost.HostedWindow(
+            rootView: rootView,
+            size: CGSize(width: 390, height: 844)
+        )
     }
 
     private func flushMainRunLoop() async {

@@ -24,7 +24,7 @@ public struct AlertDetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("Alert Detail")
-            .navigationBarTitleDisplayMode(.inline)
+            .observeNavigationTitleDisplayMode(.inline)
             .onAppear {
                 store.onAppear()
             }
@@ -111,7 +111,7 @@ public struct AlertDetailView: View {
             .padding(.bottom, ObserveSpacing.xxl)
         }
         .scrollIndicators(.automatic)
-        .refreshable {
+        .observeRefreshable {
             await store.pullToRefresh()
         }
     }

@@ -105,68 +105,79 @@ internal struct ObserveDashboardLifecycleModalsModifier: ViewModifier {
     }
 
     private func deleteLocalConfirmationView(for entry: DashboardCatalogEntry) -> some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                Label("Delete Local Dashboard?", systemImage: "trash")
-                    .font(ObserveTypography.detailTitle)
-                    .foregroundStyle(ObserveColors.severityCritical)
-                Text(
-                    "Deletes '\(entry.title)' (\(entry.dashboardName)) from this iPad only. "
-                        + "Any published or built-in dashboard with the same name is untouched."
-                )
-                .font(ObserveTypography.body)
-                .foregroundStyle(ObserveColors.textPrimary)
-                Spacer(minLength: 0)
-                Button("Delete from This iPad", role: .destructive) {
+        VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+            Label("Delete Local Dashboard?", systemImage: "trash")
+                .font(ObserveTypography.detailTitle)
+                .foregroundStyle(ObserveColors.severityCritical)
+            Text(
+                "Deletes '\(entry.title)' (\(entry.dashboardName)) from this \(ObserveDeviceNoun.current) only. "
+                    + "Any published or built-in dashboard with the same name is untouched."
+            )
+            .font(ObserveTypography.body)
+            .foregroundStyle(ObserveColors.textPrimary)
+            Spacer(minLength: 0)
+            #if !os(macOS)
+                Button("Delete from This \(ObserveDeviceNoun.current)", role: .destructive) {
                     try? editSceneController.confirmDeleteLocalBoard(entry: entry, router: router)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(ObserveColors.severityCritical)
                 .frame(maxWidth: .infinity)
-            }
-            .padding(ObserveSpacing.lg)
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Delete Local Board")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { editSceneController.dismissActiveModal() }
-                }
-            }
+            #endif
         }
+        .padding(.horizontal, 20)
+        .padding(.bottom, ObserveSpacing.md)
+        .observeSheetChrome(
+            title: "Delete Local Board",
+            cancellation: ObserveSheetAction("Cancel") { editSceneController.dismissActiveModal() },
+            confirmation: macOSDestructiveAction("Delete from This \(ObserveDeviceNoun.current)") {
+                try? editSceneController.confirmDeleteLocalBoard(entry: entry, router: router)
+            }
+        )
     }
 
     private func resetOnCallConfirmationView(for entry: DashboardCatalogEntry) -> some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                Label("Reset On call to Default?", systemImage: "arrow.counterclockwise")
-                    .font(ObserveTypography.detailTitle)
-                    .foregroundStyle(ObserveColors.severityWarning)
-                Text(
-                    "Removes your device-only customization of built-in On call and restores "
-                        + "the shipped layout. Published and ordinary local boards named 'on-call' "
-                        + "will not be touched."
-                )
-                .font(ObserveTypography.body)
-                .foregroundStyle(ObserveColors.textPrimary)
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+            Label("Reset On call to Default?", systemImage: "arrow.counterclockwise")
+                .font(ObserveTypography.detailTitle)
+                .foregroundStyle(ObserveColors.severityWarning)
+            Text(
+                "Removes your device-only customization of built-in On call and restores "
+                    + "the shipped layout. Published and ordinary local boards named 'on-call' "
+                    + "will not be touched."
+            )
+            .font(ObserveTypography.body)
+            .foregroundStyle(ObserveColors.textPrimary)
+            Spacer(minLength: 0)
+            #if !os(macOS)
                 Button("Reset to Shipped Default", role: .destructive) {
                     try? editSceneController.confirmResetOnCallOverride(entry: entry)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(ObserveColors.severityCritical)
                 .frame(maxWidth: .infinity)
-            }
-            .padding(ObserveSpacing.lg)
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Reset On call")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { editSceneController.dismissActiveModal() }
-                }
-            }
+            #endif
         }
+        .padding(.horizontal, 20)
+        .padding(.bottom, ObserveSpacing.md)
+        .observeSheetChrome(
+            title: "Reset On call",
+            cancellation: ObserveSheetAction("Cancel") { editSceneController.dismissActiveModal() },
+            confirmation: macOSDestructiveAction("Reset to Shipped Default") {
+                try? editSceneController.confirmResetOnCallOverride(entry: entry)
+            }
+        )
+    }
+
+    private func macOSDestructiveAction(
+        _ title: String,
+        action: @escaping @MainActor () -> Void
+    ) -> ObserveSheetAction? {
+        #if os(macOS)
+            return ObserveSheetAction(title, role: .destructive, action: action)
+        #else
+            return nil
+        #endif
     }
 }
 

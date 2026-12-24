@@ -15,49 +15,51 @@ internal struct MetricSavedQueriesSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if savedQueries.isEmpty {
-                    ObserveEmptyStateView(
-                        systemImage: "bookmark",
-                        title: "No saved queries",
-                        subtitle: "Tap \"Save query\" on the Metrics screen to store a query for quick recall."
-                    )
-                } else {
-                    List {
-                        ForEach(savedQueries) { record in
-                            Button {
-                                onRecall(record)
-                                dismiss()
+        Group {
+            if savedQueries.isEmpty {
+                ObserveEmptyStateView(
+                    systemImage: "bookmark",
+                    title: "No saved queries",
+                    subtitle: "Tap \"Save query\" on the Metrics screen to store a query for quick recall."
+                )
+            } else {
+                List {
+                    ForEach(savedQueries) { record in
+                        Button {
+                            onRecall(record)
+                            dismiss()
+                        } label: {
+                            savedQueryRow(record)
+                        }
+                        .buttonStyle(.plain)
+                        .observeSheetListRowBackground()
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                onDelete(record.id)
                             } label: {
-                                savedQueryRow(record)
+                                Label("Delete", systemImage: "trash")
                             }
-                            .buttonStyle(.plain)
-                            .listRowBackground(ObserveColors.surfaceCard)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    onDelete(record.id)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                onDelete(record.id)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
                             }
                         }
                     }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
                 }
-            }
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Saved Queries")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
+                .observeGroupedListStyle()
+                .scrollContentBackground(.hidden)
+                .background(ObserveColors.backgroundPrimary)
             }
         }
+        .observeSheetChrome(
+            title: "Saved Queries",
+            cancellation: ObserveSheetAction("Done") {
+                dismiss()
+            }
+        )
     }
 
     private func savedQueryRow(_ record: SavedMetricQueryRecord) -> some View {
@@ -126,56 +128,48 @@ internal struct MetricSaveQuerySheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Query name") {
-                    TextField("Name this query", text: $title)
-                        .font(ObserveTypography.body)
-                        .foregroundStyle(ObserveColors.textPrimary)
-                }
-                .listRowBackground(ObserveColors.surfaceCard)
+        Form {
+            Section("Query name") {
+                TextField("Name this query", text: $title)
+                    .font(ObserveTypography.body)
+                    .foregroundStyle(ObserveColors.textPrimary)
+            }
+            .observeSheetListRowBackground()
 
-                Section("Query snapshot") {
-                    snapshotRow("Metric", value: query.metricName)
-                    snapshotRow(
-                        "Aggregations",
-                        value: query.aggregations.map(\.rawValue).joined(separator: ", ")
-                    )
-                    if !query.groupBy.isEmpty {
-                        snapshotRow("Group by", value: query.groupBy.joined(separator: ", "))
-                    }
-                    if !query.whereFilters.isEmpty {
-                        let rendered = query.whereFilters.keys.sorted().compactMap { key in
-                            query.whereFilters[key].map { "\(key)=\($0)" }
-                        }.joined(separator: ", ")
-                        snapshotRow("Where", value: rendered)
-                    }
-                    snapshotRow(
-                        "Window · Step",
-                        value: "\(query.timeRange.shortLabel) · \(query.effectiveStepLabel)"
-                    )
+            Section("Query snapshot") {
+                snapshotRow("Metric", value: query.metricName)
+                snapshotRow(
+                    "Aggregations",
+                    value: query.aggregations.map(\.rawValue).joined(separator: ", ")
+                )
+                if !query.groupBy.isEmpty {
+                    snapshotRow("Group by", value: query.groupBy.joined(separator: ", "))
                 }
-                .listRowBackground(ObserveColors.surfaceCard)
+                if !query.whereFilters.isEmpty {
+                    let rendered = query.whereFilters.keys.sorted().compactMap { key in
+                        query.whereFilters[key].map { "\(key)=\($0)" }
+                    }.joined(separator: ", ")
+                    snapshotRow("Where", value: rendered)
+                }
+                snapshotRow(
+                    "Window · Step",
+                    value: "\(query.timeRange.shortLabel) · \(query.effectiveStepLabel)"
+                )
             }
-            .scrollContentBackground(.hidden)
-            .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Save Query")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        onSave(title)
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
+            .observeSheetListRowBackground()
         }
+        .observeGroupedFormStyle()
+        .scrollContentBackground(.hidden)
+        .observeSheetChrome(
+            title: "Save Query",
+            cancellation: ObserveSheetAction("Cancel") {
+                dismiss()
+            },
+            confirmation: ObserveSheetAction("Save") {
+                onSave(title)
+                dismiss()
+            }
+        )
     }
 
     private func snapshotRow(_ label: String, value: String) -> some View {

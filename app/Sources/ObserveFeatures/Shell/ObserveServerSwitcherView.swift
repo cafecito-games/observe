@@ -77,8 +77,7 @@ public struct ObserveServerSwitcherView: View {
                         deferPresentation(.gitHubSettings)
                     }
                 )
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+                .observeSheetSizing(.form)
             }
         )
     }

@@ -198,7 +198,7 @@ public struct DashboardEditHeaderView: View {
     }
 
     private var saveLocalButton: some View {
-        Button("Save on This iPad") {
+        Button("Save on This \(ObserveDeviceNoun.current)") {
             _ = commitController.saveLocal(uncommittedControlErrors: context.uncommittedControlErrors)
         }
         .font(ObserveTypography.captionSemibold)
@@ -326,7 +326,7 @@ extension DashboardEditHeaderView {
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
             } else if failure.canSaveLocal && context.canCommitLocally {
-                Button("Save on This iPad") {
+                Button("Save on This \(ObserveDeviceNoun.current)") {
                     _ = commitController.saveLocal(uncommittedControlErrors: context.uncommittedControlErrors)
                 }
                 .font(ObserveTypography.captionSemibold)

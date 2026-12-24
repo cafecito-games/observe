@@ -64,115 +64,109 @@ public struct DashboardIdentityFormSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            Form {
-                if case .duplicate(let sourceEntry) = mode {
-                    Section("Source Dashboard") {
-                        HStack(spacing: ObserveSpacing.sm) {
-                            VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
-                                Text(sourceEntry.title)
-                                    .font(ObserveTypography.bodySemibold)
-                                Text(sourceEntry.dashboardName)
-                                    .font(ObserveTypography.codeCompact)
-                                    .foregroundStyle(ObserveColors.textSecondary)
-                            }
-                            Spacer(minLength: 0)
-                            DashboardSourceBadge(source: sourceEntry.source)
+        Form {
+            if case .duplicate(let sourceEntry) = mode {
+                Section("Source Dashboard") {
+                    HStack(spacing: ObserveSpacing.sm) {
+                        VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+                            Text(sourceEntry.title)
+                                .font(ObserveTypography.bodySemibold)
+                            Text(sourceEntry.dashboardName)
+                                .font(ObserveTypography.codeCompact)
+                                .foregroundStyle(ObserveColors.textSecondary)
                         }
-                        Text("Creates an unpublished local copy preserving all sections, widgets, and fields.")
-                            .font(ObserveTypography.caption)
-                            .foregroundStyle(ObserveColors.textSecondary)
+                        Spacer(minLength: 0)
+                        DashboardSourceBadge(source: sourceEntry.source)
                     }
-                }
-
-                Section("Identity") {
-                    TextField("Board title (e.g. Checkout health)", text: $title)
-                        .accessibilityLabel("Board title")
-                        .onChange(of: title) { _, newTitle in
-                            submitErrorMessage = nil
-                            if !hasEditedStorageNameManually {
-                                let slug = DashboardLifecycleValidation.suggestStorageName(from: newTitle)
-                                storageName = slug
-                                acknowledgedPublishedCollision = false
-                            }
-                        }
-
-                    if let titleError = validation.titleError, !title.isEmpty {
-                        Text(titleError)
-                            .font(ObserveTypography.caption)
-                            .foregroundStyle(ObserveColors.severityCritical)
-                    }
-
-                    TextField("Storage name (e.g. checkout-health)", text: $storageName)
-                        .font(ObserveTypography.code)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityLabel("Storage name")
-                        .onChange(of: storageName) { _, newName in
-                            submitErrorMessage = nil
-                            acknowledgedPublishedCollision = false
-                            let autoSlug = DashboardLifecycleValidation.suggestStorageName(from: title)
-                            if !newName.isEmpty, newName != autoSlug {
-                                hasEditedStorageNameManually = true
-                            }
-                        }
-
-                    Text("Storage name becomes immutable after creation. Title remains editable.")
+                    Text("Creates an unpublished local copy preserving all sections, widgets, and fields.")
                         .font(ObserveTypography.caption)
                         .foregroundStyle(ObserveColors.textSecondary)
-
-                    let showNameError = !storageName.isEmpty || !title.isEmpty
-                    if let storageNameError = validation.storageNameError, showNameError {
-                        Text(storageNameError)
-                            .font(ObserveTypography.caption)
-                            .foregroundStyle(ObserveColors.severityCritical)
-                    }
-                }
-
-                if let warning = validation.publishedCollisionWarning {
-                    Section("Published Name Collision") {
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .font(ObserveTypography.bodySecondary)
-                            .foregroundStyle(ObserveColors.severityWarning)
-
-                        Toggle(
-                            "I understand this local board shares a name with a published board",
-                            isOn: $acknowledgedPublishedCollision
-                        )
-                        .font(ObserveTypography.bodySecondary)
-                    }
-                }
-
-                if let submitErrorMessage {
-                    Section {
-                        Text(submitErrorMessage)
-                            .font(ObserveTypography.bodySecondary)
-                            .foregroundStyle(ObserveColors.severityCritical)
-                    }
                 }
             }
-            .navigationTitle(navigationTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(confirmButtonTitle) {
-                        do {
-                            try onSubmit(title, storageName, acknowledgedPublishedCollision)
-                        } catch {
-                            submitErrorMessage = error.localizedDescription
+
+            Section("Identity") {
+                TextField("Board title (e.g. Checkout health)", text: $title)
+                    .accessibilityLabel("Board title")
+                    .onChange(of: title) { _, newTitle in
+                        submitErrorMessage = nil
+                        if !hasEditedStorageNameManually {
+                            let slug = DashboardLifecycleValidation.suggestStorageName(from: newTitle)
+                            storageName = slug
+                            acknowledgedPublishedCollision = false
                         }
                     }
-                    .disabled(
-                        !validation.canSubmit(
-                            acknowledgedPublishedCollision: acknowledgedPublishedCollision
-                        )
+
+                if let titleError = validation.titleError, !title.isEmpty {
+                    Text(titleError)
+                        .font(ObserveTypography.caption)
+                        .foregroundStyle(ObserveColors.severityCritical)
+                }
+
+                TextField("Storage name (e.g. checkout-health)", text: $storageName)
+                    .font(ObserveTypography.code)
+                    .observePlainTextEntry()
+                    .accessibilityLabel("Storage name")
+                    .onChange(of: storageName) { _, newName in
+                        submitErrorMessage = nil
+                        acknowledgedPublishedCollision = false
+                        let autoSlug = DashboardLifecycleValidation.suggestStorageName(from: title)
+                        if !newName.isEmpty, newName != autoSlug {
+                            hasEditedStorageNameManually = true
+                        }
+                    }
+
+                Text("Storage name becomes immutable after creation. Title remains editable.")
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textSecondary)
+
+                let showNameError = !storageName.isEmpty || !title.isEmpty
+                if let storageNameError = validation.storageNameError, showNameError {
+                    Text(storageNameError)
+                        .font(ObserveTypography.caption)
+                        .foregroundStyle(ObserveColors.severityCritical)
+                }
+            }
+
+            if let warning = validation.publishedCollisionWarning {
+                Section("Published Name Collision") {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(ObserveTypography.bodySecondary)
+                        .foregroundStyle(ObserveColors.severityWarning)
+
+                    Toggle(
+                        "I understand this local board shares a name with a published board",
+                        isOn: $acknowledgedPublishedCollision
                     )
+                    .font(ObserveTypography.bodySecondary)
+                }
+            }
+
+            if let submitErrorMessage {
+                Section {
+                    Text(submitErrorMessage)
+                        .font(ObserveTypography.bodySecondary)
+                        .foregroundStyle(ObserveColors.severityCritical)
                 }
             }
         }
+        .observeGroupedFormStyle()
+        .scrollContentBackground(.hidden)
+        .observeSheetChrome(
+            title: navigationTitle,
+            cancellation: ObserveSheetAction("Cancel", action: onCancel),
+            confirmation: ObserveSheetAction(
+                confirmButtonTitle,
+                isDisabled: !validation.canSubmit(
+                    acknowledgedPublishedCollision: acknowledgedPublishedCollision
+                )
+            ) {
+                do {
+                    try onSubmit(title, storageName, acknowledgedPublishedCollision)
+                } catch {
+                    submitErrorMessage = error.localizedDescription
+                }
+            }
+        )
     }
 
     private var navigationTitle: String {
@@ -213,22 +207,17 @@ public struct DashboardPublishedDeleteSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                contentBody
-                Spacer(minLength: 0)
-            }
-            .padding(ObserveSpacing.lg)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(ObserveColors.backgroundPrimary)
-            .navigationTitle("Delete Published Board")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onDismiss)
-                }
-            }
+        VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+            contentBody
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 20)
+        .padding(.bottom, ObserveSpacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .observeSheetChrome(
+            title: "Delete Published Board",
+            cancellation: ObserveSheetAction("Cancel", action: onDismiss)
+        )
     }
 
     @ViewBuilder
@@ -324,7 +313,8 @@ public struct DashboardPublishedDeleteSheet: View {
 
             Text(
                 state.hasSameNameOtherSource
-                    ? "Deletes ONLY the published server board. Your local copy on this iPad will not be touched."
+                    ? "Deletes ONLY the published server board. "
+                        + "Your local copy on this \(ObserveDeviceNoun.current) will not be touched."
                     : "Deletes this published dashboard from the server for everyone using this server."
             )
             .font(ObserveTypography.bodySecondary)
