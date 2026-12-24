@@ -24,6 +24,7 @@ public struct ObserveChart: View {
     private let accessibilityTitle: String
     private let chartHeight: CGFloat?
     private let isSparkline: Bool
+    private let hoveredTimestampOverride: Date?
 
     /// Creates a time-series line (or multi-series line) chart with optional threshold, area fill, and legend.
     public init(
@@ -36,7 +37,8 @@ public struct ObserveChart: View {
         legend: ObserveChartLegendStyle? = nil,
         yAxisBaseline: ObserveChartYBaseline = .automatic,
         accessibilityTitle: String? = nil,
-        height: CGFloat? = 180
+        height: CGFloat? = 180,
+        hoveredTimestampOverride: Date? = nil
     ) {
         self.content = .lines(series)
         self.unit = unit
@@ -49,6 +51,7 @@ public struct ObserveChart: View {
         self.accessibilityTitle = accessibilityTitle ?? series.first?.name ?? "Metric chart"
         self.chartHeight = height
         self.isSparkline = false
+        self.hoveredTimestampOverride = hoveredTimestampOverride
     }
 
     /// Concise single-series initializer for the common alert/metric line + threshold case.
@@ -112,6 +115,7 @@ public struct ObserveChart: View {
         self.accessibilityTitle = accessibilityTitle
         self.chartHeight = height
         self.isSparkline = isSparkline
+        self.hoveredTimestampOverride = nil
     }
 
     /// Creates a compact, axis-free sparkline suited for alert cards and issue list rows.
@@ -215,7 +219,8 @@ public struct ObserveChart: View {
                 threshold: threshold,
                 showAreaFill: showAreaFill,
                 showAxes: showAxes,
-                isSparkline: isSparkline
+                isSparkline: isSparkline,
+                hoveredTimestampOverride: hoveredTimestampOverride
             )
             .frame(height: chartHeight)
             .accessibilityElement(children: .ignore)

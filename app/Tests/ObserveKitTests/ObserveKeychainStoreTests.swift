@@ -8,7 +8,7 @@ import Testing
 
 @Suite("ObserveKeychainStore")
 struct ObserveKeychainStoreTests {
-    private static let sampleFingerprint = CertificateFingerprint(
+    internal static let sampleFingerprint = CertificateFingerprint(
         rawValue: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     )!
 
@@ -37,11 +37,21 @@ struct ObserveKeychainStoreTests {
         #expect(
             addRecord.accessibility == (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
         )
+        #if os(macOS)
+            #expect(ObserveKeychainStore.requiresDataProtectionKeychain)
+            #expect(addRecord.useDataProtectionKeychain == true)
+        #else
+            #expect(!ObserveKeychainStore.requiresDataProtectionKeychain)
+        #endif
 
         let loaded = try #require(try store.loadCredentials(forProfileID: "profile-prod"))
         #expect(loaded == credentials)
         #expect(loaded.token == secretToken)
         #expect(loaded.pinnedFingerprint == Self.sampleFingerprint)
+        #if os(macOS)
+            let loadRecord = try #require(client.recordedLoads.first)
+            #expect(loadRecord.useDataProtectionKeychain == true)
+        #endif
     }
 
     @Test("Updates existing Keychain item while enforcing kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly")
@@ -134,14 +144,16 @@ struct ObserveKeychainStoreTests {
     }
 }
 
-private struct KeychainWriteRecord: Sendable {
+internal struct KeychainWriteRecord: Sendable {
     let itemClass: String?
     let service: String?
     let account: String?
     let accessibility: String?
+    let accessGroup: String?
+    let useDataProtectionKeychain: Bool?
 }
 
-private final class RecordingKeychainClient: KeychainClient, @unchecked Sendable {
+internal final class RecordingKeychainClient: KeychainClient, @unchecked Sendable {
     private struct KeychainStorageKey: Hashable {
         let service: String
         let account: String
@@ -151,6 +163,8 @@ private final class RecordingKeychainClient: KeychainClient, @unchecked Sendable
     private var items: [KeychainStorageKey: Data] = [:]
     private var adds: [KeychainWriteRecord] = []
     private var updates: [KeychainWriteRecord] = []
+    private var loads: [KeychainWriteRecord] = []
+    private var deletes: [KeychainWriteRecord] = []
     private var forcedAddStatus: OSStatus?
 
     var recordedAdds: [KeychainWriteRecord] {
@@ -159,6 +173,14 @@ private final class RecordingKeychainClient: KeychainClient, @unchecked Sendable
 
     var recordedUpdates: [KeychainWriteRecord] {
         lock.withLock { updates }
+    }
+
+    var recordedLoads: [KeychainWriteRecord] {
+        lock.withLock { loads }
+    }
+
+    var recordedDeletes: [KeychainWriteRecord] {
+        lock.withLock { deletes }
     }
 
     func setForcedAddStatus(_ status: OSStatus?) {
@@ -170,7 +192,9 @@ private final class RecordingKeychainClient: KeychainClient, @unchecked Sendable
             itemClass: attributes[kSecClass as String] as? String,
             service: attributes[kSecAttrService as String] as? String,
             account: attributes[kSecAttrAccount as String] as? String,
-            accessibility: attributes[kSecAttrAccessible as String] as? String
+            accessibility: attributes[kSecAttrAccessible as String] as? String,
+            accessGroup: attributes[kSecAttrAccessGroup as String] as? String,
+            useDataProtectionKeychain: attributes[kSecUseDataProtectionKeychain as String] as? Bool
         )
         let data = attributes[kSecValueData as String] as? Data
 
@@ -194,6 +218,15 @@ private final class RecordingKeychainClient: KeychainClient, @unchecked Sendable
     func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: AnyObject?) {
         let service = query[kSecAttrService as String] as? String
         let account = query[kSecAttrAccount as String] as? String
+        let record = KeychainWriteRecord(
+            itemClass: query[kSecClass as String] as? String,
+            service: service,
+            account: account,
+            accessibility: nil,
+            accessGroup: query[kSecAttrAccessGroup as String] as? String,
+            useDataProtectionKeychain: query[kSecUseDataProtectionKeychain as String] as? Bool
+        )
+        lock.withLock { loads.append(record) }
         guard let service, let account else {
             return (errSecParam, nil)
         }
@@ -215,7 +248,9 @@ private final class RecordingKeychainClient: KeychainClient, @unchecked Sendable
             itemClass: query[kSecClass as String] as? String,
             service: service,
             account: account,
-            accessibility: accessibility
+            accessibility: accessibility,
+            accessGroup: query[kSecAttrAccessGroup as String] as? String,
+            useDataProtectionKeychain: query[kSecUseDataProtectionKeychain as String] as? Bool
         )
 
         return lock.withLock {
@@ -235,6 +270,15 @@ private final class RecordingKeychainClient: KeychainClient, @unchecked Sendable
     func delete(_ query: [String: Any]) -> OSStatus {
         let service = query[kSecAttrService as String] as? String
         let account = query[kSecAttrAccount as String] as? String
+        let record = KeychainWriteRecord(
+            itemClass: query[kSecClass as String] as? String,
+            service: service,
+            account: account,
+            accessibility: nil,
+            accessGroup: query[kSecAttrAccessGroup as String] as? String,
+            useDataProtectionKeychain: query[kSecUseDataProtectionKeychain as String] as? Bool
+        )
+        lock.withLock { deletes.append(record) }
         guard let service, let account else {
             return errSecParam
         }

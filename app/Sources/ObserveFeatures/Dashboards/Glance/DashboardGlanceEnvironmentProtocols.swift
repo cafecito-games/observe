@@ -71,13 +71,25 @@ public enum DashboardGlanceBrightnessPolicy: Sendable {
     }
 }
 
+/// Injectable display-sleep activity controller isolating `ProcessInfo.beginActivity` on macOS
+/// so Glance can keep wall displays awake when enabled in General preferences and balance every
+/// assertion on exit, backgrounding, or teardown.
+@MainActor
+public protocol DashboardDisplaySleepControlling: AnyObject {
+    /// Begins an idle-display-sleep prevention assertion for Glance. Idempotent if already active.
+    func beginPreventingDisplaySleep(reason: String)
+    /// Ends any active idle-display-sleep prevention assertion. Idempotent if not active.
+    func endPreventingDisplaySleep()
+}
+
 /// Thread-safe teardown helper allowing nonisolated `deinit` to cancel the single dim timer
-/// synchronously and dispatch a fallback brightness restoration if the controller deallocates
-/// without an explicit `@MainActor` exit.
+/// synchronously and dispatch fallback brightness & display-sleep restoration if the controller
+/// deallocates without an explicit `@MainActor` exit.
 internal final class GlanceTeardownCoordinator: @unchecked Sendable {
     private let lock = NSLock()
     private var dimTimerTask: Task<Void, Never>?
     private var pendingBrightnessRestore: (@MainActor () -> Void)?
+    private var pendingDisplaySleepRelease: (@MainActor () -> Void)?
 
     internal func replaceDimTimer(_ task: Task<Void, Never>?) {
         let previous: Task<Void, Never>?
@@ -100,22 +112,73 @@ internal final class GlanceTeardownCoordinator: @unchecked Sendable {
         lock.unlock()
     }
 
+    internal func setPendingDisplaySleepRelease(_ release: (@MainActor () -> Void)?) {
+        lock.lock()
+        pendingDisplaySleepRelease = release
+        lock.unlock()
+    }
+
+    internal func clearPendingDisplaySleepRelease() {
+        lock.lock()
+        pendingDisplaySleepRelease = nil
+        lock.unlock()
+    }
+
     internal func cancelTimerAndScheduleRestoreIfNeeded() {
         let taskToCancel: Task<Void, Never>?
         let restoreToRun: (@MainActor () -> Void)?
+        let sleepReleaseToRun: (@MainActor () -> Void)?
         lock.lock()
         taskToCancel = dimTimerTask
         dimTimerTask = nil
         restoreToRun = pendingBrightnessRestore
         pendingBrightnessRestore = nil
+        sleepReleaseToRun = pendingDisplaySleepRelease
+        pendingDisplaySleepRelease = nil
         lock.unlock()
 
         taskToCancel?.cancel()
-        if let restoreToRun {
+        if restoreToRun != nil || sleepReleaseToRun != nil {
             Task { @MainActor in
-                restoreToRun()
+                restoreToRun?()
+                sleepReleaseToRun?()
             }
         }
+    }
+}
+
+/// Production display-sleep controller holding a balanced `ProcessInfo.beginActivity` token on
+/// macOS (`.idleDisplaySleepDisabled`, `.userInitiated`) and acting as a no-op on iOS.
+@MainActor
+public final class SystemDashboardDisplaySleepController: DashboardDisplaySleepControlling {
+    #if os(macOS)
+        private var activityToken: (any NSObjectProtocol)?
+    #endif
+
+    public init() {}
+
+    public func beginPreventingDisplaySleep(reason: String) {
+        #if os(macOS)
+            guard activityToken == nil else {
+                return
+            }
+            activityToken = ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .userInitiated],
+                reason: reason
+            )
+        #else
+            _ = reason
+        #endif
+    }
+
+    public func endPreventingDisplaySleep() {
+        #if os(macOS)
+            guard let token = activityToken else {
+                return
+            }
+            activityToken = nil
+            ProcessInfo.processInfo.endActivity(token)
+        #endif
     }
 }
 

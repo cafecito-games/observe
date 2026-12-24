@@ -32,9 +32,12 @@ extension DashboardEditSceneController {
     /// Dismisses the dirty-exit or discard prompt and remains in edit mode.
     public func chooseKeepEditing() {
         pendingExitDecision = nil
+        let closeCompletion = pendingWindowCloseCompletion
+        pendingWindowCloseCompletion = nil
+        closeCompletion?(.cancelled)
     }
 
-    /// Resolves a dirty Done prompt by explicitly saving locally to this iPad first (never publishing),
+    /// Resolves a dirty Done prompt by explicitly saving locally to this device first (never publishing),
     /// exiting only if Save Local succeeds.
     public func chooseSaveLocalAndExit() {
         guard let context = activeContext else {
@@ -49,6 +52,9 @@ extension DashboardEditSceneController {
                 uncommittedControlErrors: context.uncommittedControlErrors
             )
         else {
+            let closeCompletion = pendingWindowCloseCompletion
+            pendingWindowCloseCompletion = nil
+            closeCompletion?(.cancelled)
             return
         }
         finishExit(transition: transition)
@@ -141,6 +147,7 @@ extension DashboardEditSceneController {
         context.commitController.cancelAllWork()
         context.previewController.stop()
         activeContext = nil
+        onReleaseEditLock?()
 
         if restoreShellState, let router = boundRouter {
             restorePreEditNavigation(

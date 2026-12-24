@@ -277,9 +277,14 @@ public final class LivePushRegistrationService: PushRegistrationService, Sendabl
 
     public func registerPushToken(
         _ token: String,
-        environment: PushEnvironment
+        environment: PushEnvironment,
+        platform: PushPlatform = .current
     ) async throws -> DevicePushRegistrationStatus {
-        try await client.registerDevicePushToken(token: token, environment: environment)
+        try await client.registerDevicePushToken(
+            token: token,
+            environment: environment,
+            platform: platform
+        )
     }
 
     public func clearPushToken() async throws -> DevicePushRegistrationStatus {

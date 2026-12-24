@@ -25,14 +25,35 @@ public struct DashboardWidgetHeaderStatus: Sendable, Hashable {
     }
 }
 
+/// Action exposed in a widget card's macOS hover ellipsis menu and right-click context menu.
+public struct DashboardWidgetCardMenuAction: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let systemImage: String
+    public let action: @MainActor @Sendable () -> Void
+
+    public init(
+        id: String,
+        title: String,
+        systemImage: String,
+        action: @escaping @MainActor @Sendable () -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.action = action
+    }
+}
+
 /// Reusable dashboard widget card container owning title, optional subtitle, status indicator,
-/// non-destructive stale-refresh banner, severity border styling, tap affordance, and VoiceOver
-/// container semantics.
+/// non-destructive stale-refresh banner, severity border styling, tap affordance, macOS pointer
+/// hover & context menu actions, and VoiceOver container semantics.
 ///
 /// Concrete widget renderers supply only loaded content and domain-specific empty copy inside `content`.
 @MainActor
 public struct DashboardWidgetCardShell<Content: View>: View {
     @Environment(\.dashboardPresentationMode) private var presentationMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let title: String
     public let subtitle: String?
@@ -42,11 +63,15 @@ public struct DashboardWidgetCardShell<Content: View>: View {
     public let serverURL: URL?
     public let accessibilityValueText: String?
     public let accessibilityHintText: String?
+    public let menuActions: [DashboardWidgetCardMenuAction]
 
     private let onTap: (() -> Void)?
     private let onRetryRefresh: (() -> Void)?
     private let onReenroll: ((ObserveError) -> Void)?
+    private let isHoveredOverride: Bool?
     private let content: Content
+
+    @State private var isHovered: Bool = false
 
     public init(
         title: String,
@@ -57,6 +82,8 @@ public struct DashboardWidgetCardShell<Content: View>: View {
         serverURL: URL? = nil,
         accessibilityValueText: String? = nil,
         accessibilityHintText: String? = nil,
+        menuActions: [DashboardWidgetCardMenuAction] = [],
+        isHoveredOverride: Bool? = nil,
         onTap: (() -> Void)? = nil,
         onRetryRefresh: (() -> Void)? = nil,
         onReenroll: ((ObserveError) -> Void)? = nil,
@@ -70,13 +97,51 @@ public struct DashboardWidgetCardShell<Content: View>: View {
         self.serverURL = serverURL
         self.accessibilityValueText = accessibilityValueText
         self.accessibilityHintText = accessibilityHintText
+        self.menuActions = menuActions
+        self.isHoveredOverride = isHoveredOverride
         self.onTap = onTap
         self.onRetryRefresh = onRetryRefresh
         self.onReenroll = onReenroll
         self.content = content()
     }
 
+    private var effectiveHovered: Bool {
+        #if os(macOS)
+            guard presentationMode == .viewer else { return false }
+            return isHoveredOverride ?? isHovered
+        #else
+            return false
+        #endif
+    }
+
     public var body: some View {
+        cardContainer
+            #if os(macOS)
+                .onHover { hovering in
+                    guard presentationMode == .viewer else { return }
+                    if reduceMotion {
+                        isHovered = hovering
+                    } else {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            isHovered = hovering
+                        }
+                    }
+                }
+                .contextMenu {
+                    if presentationMode == .viewer && !menuActions.isEmpty {
+                        ForEach(menuActions) { item in
+                            Button {
+                                item.action()
+                            } label: {
+                                Label(item.title, systemImage: item.systemImage)
+                            }
+                        }
+                    }
+                }
+            #endif
+    }
+
+    private var cardContainer: some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
             headerRow
 
@@ -114,6 +179,9 @@ public struct DashboardWidgetCardShell<Content: View>: View {
                     .font(presentationMode == .glance ? DashboardGlanceTokens.cardTitle : ObserveTypography.cardTitle)
                     .foregroundStyle(titleColor)
                     .fixedSize(horizontal: false, vertical: true)
+                    #if os(macOS)
+                        .help(title)
+                    #endif
 
                 if presentationMode == .viewer, let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -129,12 +197,44 @@ public struct DashboardWidgetCardShell<Content: View>: View {
                 statusBadge(headerStatus)
             }
 
-            if presentationMode == .viewer && onTap != nil {
-                Image(systemName: "chevron.right")
-                    .font(ObserveTypography.captionSemibold)
-                    .foregroundStyle(ObserveColors.textTertiary)
-                    .accessibilityHidden(true)
-            }
+            #if os(macOS)
+                if presentationMode == .viewer && !menuActions.isEmpty {
+                    Menu {
+                        ForEach(menuActions) { item in
+                            Button {
+                                item.action()
+                            } label: {
+                                Label(item.title, systemImage: item.systemImage)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(ObserveTypography.captionSemibold)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .opacity(effectiveHovered ? 1 : 0)
+                    .allowsHitTesting(effectiveHovered)
+                    .help("Widget Actions")
+                    .accessibilityLabel("Widget actions for \(title)")
+                } else if presentationMode == .viewer && onTap != nil {
+                    Image(systemName: "chevron.right")
+                        .font(ObserveTypography.captionSemibold)
+                        .foregroundStyle(ObserveColors.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            #else
+                if presentationMode == .viewer && onTap != nil {
+                    Image(systemName: "chevron.right")
+                        .font(ObserveTypography.captionSemibold)
+                        .foregroundStyle(ObserveColors.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            #endif
         }
     }
 
@@ -211,7 +311,7 @@ public struct DashboardWidgetCardShell<Content: View>: View {
         case .healthy:
             return ObserveColors.severityHealthyBorder
         case .neutral:
-            return ObserveColors.borderDefault
+            return effectiveHovered ? ObserveColors.borderStrong : ObserveColors.borderDefault
         }
     }
 }

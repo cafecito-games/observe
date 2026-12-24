@@ -27,14 +27,25 @@ public enum ObserveEnrollmentNotice: Sendable, Hashable {
         case .credentialsMissing(let serverName, let serverURL):
             let serverLabel = Self.serverLabel(name: serverName, url: serverURL)
             let targetClause = serverLabel.map { " for \($0)" } ?? ""
+            #if os(macOS)
+                let reconnectInstruction =
+                    "Run 'observe enroll --link' to reconnect this \(ObserveDeviceNoun.current)."
+                let actionTitle = "Re-enroll server"
+                let title = "Device credentials missing — re-enroll required"
+            #else
+                let reconnectInstruction =
+                    "Scan a fresh QR code from 'observe enroll --qr' to reconnect this device."
+                let actionTitle = "Re-enrol server"
+                let title = "Device credentials missing — re-enrol required"
+            #endif
             return ObserveErrorGuidance(
                 kind: .reenrollmentRequired(.tokenUnauthorized),
-                title: "Device credentials missing — re-enrol required",
+                title: title,
                 message:
                     "Stored credentials\(targetClause) could not be found in Keychain. "
-                    + "Scan a fresh QR code from 'observe enroll --qr' to reconnect this device.",
+                    + reconnectInstruction,
                 detail: nil,
-                primaryActionTitle: "Re-enrol server",
+                primaryActionTitle: actionTitle,
                 requiresReenrollment: true,
                 isRetryable: false
             )
@@ -49,15 +60,25 @@ public enum ObserveEnrollmentNotice: Sendable, Hashable {
         let serverLabel = Self.serverLabel(name: serverName, url: serverURL)
         let targetClause = serverLabel.map { " on \($0)" } ?? ""
         let trimmedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        let message =
-            "This device's token was revoked\(targetClause). "
-            + "Scan a fresh QR code from 'observe enroll --qr' to enrol this device again."
+        #if os(macOS)
+            let title = "Device access revoked — re-enroll required"
+            let actionTitle = "Re-enroll server"
+            let message =
+                "This \(ObserveDeviceNoun.current)'s token was revoked\(targetClause). "
+                + "Run 'observe enroll --link' to enroll this \(ObserveDeviceNoun.current) again."
+        #else
+            let title = "Device access revoked — re-enrol required"
+            let actionTitle = "Re-enrol server"
+            let message =
+                "This device's token was revoked\(targetClause). "
+                + "Scan a fresh QR code from 'observe enroll --qr' to enrol this device again."
+        #endif
         return ObserveErrorGuidance(
             kind: .reenrollmentRequired(.tokenUnauthorized),
-            title: "Device access revoked — re-enrol required",
+            title: title,
             message: message,
             detail: trimmedReason.isEmpty ? nil : trimmedReason,
-            primaryActionTitle: "Re-enrol server",
+            primaryActionTitle: actionTitle,
             requiresReenrollment: true,
             isRetryable: false
         )

@@ -27,6 +27,9 @@ public struct ObserveStackedAreaChart: View {
     public let chartHeight: CGFloat?
 
     @State private var selectedTimestamp: Date?
+    #if os(macOS)
+        @State private var hoveredTimestamp: Date?
+    #endif
 
     public init(
         series: [ObserveStackedAreaSeries],
@@ -160,13 +163,41 @@ public struct ObserveStackedAreaChart: View {
         xDomain: ClosedRange<Date>,
         yDomain: ClosedRange<Double>
     ) -> some View {
+        let basePlot = makeStackedChart(model: model, xDomain: xDomain, yDomain: yDomain)
+        #if os(macOS)
+            basePlot
+        #else
+            if allowsInteraction {
+                basePlot.chartXSelection(value: $selectedTimestamp)
+            } else {
+                basePlot
+            }
+        #endif
+    }
+
+    private func makeStackedChart(
+        model: ObserveStackedAreaAccessibilityModel,
+        xDomain: ClosedRange<Date>,
+        yDomain: ClosedRange<Double>
+    ) -> some View {
         let duration = xDomain.upperBound.timeIntervalSince(xDomain.lowerBound)
         let xTicks = ObserveChartTimeAxis.tickDates(
             in: xDomain,
             maxTicks: ObserveChartTimeAxis.recommendedTickCount(for: duration)
         )
-        let basePlot = Chart {
+        #if os(macOS)
+            let hoverTooltipData = resolvedHoverTooltip(in: xDomain)
+        #endif
+
+        return Chart {
             chartPlotContent()
+            #if os(macOS)
+                if let hoverTooltipData {
+                    RuleMark(x: .value("Hovered", hoverTooltipData.snappedDate))
+                        .foregroundStyle(Color.observeChartThresholdRule.opacity(0.60))
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                }
+            #endif
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: yDomain)
@@ -175,19 +206,74 @@ public struct ObserveStackedAreaChart: View {
         .chartYAxis(showAxes ? .visible : .hidden)
         .chartXAxis { xAxisContent(xTicks: xTicks, xDomain: xDomain) }
         .chartYAxis { yAxisContent() }
-        .chartPlotStyle { plotArea in
-            plotArea.clipped()
-        }
+        .chartPlotStyle { $0.clipped() }
+        #if os(macOS)
+            .chartOverlay { proxy in
+                if allowsInteraction && showAxes {
+                    ObserveChartHoverOverlay(
+                        proxy: proxy,
+                        tooltipData: hoverTooltipData,
+                        onHoverDateChanged: { hoveredTimestamp = $0 }
+                    )
+                }
+            }
+        #endif
         .frame(height: chartHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(model.makeSummary())
         .accessibilityChartDescriptor(ObserveStackedAreaAXBridge(model: model))
-
-        if allowsInteraction {
-            basePlot.chartXSelection(value: $selectedTimestamp)
-        } else {
-            basePlot
-        }
     }
+
+    #if os(macOS)
+        private func resolvedHoverTooltip(
+            in xDomain: ClosedRange<Date>
+        ) -> ObserveChartHoverTooltipData? {
+            guard allowsInteraction && showAxes, let hoveredTimestamp else {
+                return nil
+            }
+            return makeStackedHoverTooltip(at: hoveredTimestamp, in: xDomain)
+        }
+    #endif
+
+    #if os(macOS)
+        private func makeStackedHoverTooltip(
+            at date: Date,
+            in xDomain: ClosedRange<Date>
+        ) -> ObserveChartHoverTooltipData? {
+            guard
+                let inspection = ObserveStackedAreaGeometry.inspectBucket(
+                    at: date,
+                    in: series,
+                    mode: mode,
+                    unit: unit,
+                    zeroTotalTimestamps: zeroTotalTimestamps,
+                    bucketStep: bucketStep,
+                    expectedSeriesCount: expectedSeriesCount
+                )
+            else {
+                return nil
+            }
+            let rows = inspection.entries.map { entry in
+                let displayValue =
+                    mode == .percent
+                    ? (entry.formattedSharePercent ?? entry.formattedRawValue)
+                    : entry.formattedRawValue
+                return ObserveChartHoverTooltipRow(
+                    id: entry.id,
+                    color: entry.color,
+                    name: entry.seriesName,
+                    value: displayValue
+                )
+            }
+            guard !rows.isEmpty else {
+                return nil
+            }
+            return ObserveChartHoverTooltipData(
+                snappedDate: inspection.timestamp,
+                timestampText: ObserveChartTimeAxis.formatTick(inspection.timestamp, in: xDomain),
+                rows: rows
+            )
+        }
+    #endif
 }

@@ -5,20 +5,23 @@ import Foundation
 import OpenAPIRuntime
 
 extension ObserveClient {
-    /// Registers or updates the authenticated device's APNs push token and delivery environment
-    /// (`POST /v1/devices/push`).
+    /// Registers or updates the authenticated device's APNs push token, delivery environment, and
+    /// Apple client platform (`POST /v1/devices/push`).
     public func registerDevicePushToken(
         token: String,
-        environment: PushEnvironment
+        environment: PushEnvironment,
+        platform: PushPlatform = .current
     ) async throws -> DevicePushRegistrationStatus {
         guard let normalizedToken = PushTokenFormatter.normalizedToken(from: token) else {
             throw ObserveError.badRequest(statusCode: 400, message: "push_token is required")
         }
 
         let wireEnvironment = DomainMapper.mapPushEnvironmentToWire(environment)
+        let wirePlatform = DomainMapper.mapPushPlatformToWire(platform)
         let dto = try await postDevicePushToken(
             body: Components.Schemas.RegisterDevicePushRequest(
                 environment: wireEnvironment,
+                platform: wirePlatform,
                 push_token: normalizedToken
             )
         )
@@ -99,6 +102,17 @@ extension DomainMapper {
         }
     }
 
+    internal static func mapPushPlatformToWire(
+        _ platform: PushPlatform
+    ) -> Components.Schemas.RegisterDevicePushRequest.platformPayload {
+        switch platform {
+        case .ios:
+            return .ios
+        case .macos:
+            return .macos
+        }
+    }
+
     internal static func mapDevicePushResponse(
         _ dto: Components.Schemas.DevicePushResponse
     ) throws -> DevicePushRegistrationStatus {
@@ -112,10 +126,20 @@ extension DomainMapper {
         case nil:
             environment = nil
         }
+        let platform: PushPlatform?
+        switch dto.platform {
+        case .ios:
+            platform = .ios
+        case .macos:
+            platform = .macos
+        case nil:
+            platform = nil
+        }
         return DevicePushRegistrationStatus(
             deviceID: deviceID,
             isRegistered: dto.registered,
-            environment: environment
+            environment: environment,
+            platform: platform
         )
     }
 }

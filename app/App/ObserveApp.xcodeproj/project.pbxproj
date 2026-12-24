@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		061D6318CF872E5800241A98 /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 2813F8537A5CDB9C85676A30 /* ObserveFeatures */; };
+		2D23B21DBD11C69D9C339F86 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 083C39EE376A1D7E313F0161 /* Assets.xcassets */; };
 		5BD337FFD850D34B71D7671A /* ObserveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */; };
 		87809EFB3F64C6FE483C9EE3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 083C39EE376A1D7E313F0161 /* Assets.xcassets */; };
 		BF75714DC45D1BC8E5175521 /* ObserveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A8C27C5EC9887CF00CAE70B6 /* ObserveKit */; };
@@ -24,6 +25,7 @@
 		51D674C453806A5486B541DB /* ObserveWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ObserveWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveMacApp.swift; sourceTree = "<group>"; };
 		AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveWidgetsBundle.swift; sourceTree = "<group>"; };
+		C63C7393ED53A6990557550A /* ObserveMacApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObserveMacApp.entitlements; sourceTree = "<group>"; };
 		E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ObserveApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -96,6 +98,7 @@
 		E3F9ED806AB21E16B454FC15 /* Mac */ = {
 			isa = PBXGroup;
 			children = (
+				C63C7393ED53A6990557550A /* ObserveMacApp.entitlements */,
 				79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */,
 			);
 			path = Mac;
@@ -167,6 +170,7 @@
 			buildConfigurationList = 14648620A0F198C9777BCB2E /* Build configuration list for PBXNativeTarget "ObserveMacApp" */;
 			buildPhases = (
 				D8E0CC4C74643FC3EB8D9974 /* Sources */,
+				79FF50D6C300BAD2956850EA /* Resources */,
 				0AD727FE83A43F6DFB83F56B /* Frameworks */,
 			);
 			buildRules = (
@@ -229,6 +233,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		79FF50D6C300BAD2956850EA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2D23B21DBD11C69D9C339F86 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		EDBF8BC994A4C0D58F04AF49 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -422,6 +434,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Mac/ObserveMacApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -506,6 +520,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Mac/ObserveMacApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;

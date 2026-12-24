@@ -20,6 +20,14 @@ extension PushNotificationSettingsView {
         }
     }
 
+    private var platformSettingsAppName: String {
+        #if os(macOS)
+            return "System Settings"
+        #else
+            return "iOS Settings"
+        #endif
+    }
+
     private var deniedStatusCard: some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.md) {
             HStack(alignment: .top, spacing: ObserveSpacing.md) {
@@ -34,9 +42,9 @@ extension PushNotificationSettingsView {
                         .foregroundStyle(ObserveColors.textPrimary)
 
                     Text(
-                        "Observe cannot wake this device when an alert rule fires, and this device's APNs "
-                            + "token is cleared from the server so push delivery stops cleanly. In-app polling "
-                            + "still works while Observe is open."
+                        "Observe cannot wake this \(ObserveDeviceNoun.current) when an alert rule fires, "
+                            + "and this \(ObserveDeviceNoun.current)'s APNs token is cleared from the server "
+                            + "so push delivery stops cleanly. In-app polling still works while Observe is open."
                     )
                     .font(ObserveTypography.bodySecondary)
                     .foregroundStyle(ObserveColors.textSecondary)
@@ -44,7 +52,7 @@ extension PushNotificationSettingsView {
             }
 
             Text(
-                "To re-enable alert wake-ups, open iOS Settings, go to Notifications → Observe, "
+                "To re-enable alert wake-ups, open \(platformSettingsAppName), go to Notifications → Observe, "
                     + "turn on Allow Notifications, and return to Observe."
             )
             .font(ObserveTypography.caption)
@@ -55,7 +63,7 @@ extension PushNotificationSettingsView {
                     await coordinator.openSystemNotificationSettings()
                 }
             } label: {
-                Text("Open iOS Settings")
+                Text("Open \(platformSettingsAppName)")
                     .font(ObserveTypography.bodySemibold)
                     .foregroundStyle(ObserveColors.textOnAccent)
                     .frame(maxWidth: .infinity)
@@ -148,7 +156,7 @@ extension PushNotificationSettingsView {
                     await coordinator.openSystemNotificationSettings()
                 }
             } label: {
-                Text("Manage in iOS Settings")
+                Text("Manage in \(platformSettingsAppName)")
                     .font(ObserveTypography.bodySemibold)
                     .foregroundStyle(ObserveColors.accentText)
                     .frame(maxWidth: .infinity)

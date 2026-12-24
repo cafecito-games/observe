@@ -37,6 +37,8 @@ public final class DashboardGlanceController {
     // MARK: - Injected Dependencies & Internal Session State
 
     @ObservationIgnored internal let brightnessController: any DashboardBrightnessControlling
+    @ObservationIgnored internal let displaySleepController: any DashboardDisplaySleepControlling
+    @ObservationIgnored internal let shouldKeepDisplayAwake: @MainActor () -> Bool
     @ObservationIgnored internal let clock: DashboardGlanceClock
     @ObservationIgnored internal let timeZoneProvider: DashboardGlanceTimeZoneProvider
     @ObservationIgnored internal let sleep: DashboardGlanceSleep
@@ -51,6 +53,7 @@ public final class DashboardGlanceController {
     @ObservationIgnored internal var previousRequiresAlertsEvidence: Bool = false
     @ObservationIgnored internal var capturedEntryBrightness: Double?
     @ObservationIgnored internal var hasPendingBrightnessRestore: Bool = false
+    @ObservationIgnored internal var isPreventingDisplaySleep: Bool = false
     @ObservationIgnored internal var pendingDimThresholdDate: Date?
     @ObservationIgnored internal var dimTimerGeneration: UInt64 = 0
     @ObservationIgnored internal var scheduledDimTimerCount: Int = 0
@@ -58,6 +61,10 @@ public final class DashboardGlanceController {
 
     public init(
         brightnessController: any DashboardBrightnessControlling = SystemDashboardBrightnessController(),
+        displaySleepController: any DashboardDisplaySleepControlling = SystemDashboardDisplaySleepController(),
+        shouldKeepDisplayAwake: @escaping @MainActor () -> Bool = {
+            ObserveShellPreferencesStore().loadKeepDisplayAwakeDuringGlance()
+        },
         clock: @escaping DashboardGlanceClock = { Date() },
         timeZoneProvider: @escaping DashboardGlanceTimeZoneProvider = { TimeZone.autoupdatingCurrent },
         sleep: @escaping DashboardGlanceSleep = { duration in
@@ -67,6 +74,8 @@ public final class DashboardGlanceController {
         readableBrightnessFloor: Double = DashboardGlanceBrightnessPolicy.defaultReadableFloor
     ) {
         self.brightnessController = brightnessController
+        self.displaySleepController = displaySleepController
+        self.shouldKeepDisplayAwake = shouldKeepDisplayAwake
         self.clock = clock
         self.timeZoneProvider = timeZoneProvider
         self.sleep = sleep
@@ -118,6 +127,7 @@ public final class DashboardGlanceController {
     public func exit(reason: DashboardGlanceExitReason) {
         guard isPresented || phase != .inactive || activeStore != nil else {
             restoreBrightnessOnce()
+            endDisplaySleepAssertionOnce()
             cancelDimTimer()
             return
         }
@@ -127,6 +137,7 @@ public final class DashboardGlanceController {
 
         cancelDimTimer()
         restoreBrightnessOnce()
+        endDisplaySleepAssertionOnce()
         capturedEntryBrightness = nil
 
         let storeToRestore = activeStore
@@ -181,6 +192,7 @@ public final class DashboardGlanceController {
         capturedEntryBrightness = brightnessController.currentBrightness()
         hasPendingBrightnessRestore = false
         teardownCoordinator.clearPendingBrightnessRestore()
+        beginDisplaySleepAssertionIfEnabled()
 
         isDimmed = false
         isBrightnessDimmed = false
@@ -254,5 +266,26 @@ public final class DashboardGlanceController {
     private func detachStoreObservers(from store: DashboardStore?) {
         store?.onBoardSwitchObserver = nil
         store?.onReenrollmentObserver = nil
+    }
+
+    internal func beginDisplaySleepAssertionIfEnabled() {
+        guard !isPreventingDisplaySleep, shouldKeepDisplayAwake() else {
+            return
+        }
+        isPreventingDisplaySleep = true
+        let controller = displaySleepController
+        controller.beginPreventingDisplaySleep(reason: "Observe Glance")
+        teardownCoordinator.setPendingDisplaySleepRelease {
+            controller.endPreventingDisplaySleep()
+        }
+    }
+
+    internal func endDisplaySleepAssertionOnce() {
+        guard isPreventingDisplaySleep else {
+            return
+        }
+        isPreventingDisplaySleep = false
+        teardownCoordinator.clearPendingDisplaySleepRelease()
+        displaySleepController.endPreventingDisplaySleep()
     }
 }

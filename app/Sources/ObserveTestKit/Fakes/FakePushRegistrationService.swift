@@ -11,10 +11,12 @@ public final class FakePushRegistrationService: PushRegistrationService, Sendabl
     public struct RegisterRequest: Sendable, Hashable {
         public let token: String
         public let environment: PushEnvironment
+        public let platform: PushPlatform
 
-        public init(token: String, environment: PushEnvironment) {
+        public init(token: String, environment: PushEnvironment, platform: PushPlatform = .current) {
             self.token = token
             self.environment = environment
+            self.platform = platform
         }
     }
 
@@ -134,11 +136,12 @@ public final class FakePushRegistrationService: PushRegistrationService, Sendabl
 
     public func registerPushToken(
         _ token: String,
-        environment: PushEnvironment
+        environment: PushEnvironment,
+        platform: PushPlatform = .current
     ) async throws -> DevicePushRegistrationStatus {
         let delay = serviceState.withLock { $0.delay }
         return try await registerStub.execute(
-            RegisterRequest(token: token, environment: environment),
+            RegisterRequest(token: token, environment: environment, platform: platform),
             fallbackDelay: delay
         )
     }

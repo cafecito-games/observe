@@ -70,6 +70,55 @@ public struct DashboardEditHeaderView: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+            macOSStatusStrip
+        #else
+            iOSHeaderBar
+        #endif
+    }
+}
+
+extension DashboardEditHeaderView {
+    #if os(macOS)
+        @ViewBuilder
+        private var macOSStatusStrip: some View {
+            let hasBanners =
+                blockingIssueCount > 0
+                || publishStatusBadge != nil
+                || commitController.lastSuccessBanner != nil
+                || {
+                    if case .failure = commitController.phase { return true }
+                    return false
+                }()
+            if hasBanners {
+                VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                    if blockingIssueCount > 0 {
+                        HStack(spacing: ObserveSpacing.sm) {
+                            localIssuePill
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    if let status = publishStatusBadge {
+                        publishTransportStatusBanner(status)
+                    }
+                    if let success = commitController.lastSuccessBanner {
+                        successBanner(success)
+                    }
+                    if case .failure(let failure) = commitController.phase {
+                        failureBanner(failure)
+                    }
+                }
+                .padding(.horizontal, ObserveSpacing.lg)
+                .padding(.vertical, ObserveSpacing.xs)
+                .background(ObserveColors.surfaceCard)
+                .overlay(alignment: .bottom) {
+                    Divider().overlay(ObserveColors.borderSubtle)
+                }
+            }
+        }
+    #endif
+
+    private var iOSHeaderBar: some View {
         VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
             HStack(alignment: .center, spacing: ObserveSpacing.sm) {
                 titleCluster

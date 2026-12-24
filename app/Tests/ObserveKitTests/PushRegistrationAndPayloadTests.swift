@@ -156,6 +156,39 @@ struct PushRegistrationClientTests {
         )
         #expect(postJSON["push_token"] == "deadbeef00112233")
         #expect(postJSON["environment"] == "sandbox")
+        #if os(macOS)
+            #expect(postJSON["platform"] == "macos")
+        #else
+            #expect(postJSON["platform"] == "ios")
+        #endif
+    }
+
+    @Test("ObserveClient sends explicit platform payload and decodes response platform")
+    func clientSendsExplicitPlatformPayload() async throws {
+        let transport = StubClientTransport { _, _, _ in
+            jsonResponse(
+                status: 200,
+                json: #"{"device_id":"dev_mac_1","registered":true,"environment":"production","platform":"macos"}"#
+            )
+        }
+        let client = ObserveClient(
+            baseURL: ObserveTestFixtures.baseURL,
+            bearerToken: "obs_dev_push_token_123456",
+            retryPolicy: .disabled,
+            transport: transport
+        )
+
+        let registered = try await client.registerDevicePushToken(
+            token: "AABBCCDD",
+            environment: .production,
+            platform: .macos
+        )
+        #expect(registered.platform == .macos)
+        let postBodyData = try #require(transport.recordedRequests.first?.bodyData)
+        let postJSON = try #require(
+            try JSONSerialization.jsonObject(with: postBodyData) as? [String: String]
+        )
+        #expect(postJSON["platform"] == "macos")
     }
 
     @Test("ObserveClient clears push token via DELETE /v1/devices/push and rejects empty token")

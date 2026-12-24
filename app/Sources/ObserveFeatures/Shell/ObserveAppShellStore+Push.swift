@@ -114,7 +114,9 @@ extension ObserveAppShellStore {
 
     internal func bindPushInfrastructure() {
         bindPushCoordinator()
-        attachPushBridge()
+        if attachesToPushBridge {
+            attachPushBridge()
+        }
     }
 
     private func reconcileColdLaunchServerIfNeeded(for notification: AlertPushNotification) async {

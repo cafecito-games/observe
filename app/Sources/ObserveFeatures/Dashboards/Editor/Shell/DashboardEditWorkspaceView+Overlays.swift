@@ -28,21 +28,40 @@ internal struct DashboardEditWorkspaceSheetsModifier: ViewModifier {
             }
             .sheet(isPresented: validationSheetBinding) { validationSheet }
             .sheet(isPresented: indeterminateSheetBinding) { indeterminateSheet }
-            .confirmationDialog(
-                exitDialogTitle,
-                isPresented: exitDialogBinding,
-                titleVisibility: .visible
-            ) {
-                exitDialogActions
-            } message: {
-                Text(exitDialogMessage)
-            }
+            #if os(macOS)
+                .sheet(isPresented: exitDialogBinding) {
+                    macOSDirtyExitSheet
+                }
+            #else
+                .confirmationDialog(
+                    exitDialogTitle,
+                    isPresented: exitDialogBinding,
+                    titleVisibility: .visible
+                ) {
+                    exitDialogActions
+                } message: {
+                    Text(exitDialogMessage)
+                }
+            #endif
             .overlay {
                 if commitController.phase == .reconcilingAmbiguousPublish {
                     reconcilingOverlay
                 }
             }
     }
+
+    #if os(macOS)
+        internal var macOSDirtyExitSheet: some View {
+            DashboardDirtyDraftExitSheet(
+                decision: sceneController.pendingExitDecision ?? .doneWithChanges(transition: .closeWindow),
+                boardTitle: session.draft.title,
+                canCommitLocally: context.canCommitLocally,
+                onSaveLocal: { sceneController.chooseSaveLocalAndExit() },
+                onDiscard: { sceneController.chooseDiscardAndExit() },
+                onCancel: { sceneController.chooseKeepEditing() }
+            )
+        }
+    #endif
 
     @ViewBuilder
     private var pasteYAMLSheet: some View {
@@ -236,3 +255,103 @@ internal struct DashboardEditWorkspaceSheetsModifier: ViewModifier {
         }
     }
 }
+
+#if os(macOS)
+    /// Window-modal dirty-draft save sheet shown on `⌘W`, `⌘Q`, Done, or Discard on macOS (§4.1.4, S511-12).
+    @MainActor
+    public struct DashboardDirtyDraftExitSheet: View {
+        public let decision: DashboardEditExitDecision
+        public let boardTitle: String
+        public let canCommitLocally: Bool
+        public let onSaveLocal: () -> Void
+        public let onDiscard: () -> Void
+        public let onCancel: () -> Void
+
+        public init(
+            decision: DashboardEditExitDecision,
+            boardTitle: String,
+            canCommitLocally: Bool,
+            onSaveLocal: @escaping () -> Void,
+            onDiscard: @escaping () -> Void,
+            onCancel: @escaping () -> Void
+        ) {
+            self.decision = decision
+            self.boardTitle = boardTitle
+            self.canCommitLocally = canCommitLocally
+            self.onSaveLocal = onSaveLocal
+            self.onDiscard = onDiscard
+            self.onCancel = onCancel
+        }
+
+        private var isDiscardOnly: Bool {
+            if case .discardConfirmation = decision {
+                return true
+            }
+            return false
+        }
+
+        private var sheetTitle: String {
+            isDiscardOnly
+                ? "Discard changes to “\(boardTitle)”?"
+                : "Save changes to “\(boardTitle)”?"
+        }
+
+        private var sheetMessage: String {
+            if isDiscardOnly {
+                return "Discarding restores this board to its last saved state. This cannot be undone."
+            }
+            return
+                "Save on This \(ObserveDeviceNoun.current) keeps your edits locally without publishing "
+                + "to the server, or discard to revert."
+        }
+
+        public var body: some View {
+            VStack(alignment: .leading, spacing: ObserveSpacing.lg) {
+                HStack(alignment: .top, spacing: ObserveSpacing.md) {
+                    Image(systemName: isDiscardOnly ? "trash" : "square.and.arrow.down")
+                        .font(.system(size: 26, weight: .regular))
+                        .foregroundStyle(isDiscardOnly ? ObserveColors.severityCritical : ObserveColors.accent)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+                        Text(sheetTitle)
+                            .font(.headline)
+                            .foregroundStyle(ObserveColors.textPrimary)
+
+                        Text(sheetMessage)
+                            .font(ObserveTypography.body)
+                            .foregroundStyle(ObserveColors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Divider()
+
+                HStack(spacing: ObserveSpacing.sm) {
+                    if !isDiscardOnly {
+                        Button("Discard", role: .destructive, action: onDiscard)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Button("Cancel", role: .cancel, action: onCancel)
+                        .keyboardShortcut(.cancelAction)
+
+                    if isDiscardOnly {
+                        Button("Discard", role: .destructive, action: onDiscard)
+                            .buttonStyle(.borderedProminent)
+                            .tint(ObserveColors.severityCritical)
+                    } else {
+                        Button("Save on This \(ObserveDeviceNoun.current)", action: onSaveLocal)
+                            .buttonStyle(.borderedProminent)
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!canCommitLocally)
+                    }
+                }
+            }
+            .padding(20)
+            .frame(width: 440)
+            .presentationSizing(.form)
+        }
+    }
+#endif

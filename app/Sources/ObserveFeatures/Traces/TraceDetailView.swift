@@ -47,7 +47,10 @@ public struct TraceDetailView: View {
     public var body: some View {
         contentBody
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Trace")
+            .navigationTitle(macTraceTitle)
+            #if os(macOS)
+                .navigationSubtitle("\(context.activeServer.displayName) · Traces")
+            #endif
             .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -69,6 +72,20 @@ public struct TraceDetailView: View {
             .onDisappear {
                 store.cancelPendingWork()
             }
+    }
+
+    private var macTraceTitle: String {
+        #if os(macOS)
+            if case .loaded(let waterfall) = store.state {
+                let rootName = waterfall.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rootName.isEmpty {
+                    return rootName
+                }
+            }
+            return TraceWaterfallBuilder.abbreviatedTraceID(store.traceID)
+        #else
+            return "Trace"
+        #endif
     }
 
     @ViewBuilder

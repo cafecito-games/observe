@@ -87,6 +87,23 @@ extension ObserveSegmentedTimeSeriesChart {
         }
     }
 
+    internal static func makeHoverTooltipData(
+        from snapshot: ObserveTimeSeriesTooltipSnapshot
+    ) -> ObserveChartHoverTooltipData {
+        ObserveChartHoverTooltipData(
+            snappedDate: snapshot.selectedTimestamp,
+            timestampText: snapshot.formattedSelectedTimestamp,
+            rows: snapshot.entries.map { entry in
+                ObserveChartHoverTooltipRow(
+                    id: entry.id,
+                    color: entry.color,
+                    name: entry.seriesName,
+                    value: entry.formattedCurrentValue ?? "—"
+                )
+            }
+        )
+    }
+
     internal static let tooltipScrollThreshold = 3
     internal static let tooltipScrollMaxHeight: CGFloat = 72
 

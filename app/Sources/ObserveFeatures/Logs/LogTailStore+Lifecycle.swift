@@ -139,7 +139,8 @@ extension LogTailStore {
         suspendTailForLifecycle()
     }
 
-    /// Updates app foreground/background activity from SwiftUI's `scenePhase`.
+    /// Updates app foreground/background activity from `@Environment(\.observeEffectiveScenePhase)`
+    /// (forwarding `scenePhase` on iOS and window visibility on macOS).
     public func handleScenePhaseChange(_ phase: ScenePhase) {
         setAppActive(phase == .active)
     }

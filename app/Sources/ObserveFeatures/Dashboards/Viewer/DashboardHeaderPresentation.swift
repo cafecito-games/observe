@@ -199,6 +199,9 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
     public let defaultRangeLabel: String
     public let activeRangeOverride: TimeRange?
     public let isRefreshing: Bool
+    public let isLiveUpdatesPaused: Bool
+    public let isStale: Bool
+    public let staleHelpText: String?
     public let showsGlanceAction: Bool
     /// `true` only on regular-width iPad when an Edit handler is supplied; always `false` on compact width.
     public let showsEditAction: Bool
@@ -255,6 +258,14 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
             isDiscovering: combinedRefreshing && store.plan == nil
         )
 
+        let nonDestructiveError = store.documentRefreshError ?? store.refreshError
+        let isStale = Self.resolveStaleness(
+            lastRefreshedAt: store.lastRefreshedAt,
+            effectiveRefreshInterval: store.effectiveRefreshInterval,
+            isLiveUpdatesPaused: store.isLiveUpdatesPaused,
+            referenceDate: referenceDate
+        )
+
         return DashboardHeaderPresentation(
             title: title,
             source: store.boardID.source,
@@ -266,12 +277,34 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
             defaultRangeLabel: defaultRangeLabel,
             activeRangeOverride: store.viewerState.rangeOverride,
             isRefreshing: combinedRefreshing,
+            isLiveUpdatesPaused: store.isLiveUpdatesPaused,
+            isStale: isStale,
+            staleHelpText: nonDestructiveError?.localizedDescription,
             showsGlanceAction: widthMode == .regular && hasGlanceAction,
             showsEditAction: widthMode == .regular && hasEditAction,
-            nonDestructiveError: store.documentRefreshError ?? store.refreshError,
+            nonDestructiveError: nonDestructiveError,
             isDocumentRefreshError: store.documentRefreshError != nil,
             variables: variableModels
         )
+    }
+
+    /// Returns `true` when the board has exceeded `3 × cadence` since its last successful refresh
+    /// while live updates are not paused (§4.5).
+    internal static func resolveStaleness(
+        lastRefreshedAt: Date?,
+        effectiveRefreshInterval: TimeInterval?,
+        isLiveUpdatesPaused: Bool,
+        referenceDate: Date
+    ) -> Bool {
+        guard !isLiveUpdatesPaused,
+            let lastRefreshedAt,
+            let interval = effectiveRefreshInterval,
+            interval.isFinite,
+            interval > 0
+        else {
+            return false
+        }
+        return referenceDate.timeIntervalSince(lastRefreshedAt) > (interval * 3)
     }
 
     private static func resolveTitle(
@@ -307,14 +340,15 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
     ) -> String? {
         switch source {
         case .published:
-            if let revision = catalogEntry?.revision {
-                return "rev \(revision)"
-            }
-            return "published"
+            return catalogEntry?.revision.map { "rev \($0)" } ?? "published"
         case .builtIn:
             return catalogEntry?.hasBuiltInOverride == true ? "local override" : "built-in"
         case .local:
-            return "on this device"
+            #if os(macOS)
+                return "on this Mac"
+            #else
+                return "on this device"
+            #endif
         }
     }
 
@@ -323,17 +357,10 @@ public struct DashboardHeaderPresentation: Sendable, Hashable {
         lastRefreshedAt: Date?,
         referenceDate: Date
     ) -> String {
-        if isRefreshing {
-            return "Refreshing…"
-        }
-        if let lastRefreshedAt {
-            let relative = ObserveRelativeTimestampFormatter.format(
-                lastRefreshedAt,
-                relativeTo: referenceDate
-            )
-            return "Updated \(relative)"
-        }
-        return "Not yet refreshed"
+        if isRefreshing { return "Refreshing…" }
+        guard let lastRefreshedAt else { return "Not yet refreshed" }
+        let relative = ObserveRelativeTimestampFormatter.format(lastRefreshedAt, relativeTo: referenceDate)
+        return "Updated \(relative)"
     }
 
     private static func makeCadenceText(effectiveRefreshInterval: TimeInterval?) -> String {

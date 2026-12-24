@@ -235,6 +235,10 @@ extension DashboardEditSceneController {
             }
         case .runLifecycleAction(let action):
             executeDeferredLifecycleAction(action, router: router)
+        case .closeWindow:
+            let closeCompletion = pendingWindowCloseCompletion
+            pendingWindowCloseCompletion = nil
+            closeCompletion?(.proceedClose)
         }
     }
 

@@ -187,7 +187,8 @@ public final class AlertsStore {
         stopPolling()
     }
 
-    /// Updates app foreground/background state from SwiftUI's `scenePhase` environment value.
+    /// Updates app foreground/background state from `@Environment(\.observeEffectiveScenePhase)`
+    /// (forwarding `scenePhase` on iOS and window visibility on macOS).
     public func handleScenePhaseChange(_ phase: ScenePhase) {
         setAppActive(phase == .active)
     }

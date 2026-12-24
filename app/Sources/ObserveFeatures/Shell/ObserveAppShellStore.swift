@@ -63,6 +63,12 @@ public final class ObserveAppShellStore {
     internal var activeRevocationProbeServerIDs: Set<String> = []
     @ObservationIgnored
     internal let reenrollmentTaskBag = ReenrollmentTaskBag()
+    @ObservationIgnored
+    internal let isWindowScoped: Bool
+    @ObservationIgnored
+    internal let attachesToPushBridge: Bool
+    @ObservationIgnored
+    internal let onDidModifyProfiles: (@MainActor () -> Void)?
 
     #if os(iOS)
         public init(
@@ -78,7 +84,12 @@ public final class ObserveAppShellStore {
             remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
             pushEnvironment: PushEnvironment = .currentBuildDefault,
             pushBridge: ObservePushBridge = ObservePushBridge(),
-            userDefaults: UserDefaults = .standard
+            userDefaults: UserDefaults = .standard,
+            initialServerID: String? = nil,
+            initialDestination: ObserveWindowDestination? = nil,
+            isWindowScoped: Bool = false,
+            attachesToPushBridge: Bool = true,
+            onDidModifyProfiles: (@MainActor () -> Void)? = nil
         ) {
             let preferences = ObserveShellPreferencesStore(userDefaults: userDefaults)
             let restoredTab = preferences.loadLastSelectedTab()
@@ -99,8 +110,14 @@ public final class ObserveAppShellStore {
             self.preferencesStore = preferences
             self.pushBridge = pushBridge
             self.pushCoordinator = coordinator
+            self.isWindowScoped = isWindowScoped
+            self.attachesToPushBridge = attachesToPushBridge
+            self.onDidModifyProfiles = onDidModifyProfiles
             self.selectedTimeRange = restoredTimeRange
-            self.router = AppRouter(selectedTab: restoredTab)
+            self.router = Self.makeInitialRouter(
+                restoredTab: restoredTab,
+                initialDestination: initialDestination
+            )
             self.enrolledProfiles = []
             self.activeServer = nil
             self.activeSession = nil
@@ -116,8 +133,11 @@ public final class ObserveAppShellStore {
 
             // Resolve the launch route and any buffered cold-launch push notification synchronously
             // so the very first render lands directly on Alert Detail with zero flash of Dashboards.
-            let launchNotification = pushBridge.consumeBufferedLaunchNotification()
-            resolveInitialLaunchState(launchNotification: launchNotification)
+            let launchNotification = attachesToPushBridge ? pushBridge.consumeBufferedLaunchNotification() : nil
+            resolveInitialLaunchState(
+                launchNotification: launchNotification,
+                preferredServerID: initialServerID
+            )
             bindPushInfrastructure()
         }
     #else
@@ -133,7 +153,12 @@ public final class ObserveAppShellStore {
             remoteNotificationRegistrar: any RemoteNotificationRegistering = SystemRemoteNotificationRegistrar(),
             pushEnvironment: PushEnvironment = .currentBuildDefault,
             pushBridge: ObservePushBridge = ObservePushBridge(),
-            userDefaults: UserDefaults = .standard
+            userDefaults: UserDefaults = .standard,
+            initialServerID: String? = nil,
+            initialDestination: ObserveWindowDestination? = nil,
+            isWindowScoped: Bool = false,
+            attachesToPushBridge: Bool = true,
+            onDidModifyProfiles: (@MainActor () -> Void)? = nil
         ) {
             let preferences = ObserveShellPreferencesStore(userDefaults: userDefaults)
             let restoredTab = preferences.loadLastSelectedTab()
@@ -153,8 +178,14 @@ public final class ObserveAppShellStore {
             self.preferencesStore = preferences
             self.pushBridge = pushBridge
             self.pushCoordinator = coordinator
+            self.isWindowScoped = isWindowScoped
+            self.attachesToPushBridge = attachesToPushBridge
+            self.onDidModifyProfiles = onDidModifyProfiles
             self.selectedTimeRange = restoredTimeRange
-            self.router = AppRouter(selectedTab: restoredTab)
+            self.router = Self.makeInitialRouter(
+                restoredTab: restoredTab,
+                initialDestination: initialDestination
+            )
             self.enrolledProfiles = []
             self.activeServer = nil
             self.activeSession = nil
@@ -170,11 +201,29 @@ public final class ObserveAppShellStore {
 
             // Resolve the launch route and any buffered cold-launch push notification synchronously
             // so the very first render lands directly on Alert Detail with zero flash of Dashboards.
-            let launchNotification = pushBridge.consumeBufferedLaunchNotification()
-            resolveInitialLaunchState(launchNotification: launchNotification)
+            let launchNotification = attachesToPushBridge ? pushBridge.consumeBufferedLaunchNotification() : nil
+            resolveInitialLaunchState(
+                launchNotification: launchNotification,
+                preferredServerID: initialServerID
+            )
             bindPushInfrastructure()
         }
     #endif
+
+    private static func makeInitialRouter(
+        restoredTab: ObserveTab,
+        initialDestination: ObserveWindowDestination?
+    ) -> AppRouter {
+        guard let initialDestination else {
+            return AppRouter(selectedTab: restoredTab)
+        }
+        switch initialDestination {
+        case .dashboard(let boardID):
+            return AppRouter(selectedTab: .dashboards, selectedDashboardID: boardID)
+        case .explore(let tab):
+            return AppRouter(selectedTab: tab)
+        }
+    }
 
     /// Service container bound to the currently active server profile, if enrolled and authenticated.
     public var activeServices: ObserveServiceContainer? {
@@ -268,10 +317,12 @@ extension ObserveAppShellStore {
             return
         }
 
-        do {
-            try profileStore.selectActiveProfile(id: targetProfile.id)
-        } catch {
-            return
+        if !isWindowScoped {
+            do {
+                try profileStore.selectActiveProfile(id: targetProfile.id)
+            } catch {
+                return
+            }
         }
 
         let refreshedProfiles = (try? profileStore.fetchSnapshots()) ?? latestProfiles
@@ -299,6 +350,7 @@ extension ObserveAppShellStore {
 
         guard let targetProfile = refreshedProfiles.first(where: { $0.id == summary.profileID }) else {
             await syncProfilesAfterExternalChange()
+            onDidModifyProfiles?()
             return
         }
 
@@ -309,6 +361,7 @@ extension ObserveAppShellStore {
                     serverURL: targetProfile.baseURL
                 )
             )
+            onDidModifyProfiles?()
             return
         }
 
@@ -320,6 +373,7 @@ extension ObserveAppShellStore {
             credentials: credentials,
             profiles: syncedProfiles
         )
+        onDidModifyProfiles?()
         if let activeServices {
             await pushCoordinator.handleEnrollmentCompleted(
                 profile: resolvedProfile,
@@ -330,27 +384,6 @@ extension ObserveAppShellStore {
             pendingEnrollmentNotification = nil
             await handleNotificationOpen(deferredNotification)
         }
-    }
-
-    /// Reconciles shell state after an interactive dismissal of the modal add-server sheet in case
-    /// the user finished enrolling a new server and swiped down instead of tapping the finish button.
-    public func syncProfilesAfterAddServerDismissal() async {
-        pendingDeepLinkEnrollment = nil
-        isPresentingAddServerSheet = false
-        await syncProfilesAfterExternalChange()
-    }
-
-    /// Cancels root enrolment when another enrolled server with valid Keychain credentials still
-    /// exists (for example after one of multiple enrolled servers was revoked or lost credentials).
-    public func cancelRootEnrollmentIfPossible() async {
-        pendingDeepLinkEnrollment = nil
-        let latestProfiles = (try? profileStore.fetchSnapshots()) ?? []
-        enrolledProfiles = latestProfiles
-        updateCanCancelRootEnrollment()
-        guard let fallback = firstViableProfile(in: latestProfiles) else {
-            return
-        }
-        await switchServer(to: fallback.id)
     }
 
     internal func updateCanCancelRootEnrollment() {

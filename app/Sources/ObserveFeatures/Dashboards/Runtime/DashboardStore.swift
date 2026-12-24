@@ -52,6 +52,7 @@ public final class DashboardStore {
     public internal(set) var lastRefreshedAt: Date?
     public internal(set) var isRefreshing: Bool = false
     public internal(set) var isPollingActive: Bool = false
+    public internal(set) var isLiveUpdatesPaused: Bool = false
     public internal(set) var isVisible: Bool = false
     public internal(set) var isAppActive: Bool = true
     public internal(set) var isReenrollmentBlocked: Bool = false
@@ -233,7 +234,7 @@ public final class DashboardStore {
     }
 
     internal var isExecutionActive: Bool {
-        isVisible && isAppActive && !isReenrollmentBlocked && activeDocument != nil
+        isVisible && isAppActive && !isLiveUpdatesPaused && !isReenrollmentBlocked && activeDocument != nil
     }
 
     internal func effectiveViewerState(for document: DashboardDocument) -> DashboardViewerState {

@@ -56,6 +56,7 @@ internal struct DashboardWidgetHostView: View {
             serverURL: serverURL,
             accessibilityValueText: resolvedChrome.accessibilityValue,
             accessibilityHintText: customChrome?.accessibilityHint,
+            menuActions: makeCardMenuActions(customChrome: customChrome),
             onTap: customChrome?.onTap,
             onRetryRefresh: presentation.canRetry
                 ? {
@@ -71,6 +72,58 @@ internal struct DashboardWidgetHostView: View {
                 registration: registration,
                 renderContext: renderContext
             )
+        }
+    }
+}
+
+extension DashboardWidgetHostView {
+    private func makeCardMenuActions(
+        customChrome: DashboardWidgetCardChrome?
+    ) -> [DashboardWidgetCardMenuAction] {
+        var actions = customChrome?.menuActions ?? []
+        if actions.isEmpty, let onTap = customChrome?.onTap {
+            let (title, symbol) = drillInActionLabel(for: slot.widget.kind)
+            actions.append(
+                DashboardWidgetCardMenuAction(
+                    id: "drill-in",
+                    title: title,
+                    systemImage: symbol,
+                    action: onTap
+                )
+            )
+        }
+        if let copyValue = customChrome?.copyableValue, !copyValue.isEmpty {
+            actions.append(
+                DashboardWidgetCardMenuAction(
+                    id: "copy-value",
+                    title: "Copy Value",
+                    systemImage: "doc.on.doc",
+                    action: {
+                        SystemObservePasteboard.shared.writeString(copyValue)
+                    }
+                )
+            )
+        }
+        return actions
+    }
+
+    private func drillInActionLabel(for kind: DashboardWidgetKind) -> (String, String) {
+        switch kind.knownType {
+        case .logStream,
+            .logVolume:
+            return ("Open in Logs", ObserveTab.logs.systemImage)
+        case .issueList:
+            return ("Open in Issues", ObserveTab.issues.systemImage)
+        case .alertList,
+            .alertStatus:
+            return ("Open Alert", "bell.badge")
+        case .serviceGraph,
+            .transactions:
+            return ("Open in Traces", ObserveTab.traces.systemImage)
+        case .note:
+            return ("Open Link", "arrow.up.right")
+        default:
+            return ("Open in Metrics", ObserveTab.metrics.systemImage)
         }
     }
 

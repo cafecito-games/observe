@@ -15,6 +15,11 @@ struct ObserveChartPlotView: View {
     let showAreaFill: Bool
     let showAxes: Bool
     let isSparkline: Bool
+    let hoveredTimestampOverride: Date?
+
+    #if os(macOS)
+        @State private var hoveredTimestamp: Date?
+    #endif
 
     var body: some View {
         let duration = xDomain.upperBound.timeIntervalSince(xDomain.lowerBound)
@@ -22,9 +27,23 @@ struct ObserveChartPlotView: View {
             in: xDomain,
             maxTicks: ObserveChartTimeAxis.recommendedTickCount(for: duration, compact: isSparkline)
         )
+        #if os(macOS)
+            let effectiveHoverDate = hoveredTimestamp ?? hoveredTimestampOverride
+            let hoverTooltipData: ObserveChartHoverTooltipData? =
+                (!isSparkline && showAxes)
+                ? effectiveHoverDate.flatMap { makeLineHoverTooltip(at: $0) }
+                : nil
+        #endif
 
         Chart {
             chartMarks
+            #if os(macOS)
+                if let hoverTooltipData {
+                    RuleMark(x: .value("Hovered", hoverTooltipData.snappedDate))
+                        .foregroundStyle(Color.observeChartThresholdRule.opacity(0.60))
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                }
+            #endif
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: yDomain)
@@ -58,7 +77,61 @@ struct ObserveChartPlotView: View {
         .chartPlotStyle { plotArea in
             plotArea.clipped()
         }
+        #if os(macOS)
+            .chartOverlay { proxy in
+                if !isSparkline && showAxes {
+                    ObserveChartHoverOverlay(
+                        proxy: proxy,
+                        tooltipData: hoverTooltipData,
+                        onHoverDateChanged: { date in
+                            hoveredTimestamp = date
+                        }
+                    )
+                }
+            }
+        #endif
     }
+
+    #if os(macOS)
+        private func makeLineHoverTooltip(at targetDate: Date) -> ObserveChartHoverTooltipData? {
+            guard case .lines(let allSeries) = content else {
+                return nil
+            }
+            let allDates = allSeries.flatMap { $0.points.map(\.timestamp) }
+            guard
+                let snappedDate = allDates.min(by: {
+                    abs($0.timeIntervalSince(targetDate)) < abs($1.timeIntervalSince(targetDate))
+                })
+            else {
+                return nil
+            }
+            let rows: [ObserveChartHoverTooltipRow] = allSeries.enumerated().compactMap { index, series in
+                guard
+                    let nearest = series.points.min(by: {
+                        abs($0.timestamp.timeIntervalSince(snappedDate))
+                            < abs($1.timestamp.timeIntervalSince(snappedDate))
+                    })
+                else {
+                    return nil
+                }
+                let color = series.color ?? ObserveColors.chartSeries(at: index)
+                return ObserveChartHoverTooltipRow(
+                    id: series.id,
+                    color: color,
+                    name: series.name,
+                    value: ObserveChartValueFormatter.formatValue(nearest.value, unit: unit)
+                )
+            }
+            guard !rows.isEmpty else {
+                return nil
+            }
+            return ObserveChartHoverTooltipData(
+                snappedDate: snappedDate,
+                timestampText: ObserveChartTimeAxis.formatTick(snappedDate, in: xDomain),
+                rows: rows
+            )
+        }
+    #endif
 
     @ChartContentBuilder
     private var chartMarks: some ChartContent {
@@ -187,9 +260,11 @@ struct ObserveChartPlotView: View {
             }
         }
     }
+}
 
+extension ObserveChartPlotView {
     @ChartContentBuilder
-    private func histogramMarks(buckets: [ObserveChartHistogramBucket]) -> some ChartContent {
+    internal func histogramMarks(buckets: [ObserveChartHistogramBucket]) -> some ChartContent {
         let sortedBuckets = buckets.sorted { $0.start < $1.start }
         ForEach(sortedBuckets) { bucket in
             if let end = bucket.end, end > bucket.start {

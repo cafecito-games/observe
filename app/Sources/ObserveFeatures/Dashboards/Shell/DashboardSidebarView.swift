@@ -6,34 +6,61 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
-/// Regular-width iPad two-section sidebar displaying merged dashboard catalog rows (`DASHBOARDS`)
-/// with provenance badges and four-state alert indicators above the four `EXPLORE` destinations
-/// (Issues, Logs, Metrics, Traces).
+#if os(macOS)
+    import AppKit
+#endif
+
+/// Regular-width two-section sidebar displaying merged dashboard catalog rows above the four
+/// Explore destinations (Issues, Logs, Metrics, Traces).
+///
+/// On iPadOS, renders the custom Observe surface list. On macOS 26, uses native `.listStyle(.sidebar)`
+/// over system Liquid Glass with collapsible title-case sections, native `List(selection:)`,
+/// `.searchable(placement: .sidebar)`, quiet `LOCAL`/`PUB` badges, 8 pt severity dots, and
+/// "Open in New Window" context/keyboard actions (§4.2.1).
 @MainActor
 public struct DashboardSidebarView: View {
-    private let context: ObserveShellContext
-    @Binding private var selection: ObserveSidebarSelection?
-    private let sidebarVisibility: NavigationSplitViewVisibility
+    internal let context: ObserveShellContext
+    @Binding internal var selection: ObserveSidebarSelection?
+    internal let sidebarVisibility: NavigationSplitViewVisibility
+    internal let filterFocusTrigger: Int
+
+    #if os(macOS)
+        @Environment(\.openWindow) internal var openWindow
+        @SceneStorage("observe.window.sidebarExpanded.dashboards") internal var isDashboardsExpanded = true
+        @SceneStorage("observe.window.sidebarExpanded.explore") internal var isExploreExpanded = true
+        @State internal var sidebarFilterText = ""
+        @State internal var isSidebarFilterPresented = false
+    #endif
 
     public init(
         context: ObserveShellContext,
         selection: Binding<ObserveSidebarSelection?>,
-        sidebarVisibility: NavigationSplitViewVisibility = .automatic
+        sidebarVisibility: NavigationSplitViewVisibility = .automatic,
+        filterFocusTrigger: Int = 0
     ) {
         self.context = context
         self._selection = selection
         self.sidebarVisibility = sidebarVisibility
+        self.filterFocusTrigger = filterFocusTrigger
     }
 
-    private var catalogStore: DashboardCatalogStore {
+    internal var catalogStore: DashboardCatalogStore {
         context.dashboardSession.catalogStore
     }
 
-    private var editSceneController: DashboardEditSceneController {
+    internal var editSceneController: DashboardEditSceneController {
         context.dashboardSession.editSceneController
     }
 
     public var body: some View {
+        #if os(macOS)
+            macOSSidebarBody
+        #else
+            iOSSidebarBody
+        #endif
+    }
+
+    private var iOSSidebarBody: some View {
         // Explicit row buttons avoid `List(selection:)`'s implicit `NavigationSplitView`
         // `NavigationColumnState.popAllForSelectionChange`, which otherwise clears the active
         // detail `NavigationStack` path whenever `selection` changes programmatically or via
@@ -207,7 +234,7 @@ public struct DashboardSidebarView: View {
     }
 
     @ViewBuilder
-    private func destructiveContextMenuActions(for entry: DashboardCatalogEntry) -> some View {
+    internal func destructiveContextMenuActions(for entry: DashboardCatalogEntry) -> some View {
         if DashboardLifecycleValidation.isResetAllowed(for: entry) {
             Divider()
             Button(role: .destructive) {
@@ -237,7 +264,9 @@ public struct DashboardSidebarView: View {
             }
         }
     }
+}
 
+extension DashboardSidebarView {
     private var exploreSection: some View {
         Section {
             ForEach(ObserveTab.exploreTabs) { tab in

@@ -11,16 +11,16 @@ import SwiftUI
 /// native alert creation flow.
 @MainActor
 public struct MetricsView: View {
-    @State private var store: MetricQueryStore
-    private let context: ObserveShellContext
+    @State internal var store: MetricQueryStore
+    internal let context: ObserveShellContext
     private let title: String
-    private let syncsWithShellTimeRange: Bool
+    internal let syncsWithShellTimeRange: Bool
 
     @State private var isPresentingMetricPicker: Bool = false
     @State private var isPresentingWhereEditor: Bool = false
     @State private var isPresentingSavedQueries: Bool = false
-    @State private var isPresentingSaveQuery: Bool = false
-    @State private var activeAlertDraft: MetricAlertRuleDraft?
+    @State internal var isPresentingSaveQuery: Bool = false
+    @State internal var activeAlertDraft: MetricAlertRuleDraft?
 
     public init(
         context: ObserveShellContext,
@@ -96,8 +96,15 @@ public struct MetricsView: View {
         }
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(title)
+        #if os(macOS)
+            .navigationSubtitle(macNavigationSubtitle)
+        #endif
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                #if os(macOS)
+                    macMetricsToolbarActions
+                #endif
+
                 savedQueriesToolbarButton
             }
         }
@@ -225,19 +232,27 @@ extension MetricsView {
             isPresentingSavedQueries = true
         } label: {
             let count = store.savedQueries.count
-            Text(count > 0 ? "Saved · \(count)" : "Saved")
-                .font(ObserveTypography.captionSemibold)
-                .foregroundStyle(ObserveColors.textPrimary)
-                .padding(.horizontal, ObserveSpacing.md)
-                .padding(.vertical, ObserveSpacing.xs + 2)
-                .background(ObserveColors.surfaceControl)
-                .overlay(
-                    Capsule()
-                        .stroke(ObserveColors.borderDefault, lineWidth: 1)
-                )
-                .clipShape(Capsule())
+            #if os(macOS)
+                Label(count > 0 ? "Saved (\(count))" : "Saved", systemImage: "bookmark")
+                    .labelStyle(.titleAndIcon)
+            #else
+                Text(count > 0 ? "Saved · \(count)" : "Saved")
+                    .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.textPrimary)
+                    .padding(.horizontal, ObserveSpacing.md)
+                    .padding(.vertical, ObserveSpacing.xs + 2)
+                    .background(ObserveColors.surfaceControl)
+                    .overlay(
+                        Capsule()
+                            .stroke(ObserveColors.borderDefault, lineWidth: 1)
+                    )
+                    .clipShape(Capsule())
+            #endif
         }
-        .buttonStyle(.plain)
+        #if !os(macOS)
+            .buttonStyle(.plain)
+        #endif
+        .help("Saved Metric Queries")
         .accessibilityLabel("Saved queries, \(store.savedQueries.count) saved")
     }
 
@@ -350,45 +365,6 @@ extension MetricsView {
                 .frame(minHeight: 220)
             }
         }
-    }
-
-    private var bottomActionBar: some View {
-        HStack(spacing: ObserveSpacing.sm) {
-            Button {
-                isPresentingSaveQuery = true
-            } label: {
-                Text("Save query")
-                    .font(ObserveTypography.bodySemibold)
-                    .foregroundStyle(ObserveColors.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, ObserveSpacing.md)
-                    .background(ObserveColors.surfaceControl)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous)
-                            .stroke(ObserveColors.borderStrong, lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(!store.query.hasMetricName)
-
-            Button {
-                activeAlertDraft = store.makeAlertRuleDraft()
-            } label: {
-                Text(store.needsAlertProject ? "Select project to alert" : "Alert on this")
-                    .font(ObserveTypography.bodySemibold)
-                    .foregroundStyle(ObserveColors.textOnAccent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, ObserveSpacing.md)
-                    .background(ObserveColors.accent)
-                    .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(!store.query.hasMetricName || store.needsAlertProject)
-        }
-        .padding(.horizontal, ObserveSpacing.xl)
-        .padding(.vertical, ObserveSpacing.md)
-        .background(ObserveColors.backgroundPrimary)
     }
 
     private static func makeDefaultSavedQueryStore() -> any SavedMetricQueryStoring {

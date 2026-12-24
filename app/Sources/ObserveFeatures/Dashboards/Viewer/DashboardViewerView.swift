@@ -17,7 +17,7 @@ import SwiftUI
 @MainActor
 public struct DashboardViewerView: View {
     @Environment(\.observeHorizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.observeEffectiveScenePhase) private var scenePhase
 
     public let store: DashboardStore
     public let serverURL: URL?
@@ -97,28 +97,87 @@ public struct DashboardViewerView: View {
         }
     }
 
+    private var canvasHorizontalGutter: CGFloat {
+        #if os(macOS)
+            return ObserveSpacing.xxl
+        #else
+            return ObserveSpacing.xl
+        #endif
+    }
+
+    private var canvasTopPadding: CGFloat {
+        #if os(macOS)
+            return ObserveSpacing.lg
+        #else
+            return ObserveSpacing.md
+        #endif
+    }
+
     private func loadedBoardScrollView(document: DashboardDocument) -> some View {
         let resolvedLayout = DashboardLayoutResolver.resolve(
             document: document,
             widthMode: widthMode,
-            isSectionExpanded: { section in
-                store.isSectionExpanded(section)
-            },
+            isSectionExpanded: { store.isSectionExpanded($0) },
             visibleSectionIDs: store.glanceVisibleSectionIDs
         )
+        let hasAnyWidgets = document.sections.contains { section in
+            section.rows.contains { !$0.widgets.isEmpty }
+        }
 
         return ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: DashboardLayoutTokens.sectionSpacing) {
-                DashboardHeaderView(
-                    store: store,
-                    document: document,
-                    widthMode: widthMode,
-                    serverURL: serverURL,
-                    onEnterGlance: onEnterGlance,
-                    onEnterEdit: widthMode == .regular ? onEnterEdit : nil,
-                    onReenroll: onReenroll
-                )
+            loadedBoardBody(
+                document: document,
+                resolvedLayout: resolvedLayout,
+                hasAnyWidgets: hasAnyWidgets
+            )
+            .padding(.horizontal, canvasHorizontalGutter)
+            .padding(.top, canvasTopPadding)
+            .padding(.bottom, ObserveSpacing.xxl)
+        }
+        .scrollIndicators(.automatic)
+        #if os(macOS)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+        #endif
+        .observeRefreshable {
+            if store.documentRefreshError != nil {
+                await store.refreshCatalogAndSync()
+            }
+            await store.manualRefresh()
+        }
+        .focusedSceneValue(
+            \.observeLiveUpdatesPause,
+            ObserveLiveUpdatesPauseAction(isPaused: store.isLiveUpdatesPaused) {
+                store.toggleLiveUpdatesPaused()
+            }
+        )
+    }
 
+    private func loadedBoardBody(
+        document: DashboardDocument,
+        resolvedLayout: DashboardResolvedBoardLayout,
+        hasAnyWidgets: Bool
+    ) -> some View {
+        LazyVStack(alignment: .leading, spacing: DashboardLayoutTokens.sectionSpacing) {
+            DashboardHeaderView(
+                store: store,
+                document: document,
+                widthMode: widthMode,
+                serverURL: serverURL,
+                onEnterGlance: onEnterGlance,
+                onEnterEdit: widthMode == .regular ? onEnterEdit : nil,
+                onReenroll: onReenroll
+            )
+
+            if !hasAnyWidgets {
+                ObserveEmptyStateView(
+                    systemImage: "square.dashed",
+                    title: "This board has no widgets",
+                    subtitle: "Open edit mode to add metric, alert, log, or trace widgets.",
+                    actionTitle: (widthMode == .regular && onEnterEdit != nil) ? "Edit Board" : nil,
+                    onAction: widthMode == .regular ? onEnterEdit : nil
+                )
+                .padding(.top, ObserveSpacing.xxl)
+            } else {
                 DashboardBoardSectionsView(
                     layout: resolvedLayout,
                     document: document,
@@ -130,16 +189,6 @@ public struct DashboardViewerView: View {
                     onReenroll: onReenroll
                 )
             }
-            .padding(.horizontal, ObserveSpacing.xl)
-            .padding(.top, ObserveSpacing.md)
-            .padding(.bottom, ObserveSpacing.xxl)
-        }
-        .scrollIndicators(.automatic)
-        .observeRefreshable {
-            if store.documentRefreshError != nil {
-                await store.refreshCatalogAndSync()
-            }
-            await store.manualRefresh()
         }
     }
 }

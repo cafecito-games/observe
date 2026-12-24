@@ -35,9 +35,36 @@ extension DashboardStore {
         }
     }
 
-    /// Updates app foreground/background activity from SwiftUI's `scenePhase`.
+    /// Updates app foreground/background activity from `@Environment(\.observeEffectiveScenePhase)`
+    /// (forwarding SwiftUI `scenePhase` on iOS and window visibility on macOS).
     public func handleScenePhaseChange(_ phase: ScenePhase) {
         setAppActive(phase == .active)
+    }
+
+    /// Pauses or resumes live periodic polling and SSE log streams for this board without clearing
+    /// loaded data. Manual refresh (`⌘R`) remains available while paused; resuming triggers one
+    /// immediate refresh before restarting the board's cadence.
+    public func setLiveUpdatesPaused(_ paused: Bool) {
+        guard isLiveUpdatesPaused != paused else {
+            return
+        }
+        isLiveUpdatesPaused = paused
+
+        if paused {
+            suspendAllActiveWork()
+            return
+        }
+
+        syncFromCatalog(triggerExecutionIfChanged: false)
+        guard isExecutionActive else {
+            return
+        }
+        startActiveSession(triggerImmediateRefresh: true, invalidateCaches: false)
+    }
+
+    /// Toggles ``isLiveUpdatesPaused`` for `⌥⌘R` (matching TUI `space` pause/resume semantics).
+    public func toggleLiveUpdatesPaused() {
+        setLiveUpdatesPaused(!isLiveUpdatesPaused)
     }
 
     /// Explicitly updates app active state. Backgrounding cancels all polling, unary work, and SSE
@@ -329,6 +356,7 @@ extension DashboardStore {
         lastRefreshedAt = nil
         isRefreshing = false
         isPollingActive = false
+        isLiveUpdatesPaused = false
         isReenrollmentBlocked = false
         hasActiveSession = false
         lastGoodWidgets.removeAll()
