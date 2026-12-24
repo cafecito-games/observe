@@ -57,6 +57,7 @@ public struct ObserveGitHubSettingsPane: View {
         .observeGroupedFormStyle()
         .scenePadding()
         .frame(width: 600)
+        .frame(minHeight: 490)
         .onAppear {
             if injectedProfiles == nil {
                 reloadProfiles()
@@ -118,9 +119,12 @@ public struct ObserveGitHubSettingsPane: View {
 
         if !status.isAvailableForFiling {
             Section("GitHub App") {
-                Text("Run `observe github setup` on your Observe server to enable GitHub issue filing.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Text(
+                    "Run \(Text("observe github setup").font(.system(.callout, design: .monospaced))) "
+                        + "on your Observe server to enable GitHub issue filing."
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
             }
         } else {
             connectionDetailsSection(store: store, status: status)

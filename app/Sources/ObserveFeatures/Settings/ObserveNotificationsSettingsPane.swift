@@ -124,6 +124,7 @@ public struct ObserveNotificationsSettingsPane: View {
         .observeGroupedFormStyle()
         .scenePadding()
         .frame(width: 600)
+        .frame(minHeight: 460)
         .onAppear {
             if injectedProfiles == nil {
                 reloadProfiles()

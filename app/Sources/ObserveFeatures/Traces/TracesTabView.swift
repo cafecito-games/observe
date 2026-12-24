@@ -96,6 +96,9 @@ public struct TracesTabView: View {
                     .help("Open Trace by ID")
                 #endif
             }
+            #if os(macOS)
+                ObserveMacServerSwitcherToolbarContent(context: context)
+            #endif
         }
         .observeRefreshable {
             await store.refresh()

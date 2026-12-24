@@ -36,7 +36,7 @@ import Testing
                 .environment(\.colorScheme, .light)
             let shot17 = try ObserveMacApp511VisualRenderer.renderBorderless(
                 shortcutsView,
-                size: CGSize(width: 720, height: 900),
+                size: CGSize(width: 760, height: 840),
                 appearance: appearance
             )
             try MacOSVisualVerificationRenderer.writePNG(
@@ -46,32 +46,14 @@ import Testing
         }
 
         private func renderAllMenusSheet(outputDir: URL, appearance: MacOSVisualAppearance) throws {
-            let viewerMenu = ObserveMainMenuAudit.buildReferenceMainMenu(for: .viewer)
-            let editMenu = ObserveMainMenuAudit.buildReferenceMainMenu(for: .edit)
-            #expect(ObserveMainMenuAudit.duplicateEnabledShortcuts(in: viewerMenu).isEmpty)
+            let onCallMenu = ObserveMainMenuAudit.buildReferenceMainMenu(for: .viewer, selectedBoardSource: .builtIn)
+            let localMenu = ObserveMainMenuAudit.buildReferenceMainMenu(for: .viewer, selectedBoardSource: .local)
+            let editMenu = ObserveMainMenuAudit.buildReferenceMainMenu(for: .edit, selectedBoardSource: .published)
+            #expect(ObserveMainMenuAudit.duplicateEnabledShortcuts(in: onCallMenu).isEmpty)
+            #expect(ObserveMainMenuAudit.duplicateEnabledShortcuts(in: localMenu).isEmpty)
             #expect(ObserveMainMenuAudit.duplicateEnabledShortcuts(in: editMenu).isEmpty)
 
-            var cards: [ObserveRenderedMenuCardView] = []
-            for title in ["Observe", "File", "Edit", "View"] {
-                if let sub = viewerMenu.item(withTitle: title)?.submenu {
-                    cards.append(.fromNSMenu(sub, title: title))
-                    if title == "View", let rangeSub = sub.item(withTitle: "Time Range")?.submenu {
-                        cards.append(.fromNSMenu(rangeSub, title: "View ▸ Time Range"))
-                    }
-                }
-            }
-            if let dashViewer = viewerMenu.item(withTitle: "Dashboard")?.submenu {
-                cards.append(.fromNSMenu(dashViewer, title: "Dashboard (Viewer)"))
-            }
-            if let dashEdit = editMenu.item(withTitle: "Dashboard")?.submenu {
-                cards.append(.fromNSMenu(dashEdit, title: "Dashboard (Edit)"))
-            }
-            for title in ["Issue", "Server", "Window", "Help"] {
-                if let sub = viewerMenu.item(withTitle: title)?.submenu {
-                    cards.append(.fromNSMenu(sub, title: title))
-                }
-            }
-
+            let cards = collectMenuCards(onCallMenu: onCallMenu, localMenu: localMenu, editMenu: editMenu)
             let columns = [
                 GridItem(.fixed(276)), GridItem(.fixed(276)), GridItem(.fixed(276)), GridItem(.fixed(276)),
             ]
@@ -86,13 +68,58 @@ import Testing
 
             let shot09 = try ObserveMacApp511VisualRenderer.renderBorderless(
                 gridView,
-                size: CGSize(width: 1_210, height: 1_180),
+                size: CGSize(width: 1_210, height: 1_560),
                 appearance: appearance
             )
             try MacOSVisualVerificationRenderer.writePNG(
                 shot09,
                 to: outputDir.appendingPathComponent("S511-09-light.png")
             )
+        }
+
+        private func collectMenuCards(
+            onCallMenu: NSMenu,
+            localMenu: NSMenu,
+            editMenu: NSMenu
+        ) -> [ObserveRenderedMenuCardView] {
+            var cards: [ObserveRenderedMenuCardView] = []
+            for title in ["Observe", "File", "Edit", "View"] {
+                appendSubmenuCard(from: onCallMenu, title: title, into: &cards)
+            }
+            if let viewSub = onCallMenu.item(withTitle: "View")?.submenu {
+                appendSubmenuCard(from: viewSub, title: "Time Range", displayTitle: "View ▸ Time Range", into: &cards)
+            }
+            appendSubmenuCard(
+                from: onCallMenu,
+                title: "Dashboard",
+                displayTitle: "Dashboard (Viewer — On call)",
+                into: &cards
+            )
+            appendSubmenuCard(
+                from: localMenu,
+                title: "Dashboard",
+                displayTitle: "Dashboard (Viewer — Local)",
+                into: &cards
+            )
+            appendSubmenuCard(from: editMenu, title: "Dashboard", displayTitle: "Dashboard (Edit)", into: &cards)
+            appendSubmenuCard(from: onCallMenu, title: "Issue", into: &cards)
+            appendSubmenuCard(from: onCallMenu, title: "Server", into: &cards)
+            if let serverSub = onCallMenu.item(withTitle: "Server")?.submenu {
+                appendSubmenuCard(from: serverSub, title: "Project", displayTitle: "Server ▸ Project", into: &cards)
+            }
+            appendSubmenuCard(from: onCallMenu, title: "Window", into: &cards)
+            appendSubmenuCard(from: onCallMenu, title: "Help", into: &cards)
+            return cards
+        }
+
+        private func appendSubmenuCard(
+            from menu: NSMenu,
+            title: String,
+            displayTitle: String? = nil,
+            into cards: inout [ObserveRenderedMenuCardView]
+        ) {
+            guard let submenu = menu.item(withTitle: title)?.submenu else { return }
+            cards.append(.fromNSMenu(submenu, title: displayTitle ?? title))
         }
 
         private func renderGlanceComparison(

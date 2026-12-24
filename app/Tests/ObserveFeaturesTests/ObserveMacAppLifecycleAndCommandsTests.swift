@@ -23,8 +23,18 @@ struct ObserveMacAppLifecycleAndCommandsTests {
         @Test("NSApp main menu has zero duplicate enabled key equivalents across all modes")
         func mainMenuHasZeroEnabledShortcutCollisionsAcrossAllModes() {
             let forbidden = Self.forbiddenSystemShortcuts
-            for mode in [ObserveWindowCommandMode.viewer, .edit, .enrollment] {
-                let menu = ObserveMainMenuAudit.buildReferenceMainMenu(for: mode)
+            let combinations: [(ObserveWindowCommandMode, DashboardSource)] = [
+                (.viewer, .builtIn),
+                (.viewer, .local),
+                (.viewer, .published),
+                (.edit, .published),
+                (.enrollment, .builtIn),
+            ]
+            for (mode, boardSource) in combinations {
+                let menu = ObserveMainMenuAudit.buildReferenceMainMenu(
+                    for: mode,
+                    selectedBoardSource: boardSource
+                )
 
                 // Inject AppKit's stock "Use Selection for Find" (⌘E) and assert sanitizer strips it.
                 if let editSubmenu = menu.item(withTitle: "Edit")?.submenu {
@@ -40,7 +50,7 @@ struct ObserveMacAppLifecycleAndCommandsTests {
                 ObserveMainMenuAudit.stripConflictingSystemFindItems(in: menu)
 
                 let duplicates = ObserveMainMenuAudit.duplicateEnabledShortcuts(in: menu)
-                #expect(duplicates.isEmpty, "Duplicate enabled shortcuts in \(mode): \(duplicates)")
+                #expect(duplicates.isEmpty, "Duplicate enabled shortcuts in \(mode)/\(boardSource): \(duplicates)")
 
                 let enabledItems = ObserveMainMenuAudit.enabledShortcutItems(in: menu)
                 for item in enabledItems {
@@ -52,6 +62,42 @@ struct ObserveMacAppLifecycleAndCommandsTests {
 
                 assertModeExclusiveBindings(enabledItems: enabledItems, mode: mode)
             }
+        }
+
+        @Test("Dashboard Viewer menu enforces Reset vs Delete mutual exclusivity and Server/View menu structure")
+        func menuStructureAndResetDeleteMutualExclusivity() throws {
+            let onCallMenu = ObserveMainMenuAudit.buildReferenceMainMenu(for: .viewer, selectedBoardSource: .builtIn)
+            let onCallDashboard = try #require(onCallMenu.item(withTitle: "Dashboard")?.submenu)
+            #expect(onCallDashboard.item(withTitle: "Reset On call to Default…")?.isEnabled == true)
+            #expect(onCallDashboard.item(withTitle: "Delete Board…")?.isEnabled == false)
+
+            for deletableSource in [DashboardSource.local, .published] {
+                let menu = ObserveMainMenuAudit.buildReferenceMainMenu(
+                    for: .viewer,
+                    selectedBoardSource: deletableSource
+                )
+                let dash = try #require(menu.item(withTitle: "Dashboard")?.submenu)
+                #expect(dash.item(withTitle: "Reset On call to Default…")?.isEnabled == false)
+                #expect(dash.item(withTitle: "Delete Board…")?.isEnabled == true)
+            }
+
+            // Server menu carries server radio list + Project submenu (§4.3.1)
+            let serverMenu = try #require(onCallMenu.item(withTitle: "Server")?.submenu)
+            let prodItem = try #require(serverMenu.item(withTitle: "prod"))
+            let stagingItem = try #require(serverMenu.item(withTitle: "staging"))
+            #expect(prodItem.state == .on)
+            #expect(stagingItem.state == .off)
+            let projectSubmenu = try #require(serverMenu.item(withTitle: "Project")?.submenu)
+            #expect(projectSubmenu.item(withTitle: "All Projects")?.state == .on)
+            #expect(projectSubmenu.item(withTitle: "game-server") != nil)
+
+            // View menu has group separators and places Time Range right after Pause Live Updates
+            let viewMenu = try #require(onCallMenu.item(withTitle: "View")?.submenu)
+            let pauseIdx = try #require(viewMenu.items.firstIndex { $0.title == "Pause Live Updates" })
+            let timeRangeIdx = try #require(viewMenu.items.firstIndex { $0.title == "Time Range" })
+            #expect(timeRangeIdx == pauseIdx + 1)
+            let hasSeparators = viewMenu.items.contains { $0.isSeparatorItem }
+            #expect(hasSeparators)
         }
 
         private func assertModeExclusiveBindings(
@@ -246,7 +292,9 @@ struct ObserveMacAppLifecycleAndCommandsTests {
     }
 
     // MARK: - Chart Hover Tooltip Right-Edge Flip Geometry (§4.2.4)
+}
 
+extension ObserveMacAppLifecycleAndCommandsTests {
     @Test("ObserveChartHoverTooltipPlacement flips to the left within 16pt of the plot right edge")
     func chartHoverTooltipFlipsNearRightEdge() {
         let midPlot = ObserveChartHoverTooltipPlacement.resolve(

@@ -30,7 +30,7 @@ import Testing
             appearance: MacOSVisualAppearance
         ) async throws {
             let profiles = (try? fixture.profileStore.fetchSnapshots()) ?? []
-            let paneSize = CGSize(width: 600, height: 420)
+            let paneSize = CGSize(width: 600, height: 520)
             let images = try await renderSettingsPanes(
                 fixture: fixture,
                 profiles: profiles,
@@ -46,6 +46,18 @@ import Testing
                 grid,
                 to: outputDir.appendingPathComponent("S511-10-\(appearance.suffix).png")
             )
+            if appearance.colorScheme == .light {
+                fixture.coordinator.selectedSettingsTab = .general
+                let tabbedImg = try await ObserveMacApp511VisualRenderer.renderWindow(
+                    ObserveSettingsView(coordinator: fixture.coordinator)
+                        .environment(\.colorScheme, .light),
+                    options: .init(size: CGSize(width: 600, height: 420), appearance: appearance, title: "General")
+                )
+                try MacOSVisualVerificationRenderer.writePNG(
+                    tabbedImg,
+                    to: outputDir.appendingPathComponent("S511-10-tabs-light.png")
+                )
+            }
         }
 
         private func renderSettingsPanes(
@@ -65,12 +77,12 @@ import Testing
             let general = try await ObserveMacApp511VisualRenderer.renderWindow(
                 ObserveGeneralSettingsPane(preferencesStore: fixture.coordinator.preferencesStore)
                     .environment(\.colorScheme, appearance.colorScheme),
-                options: .init(size: paneSize, appearance: appearance, title: "Settings — General")
+                options: .init(size: paneSize, appearance: appearance, title: "General")
             )
             let servers = try await ObserveMacApp511VisualRenderer.renderWindow(
                 ObserveServersSettingsPane(coordinator: fixture.coordinator, previewRows: serverRows)
                     .environment(\.colorScheme, appearance.colorScheme),
-                options: .init(size: paneSize, appearance: appearance, title: "Settings — Servers")
+                options: .init(size: paneSize, appearance: appearance, title: "Servers")
             )
             let notifications = try await ObserveMacApp511VisualRenderer.renderWindow(
                 ObserveNotificationsSettingsPane(
@@ -79,7 +91,7 @@ import Testing
                     previewPushCoordinator: fixture.primaryShellStore.pushCoordinator
                 )
                 .environment(\.colorScheme, appearance.colorScheme),
-                options: .init(size: paneSize, appearance: appearance, title: "Settings — Notifications")
+                options: .init(size: paneSize, appearance: appearance, title: "Notifications")
             )
             let github = try await ObserveMacApp511VisualRenderer.renderWindow(
                 ObserveGitHubSettingsPane(
@@ -88,7 +100,7 @@ import Testing
                     previewStore: ghStore
                 )
                 .environment(\.colorScheme, appearance.colorScheme),
-                options: .init(size: paneSize, appearance: appearance, title: "Settings — GitHub")
+                options: .init(size: paneSize, appearance: appearance, title: "GitHub")
             )
             return [general, servers, notifications, github]
         }
@@ -110,9 +122,29 @@ import Testing
                     )
                 )
             )
+            let fakeSystem = FakeSystemService(
+                projectsResponse: .success([
+                    ProjectSummary(
+                        id: "game-server",
+                        slug: "game-server",
+                        stripIP: true,
+                        allowedOrigins: [],
+                        gitHubRepo: "cafecito-games/game-server",
+                        gitHubConfigured: true
+                    ),
+                    ProjectSummary(
+                        id: "game-client",
+                        slug: "game-client",
+                        stripIP: true,
+                        allowedOrigins: [],
+                        gitHubRepo: nil,
+                        gitHubConfigured: false
+                    ),
+                ])
+            )
             let ghStore = GitHubIntegrationStore(
                 githubService: fakeGH,
-                systemService: FakeSystemService(),
+                systemService: fakeSystem,
                 authSessionPerformer: FakeGitHubWebAuthSessionPerformer()
             )
             await ghStore.load()
@@ -125,25 +157,7 @@ import Testing
             appearance: MacOSVisualAppearance
         ) async throws {
             let session = try #require(fixture.primaryShellStore.dashboardSession)
-            let targetEntry = try #require(
-                session.catalogStore.entries.first(where: { $0.source == .published })
-                    ?? session.catalogStore.entries.first
-            )
-            let entered = session.editSceneController.enterEditMode(
-                entry: targetEntry,
-                widthMode: .regular,
-                router: fixture.primaryShellStore.router
-            )
-            #expect(entered)
-            if let editContext = session.editSceneController.activeContext {
-                if let firstWidget = editContext.session.draft.sections.first?.rows.first?.widgets.first {
-                    try editContext.session.select(.widget(firstWidget.id))
-                    try editContext.session.setTitle("\(targetEntry.title) · Live")
-                    editContext.previewController.scheduleBoardCanvasSync(for: editContext.session)
-                    try await Task.sleep(for: .milliseconds(650))
-                    await editContext.previewController.previewStore.waitForActiveRefresh()
-                }
-            }
+            let targetEntry = try await prepareEditModeForCapture(fixture: fixture, session: session)
 
             let editShell = ObserveMainShellView(
                 shellStore: fixture.primaryShellStore,
@@ -155,11 +169,11 @@ import Testing
 
             let shot11 = try await ObserveMacApp511VisualRenderer.renderWindow(
                 editShell,
-                options: Observe511WindowRenderOptions(
+                options: .init(
                     size: CGSize(width: 1_280, height: 820),
                     appearance: appearance,
-                    title: "\(targetEntry.title) · Live",
-                    settleSeconds: 0.75
+                    title: targetEntry.title,
+                    settleSeconds: 1.25
                 )
             )
             try MacOSVisualVerificationRenderer.writePNG(
@@ -167,8 +181,22 @@ import Testing
                 to: outputDir.appendingPathComponent("S511-11-\(appearance.suffix).png")
             )
 
+            let shot11Min = try await ObserveMacApp511VisualRenderer.renderWindow(
+                editShell,
+                options: .init(
+                    size: CGSize(width: 1_120, height: 680),
+                    appearance: appearance,
+                    title: targetEntry.title,
+                    settleSeconds: 1.0
+                )
+            )
+            try MacOSVisualVerificationRenderer.writePNG(
+                shot11Min,
+                to: outputDir.appendingPathComponent("S511-11-min-\(appearance.suffix).png")
+            )
+
             if appearance.colorScheme == .light, let editContext = session.editSceneController.activeContext {
-                try renderDirtyDraftSheet(
+                try await renderDirtyDraftSheet(
                     boardTitle: editContext.session.draft.title,
                     parentShot: shot11,
                     outputDir: outputDir,
@@ -178,12 +206,37 @@ import Testing
             session.editSceneController.chooseDiscardAndExit()
         }
 
+        private func prepareEditModeForCapture(
+            fixture: Observe511ShellFixture,
+            session: DashboardSessionController
+        ) async throws -> DashboardCatalogEntry {
+            let targetEntry = try #require(
+                session.catalogStore.entries.first(where: { $0.source == .published })
+                    ?? session.catalogStore.entries.first
+            )
+            let entered = session.editSceneController.enterEditMode(
+                entry: targetEntry,
+                widthMode: .regular,
+                router: fixture.primaryShellStore.router
+            )
+            #expect(entered)
+            guard let editContext = session.editSceneController.activeContext else { return targetEntry }
+            guard let firstSection = editContext.session.draft.sections.first else { return targetEntry }
+            guard let firstWidget = firstSection.rows.first?.widgets.first else { return targetEntry }
+            try editContext.session.select(.widget(firstWidget.id))
+            editContext.canvasController.setSectionStoredCollapsed(sectionID: firstSection.id, collapsed: true)
+            editContext.previewController.scheduleBoardCanvasSync(for: editContext.session)
+            try await Task.sleep(for: .milliseconds(650))
+            await editContext.previewController.previewStore.waitForActiveRefresh()
+            return targetEntry
+        }
+
         private func renderDirtyDraftSheet(
             boardTitle: String,
             parentShot: CGImage,
             outputDir: URL,
             appearance: MacOSVisualAppearance
-        ) throws {
+        ) async throws {
             let sheet = DashboardDirtyDraftExitSheet(
                 decision: .doneWithChanges(transition: .closeWindow),
                 boardTitle: boardTitle,
@@ -192,12 +245,20 @@ import Testing
                 onDiscard: {},
                 onCancel: {}
             )
+            .background(ObserveColors.surfaceElevated)
             .environment(\.colorScheme, .light)
+            .environment(\.controlActiveState, .key)
             let sheetSize = CGSize(width: 440, height: 184)
-            let sheetImg = try ObserveMacApp511VisualRenderer.renderBorderless(
+            let sheetImg = try await ObserveMacApp511VisualRenderer.renderWindow(
                 sheet,
-                size: sheetSize,
-                appearance: appearance
+                options: .init(
+                    size: sheetSize,
+                    appearance: appearance,
+                    title: "",
+                    isFocused: true,
+                    isBorderless: true,
+                    settleSeconds: 0.25
+                )
             )
             let composite = try MacOSVisualVerificationRenderer.compositeSheet(
                 sheetImg,
@@ -209,180 +270,6 @@ import Testing
             try MacOSVisualVerificationRenderer.writePNG(
                 composite,
                 to: outputDir.appendingPathComponent("S511-12-light.png")
-            )
-        }
-
-        internal func renderHoverAndEmptyStates(
-            fixture: Observe511ShellFixture,
-            outputDir: URL,
-            appearance: MacOSVisualAppearance
-        ) async throws {
-            _ = fixture
-            try renderCardHoverShot(outputDir: outputDir, appearance: appearance)
-            try renderChartHoverShot(outputDir: outputDir, appearance: appearance)
-            try await renderEmptyStatesShot(outputDir: outputDir, appearance: appearance)
-        }
-
-        private func renderCardHoverShot(
-            outputDir: URL,
-            appearance: MacOSVisualAppearance
-        ) throws {
-            let card = makeHoverStatCard()
-            let menuPopup = ObserveRenderedMenuCardView(
-                title: "Card Ellipsis / Context Menu",
-                entries: [
-                    menuItem("Open in Metrics"),
-                    menuItem("Copy Value"),
-                ]
-            )
-            let hoverView = HStack(alignment: .top, spacing: 18) {
-                card
-                menuPopup
-            }
-            .padding(24)
-            .background(ObserveColors.backgroundPrimary)
-            .environment(\.colorScheme, appearance.colorScheme)
-
-            let shot14 = try ObserveMacApp511VisualRenderer.renderBorderless(
-                hoverView,
-                size: CGSize(width: 670, height: 210),
-                appearance: appearance
-            )
-            try MacOSVisualVerificationRenderer.writePNG(
-                shot14,
-                to: outputDir.appendingPathComponent("S511-14-\(appearance.suffix).png")
-            )
-        }
-
-        private func makeHoverStatCard() -> some View {
-            DashboardWidgetCardShell(
-                title: "p99 Tick Duration",
-                subtitle: "game-server · node-1",
-                severity: .critical,
-                menuActions: [
-                    DashboardWidgetCardMenuAction(
-                        id: "metrics",
-                        title: "Open in Metrics",
-                        systemImage: ObserveTab.metrics.systemImage,
-                        action: {}
-                    ),
-                    DashboardWidgetCardMenuAction(
-                        id: "copy",
-                        title: "Copy Value",
-                        systemImage: "doc.on.doc",
-                        action: {}
-                    ),
-                ],
-                isHoveredOverride: true
-            ) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("51.9 ms")
-                        .font(.system(size: 32, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(ObserveColors.severityCritical)
-                    Text("+18.4% vs previous window · Budget 45 ms")
-                        .font(.subheadline)
-                        .foregroundStyle(ObserveColors.textSecondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(width: 340, height: 152)
-        }
-
-        private func renderChartHoverShot(
-            outputDir: URL,
-            appearance: MacOSVisualAppearance
-        ) throws {
-            let now = Date(timeIntervalSince1970: 1_765_200_000)
-            let start = now.addingTimeInterval(-900)
-            let valuesA: [Double] = [18, 22, 19, 25, 29, 34, 48, 52, 46, 51, 49, 44]
-            let valuesB: [Double] = [14, 15, 16, 17, 19, 21, 23, 25, 24, 26, 22, 20]
-            let pointsA = valuesA.enumerated().map { idx, val in
-                ObserveChartPoint(timestamp: start.addingTimeInterval(Double(idx) * 75), value: val)
-            }
-            let pointsB = valuesB.enumerated().map { idx, val in
-                ObserveChartPoint(timestamp: start.addingTimeInterval(Double(idx) * 75), value: val)
-            }
-
-            let chartCard = DashboardWidgetCardShell(
-                title: "Tick Latency p99 by Server",
-                subtitle: "game.tick.duration_ms · p99 · Hover near right edge (flipped left)",
-                severity: .neutral
-            ) {
-                ObserveChart(
-                    series: [
-                        ObserveChartSeries(name: "node-1", points: pointsA),
-                        ObserveChartSeries(name: "node-2", points: pointsB),
-                    ],
-                    unit: .milliseconds,
-                    timeRange: start...now,
-                    threshold: ObserveChartThreshold(value: 45, label: "Budget", severity: .critical),
-                    legend: .compact,
-                    height: 188,
-                    hoveredTimestampOverride: pointsA[10].timestamp
-                )
-            }
-            .padding(20)
-            .background(ObserveColors.backgroundPrimary)
-            .environment(\.colorScheme, appearance.colorScheme)
-
-            let shot15 = try ObserveMacApp511VisualRenderer.renderBorderless(
-                chartCard,
-                size: CGSize(width: 680, height: 310),
-                appearance: appearance
-            )
-            try MacOSVisualVerificationRenderer.writePNG(
-                shot15,
-                to: outputDir.appendingPathComponent("S511-15-\(appearance.suffix).png")
-            )
-        }
-
-        private func renderEmptyStatesShot(
-            outputDir: URL,
-            appearance: MacOSVisualAppearance
-        ) async throws {
-            let emptyView = HStack(spacing: 1) {
-                ObserveEmptyStateView(
-                    systemImage: "rectangle.grid.2x2",
-                    title: "No dashboards yet",
-                    subtitle: "Create a local board, or publish one with `observe dashboards apply`.",
-                    actionTitle: "New Local Dashboard",
-                    onAction: {}
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(ObserveColors.backgroundPrimary)
-
-                ObserveEmptyStateView(
-                    systemImage: "sidebar.left",
-                    title: "Select a dashboard",
-                    subtitle: "Choose a dashboard or Explore view from the sidebar."
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(ObserveColors.backgroundPrimary)
-
-                ObserveEmptyStateView(
-                    systemImage: "square.dashed",
-                    title: "This board has no widgets",
-                    subtitle: "Open edit mode to add metric, alert, log, or trace widgets.",
-                    actionTitle: "Edit Board",
-                    onAction: {}
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(ObserveColors.backgroundPrimary)
-            }
-            .background(ObserveColors.borderSubtle)
-            .environment(\.colorScheme, appearance.colorScheme)
-
-            let shot16 = try await ObserveMacApp511VisualRenderer.renderWindow(
-                emptyView,
-                options: Observe511WindowRenderOptions(
-                    size: CGSize(width: 1_280, height: 820),
-                    appearance: appearance,
-                    title: "Dashboards — Empty States"
-                )
-            )
-            try MacOSVisualVerificationRenderer.writePNG(
-                shot16,
-                to: outputDir.appendingPathComponent("S511-16-\(appearance.suffix).png")
             )
         }
     }

@@ -43,13 +43,16 @@ public struct DashboardEditWorkspaceView: View {
 
             HStack(spacing: 0) {
                 centerSurface
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)
+                    .clipped()
 
                 Divider().overlay(ObserveColors.borderSubtle)
 
                 persistentInspectorColumn
                     .frame(width: 310)
                     .frame(maxHeight: .infinity)
+                    .clipped()
             }
         }
         .background(ObserveColors.backgroundPrimary)
@@ -105,6 +108,7 @@ extension DashboardEditWorkspaceView {
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .frame(width: 160)
                 .accessibilityLabel("Editor view mode")
                 .accessibilityIdentifier("dashboard-edit-tab-switcher")
@@ -114,6 +118,7 @@ extension DashboardEditWorkspaceView {
                 Button("Discard…") {
                     sceneController.requestDiscard()
                 }
+                .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
                 .disabled(commitController.phase.isBusy)
                 .help("Discard Changes… (⌥⌘⌫)")
@@ -144,6 +149,7 @@ extension DashboardEditWorkspaceView {
                         }
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(ObserveColors.accent)
                     .disabled(!context.canCommitLocally || commitController.phase.isBusy)
                     .help("Publish… (⇧⌘P)")
                     .accessibilityIdentifier("dashboard-edit-publish")

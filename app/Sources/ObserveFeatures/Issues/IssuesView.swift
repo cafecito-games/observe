@@ -297,6 +297,8 @@ extension IssuesView {
                 }
                 .help("Filter by Issue Status")
             }
+
+            ObserveMacServerSwitcherToolbarContent(context: context)
         }
     #endif
 

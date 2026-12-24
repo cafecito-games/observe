@@ -161,7 +161,6 @@ import SwiftUI
                 Label {
                     Text(entry.title)
                         .font(.body)
-                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 } icon: {

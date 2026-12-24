@@ -105,6 +105,9 @@ public struct LogsView: View {
                     macLogsToolbarActions
                 #endif
             }
+            #if os(macOS)
+                ObserveMacServerSwitcherToolbarContent(context: context)
+            #endif
         }
         .observeRefreshable {
             store.reload()

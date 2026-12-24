@@ -55,26 +55,21 @@ extension ObserveAdaptiveShellContentView {
     ) -> some View {
         NavigationStack(path: path) {
             root
-                .toolbar {
-                    serverSwitcherToolbarItem
-                }
+                #if !os(macOS)
+                    .toolbar {
+                        serverSwitcherToolbarItem
+                    }
+                #endif
                 .navigationDestination(for: Route.self, destination: destination)
         }
     }
 
-    @ToolbarContentBuilder
-    internal var serverSwitcherToolbarItem: some ToolbarContent {
-        #if os(macOS)
-            if context.shellStore.enrolledProfiles.count >= 2 {
-                ToolbarSpacer(.fixed)
-                ToolbarItem(placement: .primaryAction) {
-                    macServerSwitcherMenu
-                }
-            }
-        #else
+    #if !os(macOS)
+        @ToolbarContentBuilder
+        internal var serverSwitcherToolbarItem: some ToolbarContent {
             ToolbarItem(placement: .primaryAction) {
                 ObserveServerSwitcherView(shellStore: context.shellStore)
             }
-        #endif
-    }
+        }
+    #endif
 }

@@ -356,9 +356,11 @@ internal struct ObserveAdaptiveShellContentView: View {
                 context: context,
                 screenRegistry: screenRegistry
             )
-            .toolbar {
-                serverSwitcherToolbarItem
-            }
+            #if !os(macOS)
+                .toolbar {
+                    serverSwitcherToolbarItem
+                }
+            #endif
             .navigationDestination(for: ObserveRegularDetailRoute.self) { route in
                 regularDetailDestination(for: route)
             }

@@ -96,12 +96,18 @@ public enum ObserveKeyboardShortcutCatalog: Sendable {
             ]
         ),
         ObserveKeyboardShortcutSection(
-            title: "Issues & Help",
+            title: "Issues",
             entries: [
                 ObserveKeyboardShortcutEntry(title: "Resolve Issue", shortcut: "⌃⌘R"),
                 ObserveKeyboardShortcutEntry(title: "Ignore Issue", shortcut: "⌃⌘I"),
+                ObserveKeyboardShortcutEntry(title: "File GitHub Issue…", shortcut: "Menu"),
                 ObserveKeyboardShortcutEntry(title: "Copy Issue Link", shortcut: "⇧⌘C"),
-                ObserveKeyboardShortcutEntry(title: "Keyboard Shortcuts", shortcut: "⌘/"),
+            ]
+        ),
+        ObserveKeyboardShortcutSection(
+            title: "Help",
+            entries: [
+                ObserveKeyboardShortcutEntry(title: "Keyboard Shortcuts", shortcut: "⌘/")
             ]
         ),
     ]
@@ -117,22 +123,30 @@ public struct ObserveKeyboardShortcutsSheet: View {
     }
 
     public var body: some View {
+        let sections = ObserveKeyboardShortcutCatalog.sections
+        let leadingTitles: Set<String> = ["Windows & Files", "Live Data & Time Range", "Issues", "Help"]
+        let leadingSections = sections.filter { leadingTitles.contains($0.title) }
+        let trailingSections = sections.filter { !leadingTitles.contains($0.title) }
+
         ScrollView {
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(minimum: 220), spacing: 20, alignment: .top),
-                    GridItem(.flexible(minimum: 220), spacing: 20, alignment: .top),
-                ],
-                alignment: .leading,
-                spacing: 20
-            ) {
-                ForEach(ObserveKeyboardShortcutCatalog.sections) { section in
-                    sectionCard(section)
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(leadingSections) { section in
+                        sectionCard(section)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(trailingSections) { section in
+                        sectionCard(section)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .padding(20)
+            .padding(16)
         }
-        .frame(minWidth: 680, idealWidth: 720, minHeight: 540, idealHeight: 640)
+        .frame(minWidth: 680, idealWidth: 760, minHeight: 540, idealHeight: 840)
         .observeSheetChrome(
             title: "Keyboard Shortcuts",
             cancellation: ObserveSheetAction("Done", action: onDismiss)
@@ -177,7 +191,7 @@ public struct ObserveKeyboardShortcutsSheet: View {
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
                     .padding(.horizontal, ObserveSpacing.md)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
                 }
             }
             .background(ObserveColors.surfaceCard)

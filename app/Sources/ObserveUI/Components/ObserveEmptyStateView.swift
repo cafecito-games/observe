@@ -49,7 +49,7 @@ public struct ObserveEmptyStateView: View {
                         .foregroundStyle(ObserveColors.textPrimary)
                         .multilineTextAlignment(.center)
 
-                    Text(subtitle)
+                    formattedSubtitleText
                         .font(ObserveTypography.body)
                         .foregroundStyle(ObserveColors.textSecondary)
                         .multilineTextAlignment(.center)
@@ -91,7 +91,7 @@ public struct ObserveEmptyStateView: View {
                     .foregroundStyle(ObserveColors.textPrimary)
                     .multilineTextAlignment(.center)
 
-                Text(subtitle)
+                formattedSubtitleText
                     .font(ObserveTypography.bodySecondary)
                     .foregroundStyle(ObserveColors.textSecondary)
                     .multilineTextAlignment(.center)
@@ -119,5 +119,25 @@ public struct ObserveEmptyStateView: View {
         .padding(.vertical, ObserveSpacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
+    }
+
+    private var formattedSubtitleText: Text {
+        Text(Self.attributedSubtitle(from: subtitle))
+    }
+
+    private static func attributedSubtitle(from raw: String) -> AttributedString {
+        guard raw.contains("`") else {
+            return AttributedString(raw)
+        }
+        var result = AttributedString()
+        let segments = raw.split(separator: "`", omittingEmptySubsequences: false)
+        for (index, segment) in segments.enumerated() where !segment.isEmpty {
+            var span = AttributedString(String(segment))
+            if index.isMultiple(of: 2) == false {
+                span.font = .system(.callout, design: .monospaced)
+            }
+            result.append(span)
+        }
+        return result
     }
 }

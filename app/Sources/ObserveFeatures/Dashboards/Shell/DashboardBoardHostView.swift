@@ -189,6 +189,8 @@ extension DashboardBoardHostView {
                     .accessibilityIdentifier("dashboard-viewer-edit-button")
                 }
             }
+
+            ObserveMacServerSwitcherToolbarContent(context: context)
         }
 
         private func macTimeRangeMenu(store: DashboardStore) -> some View {

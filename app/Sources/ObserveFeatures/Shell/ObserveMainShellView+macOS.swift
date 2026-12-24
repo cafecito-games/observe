@@ -8,8 +8,18 @@ import SwiftUI
 #if os(macOS)
     import AppKit
 
-    extension ObserveAdaptiveShellContentView {
-        internal var macServerSwitcherMenu: some View {
+    /// Shared trailing macOS toolbar server switcher menu (Group C per §4.2.2, visible when ≥ 2 servers).
+    @MainActor
+    internal struct ObserveMacServerSwitcherMenu: View {
+        let context: ObserveShellContext
+        let coordinator: ObserveMacAppCoordinator
+
+        init(context: ObserveShellContext, coordinator: ObserveMacAppCoordinator = .shared) {
+            self.context = context
+            self.coordinator = coordinator
+        }
+
+        var body: some View {
             Menu {
                 ForEach(context.shellStore.enrolledProfiles) { profile in
                     Button {
@@ -30,13 +40,34 @@ import SwiftUI
                 }
 
                 Button("Manage Servers…") {
-                    (macCoordinator ?? .shared).openSettings(tab: .servers)
+                    coordinator.openSettings(tab: .servers)
                 }
             } label: {
                 Label(context.activeServer.displayName, systemImage: "server.rack")
                     .labelStyle(.titleAndIcon)
             }
             .help("Switch Server")
+        }
+    }
+
+    /// Reusable trailing toolbar content placing the macOS server switcher in the last group (§4.2.2).
+    @MainActor
+    internal struct ObserveMacServerSwitcherToolbarContent: ToolbarContent {
+        let context: ObserveShellContext
+
+        var body: some ToolbarContent {
+            if context.shellStore.enrolledProfiles.count >= 2 {
+                ToolbarSpacer(.fixed)
+                ToolbarItem(placement: .primaryAction) {
+                    ObserveMacServerSwitcherMenu(context: context)
+                }
+            }
+        }
+    }
+
+    extension ObserveAdaptiveShellContentView {
+        internal var macServerSwitcherMenu: some View {
+            ObserveMacServerSwitcherMenu(context: context, coordinator: macCoordinator ?? .shared)
         }
 
         internal func makeWindowCommandTarget() -> ObserveWindowCommandTarget {

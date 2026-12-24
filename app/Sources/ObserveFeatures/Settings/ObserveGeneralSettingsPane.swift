@@ -74,7 +74,11 @@ public struct ObserveGeneralSettingsPane: View {
     }
 
     private static func resolveAppVersionString() -> String {
-        let info = Bundle.main.infoDictionary
+        let bundle = Bundle.main
+        guard bundle.bundleIdentifier?.hasPrefix("games.cafecito.") == true else {
+            return "Observe 0.1.0 (1)"
+        }
+        let info = bundle.infoDictionary
         let shortVersion = info?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let buildNumber = info?["CFBundleVersion"] as? String ?? "1"
         return "Observe \(shortVersion) (\(buildNumber))"

@@ -256,8 +256,8 @@ import Testing
             if ctx.isFocused {
                 pillColor =
                     ctx.isDark
-                    ? NSColor(srgbRed: 0.357, green: 0.549, blue: 1.0, alpha: 0.24)
-                    : NSColor(srgbRed: 0.133, green: 0.341, blue: 0.839, alpha: 0.14)
+                    ? NSColor(srgbRed: 0.357, green: 0.549, blue: 1.0, alpha: 0.36)
+                    : NSColor(srgbRed: 0.133, green: 0.341, blue: 0.839, alpha: 0.90)
             } else {
                 pillColor =
                     ctx.isDark

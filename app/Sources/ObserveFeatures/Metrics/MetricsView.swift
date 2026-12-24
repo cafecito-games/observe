@@ -107,6 +107,9 @@ public struct MetricsView: View {
 
                 savedQueriesToolbarButton
             }
+            #if os(macOS)
+                ObserveMacServerSwitcherToolbarContent(context: context)
+            #endif
         }
         .task {
             await store.loadIfNeeded()

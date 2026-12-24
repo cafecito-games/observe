@@ -329,21 +329,28 @@ internal struct DashboardEditWorkspaceSheetsModifier: ViewModifier {
 
                 HStack(spacing: ObserveSpacing.sm) {
                     if !isDiscardOnly {
-                        Button("Discard", role: .destructive, action: onDiscard)
+                        Button(role: .destructive, action: onDiscard) {
+                            Text("Discard")
+                                .foregroundStyle(ObserveColors.severityCritical)
+                        }
+                        .buttonStyle(.bordered)
                     }
 
                     Spacer(minLength: 0)
 
                     Button("Cancel", role: .cancel, action: onCancel)
+                        .buttonStyle(.bordered)
                         .keyboardShortcut(.cancelAction)
 
                     if isDiscardOnly {
                         Button("Discard", role: .destructive, action: onDiscard)
                             .buttonStyle(.borderedProminent)
                             .tint(ObserveColors.severityCritical)
+                            .keyboardShortcut(.defaultAction)
                     } else {
                         Button("Save on This \(ObserveDeviceNoun.current)", action: onSaveLocal)
                             .buttonStyle(.borderedProminent)
+                            .tint(ObserveColors.accent)
                             .keyboardShortcut(.defaultAction)
                             .disabled(!canCommitLocally)
                     }

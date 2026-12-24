@@ -27,6 +27,7 @@ import Testing
         let appearance: MacOSVisualAppearance
         let title: String
         let isFocused: Bool
+        let isBorderless: Bool
         let settleSeconds: TimeInterval
         let beforeCapture: (@MainActor () -> Void)?
 
@@ -35,6 +36,7 @@ import Testing
             appearance: MacOSVisualAppearance,
             title: String = "Observe",
             isFocused: Bool = true,
+            isBorderless: Bool = false,
             settleSeconds: TimeInterval = 0.45,
             beforeCapture: (@MainActor () -> Void)? = nil
         ) {
@@ -42,6 +44,7 @@ import Testing
             self.appearance = appearance
             self.title = title
             self.isFocused = isFocused
+            self.isBorderless = isBorderless
             self.settleSeconds = settleSeconds
             self.beforeCapture = beforeCapture
         }
@@ -89,26 +92,12 @@ import Testing
         ) async throws -> CGImage {
             let app = prepareApp()
             let nsAppearance = try #require(NSAppearance(named: options.appearance.appearanceName))
-            let rect = CGRect(origin: CGPoint(x: 80, y: 80), size: options.size)
-
             let hostingView = NSHostingView(rootView: view)
             hostingView.sizingOptions = []
             hostingView.frame = CGRect(origin: .zero, size: options.size)
             hostingView.appearance = nsAppearance
 
-            let window = NSWindow(
-                contentRect: rect,
-                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                backing: .buffered,
-                defer: false
-            )
-            window.title = options.title
-            window.toolbarStyle = .unified
-            window.appearance = nsAppearance
-            window.isOpaque = true
-            window.contentView = hostingView
-            window.setFrame(rect, display: true)
-
+            let window = makeWindow(options: options, hostingView: hostingView, nsAppearance: nsAppearance)
             if options.isFocused {
                 app.activate(ignoringOtherApps: true)
                 window.makeKeyAndOrderFront(nil)
@@ -139,6 +128,28 @@ import Testing
             window.orderOut(nil)
             window.contentView = nil
             return captured
+        }
+
+        private static func makeWindow(
+            options: Observe511WindowRenderOptions,
+            hostingView: NSView,
+            nsAppearance: NSAppearance
+        ) -> NSWindow {
+            let rect = CGRect(origin: CGPoint(x: 80, y: 80), size: options.size)
+            let styleMask: NSWindow.StyleMask =
+                options.isBorderless
+                ? [.borderless]
+                : [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            let window = NSWindow(contentRect: rect, styleMask: styleMask, backing: .buffered, defer: false)
+            window.title = options.title
+            if !options.isBorderless {
+                window.toolbarStyle = .unified
+            }
+            window.appearance = nsAppearance
+            window.isOpaque = true
+            window.contentView = hostingView
+            window.setFrame(rect, display: true)
+            return window
         }
 
         private static func captureWindowImage(

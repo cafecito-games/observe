@@ -77,10 +77,17 @@ public struct DashboardWidgetPaletteView<VariablesFooter: View>: View {
                 .foregroundStyle(ObserveColors.textTertiary)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Drag onto the board, or tap to add")
-                .font(ObserveTypography.caption)
-                .foregroundStyle(ObserveColors.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+                Text("Drag onto the board, or click to add")
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            #else
+                Text("Drag onto the board, or tap to add")
+                    .font(ObserveTypography.caption)
+                    .foregroundStyle(ObserveColors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            #endif
         }
         .padding(.horizontal, ObserveSpacing.md)
         .padding(.top, ObserveSpacing.md)
