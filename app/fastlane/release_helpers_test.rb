@@ -340,4 +340,87 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
     refute opts.key?(:groups), "internal-only uploads must never specify external TestFlight groups"
     refute opts.key?(:changelog), "changelog forces pilot to block waiting on Apple processing"
   end
+
+  def test_resolve_provisioning_profiles_and_signing_targets_include_observe_widgets
+    expected_ios_ids = [
+      "games.cafecito.platform.observe",
+      "games.cafecito.platform.observe.widgets"
+    ]
+    expected_mac_ids = [
+      "games.cafecito.platform.observe.mac",
+      "games.cafecito.platform.observe.mac.widgets"
+    ]
+
+    assert_equal expected_ios_ids, ObserveFastlane::IOS_BUNDLE_IDS
+    assert_equal expected_mac_ids, ObserveFastlane::MAC_BUNDLE_IDS
+    assert_equal "group.games.cafecito.platform.observe", ObserveFastlane::APP_GROUP_BASE_ID
+
+    default_profiles = ObserveFastlane.resolve_provisioning_profiles(env: {})
+    assert_equal(
+      {
+        "games.cafecito.platform.observe" => "match AppStore games.cafecito.platform.observe",
+        "games.cafecito.platform.observe.widgets" => "match AppStore games.cafecito.platform.observe.widgets"
+      },
+      default_profiles
+    )
+
+    custom_env = {
+      "sigh_games.cafecito.platform.observe_appstore_profile-name" => "Observe App Profile",
+      "sigh_games.cafecito.platform.observe.widgets_appstore_profile-name" => "Observe Widgets Profile"
+    }
+    assert_equal(
+      {
+        "games.cafecito.platform.observe" => "Observe App Profile",
+        "games.cafecito.platform.observe.widgets" => "Observe Widgets Profile"
+      },
+      ObserveFastlane.resolve_provisioning_profiles(env: custom_env)
+    )
+
+    targets = ObserveFastlane.resolve_ios_signing_targets(env: custom_env)
+    assert_equal(
+      [
+        {
+          target: "ObserveApp",
+          bundle_id: "games.cafecito.platform.observe",
+          profile_name: "Observe App Profile"
+        },
+        {
+          target: "ObserveWidgets",
+          bundle_id: "games.cafecito.platform.observe.widgets",
+          profile_name: "Observe Widgets Profile"
+        }
+      ],
+      targets
+    )
+  end
+
+  def test_project_yml_matches_fastlane_targets_embedding_and_live_activities
+    project_yml = File.expand_path("../App/project.yml", __dir__)
+    spec = YAML.safe_load(File.read(project_yml))
+    targets = spec.fetch("targets")
+
+    ios_app = targets.fetch("ObserveApp")
+    mac_app = targets.fetch("ObserveMacApp")
+    widgets = targets.fetch("ObserveWidgets")
+
+    assert_equal ObserveFastlane::IOS_APP_BUNDLE_ID, ios_app.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER")
+    assert_equal ObserveFastlane::MAC_APP_BUNDLE_ID, mac_app.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER")
+    assert_equal ObserveFastlane::IOS_WIDGETS_BUNDLE_ID, widgets.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER")
+    assert_equal(
+      ObserveFastlane::MAC_WIDGETS_BUNDLE_ID,
+      widgets.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]")
+    )
+
+    assert_equal true, ios_app.dig("info", "properties", "NSSupportsLiveActivities")
+    assert_equal true, mac_app.dig("info", "properties", "NSSupportsLiveActivities")
+
+    ios_widget_dep = ios_app.fetch("dependencies").find { |dep| dep["target"] == "ObserveWidgets" }
+    mac_widget_dep = mac_app.fetch("dependencies").find { |dep| dep["target"] == "ObserveWidgets" }
+    assert_equal true, ios_widget_dep && ios_widget_dep["embed"]
+    assert_equal true, mac_widget_dep && mac_widget_dep["embed"]
+
+    widget_products = widgets.fetch("dependencies").map { |dep| dep["product"] }
+    assert_equal ["ObserveUI"], widget_products
+    assert_equal "26.0", mac_app.fetch("deploymentTarget")
+  end
 end

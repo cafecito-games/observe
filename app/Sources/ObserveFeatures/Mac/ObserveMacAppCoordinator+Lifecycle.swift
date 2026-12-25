@@ -3,6 +3,7 @@
 
 import Foundation
 import ObserveKit
+import ObserveUI
 
 #if os(macOS)
     import AppKit
@@ -126,10 +127,20 @@ extension ObserveMacAppCoordinator {
         openMainWindowAction?(nil)
     }
 
-    /// Routes an incoming `observe://enroll?...` URL to a window currently in enrollment if one
-    /// exists, otherwise the key window, otherwise spawns a new window (§3.3).
+    /// Routes an incoming `observe://open` widget link to focus an existing window (or open one),
+    /// and routes `observe://enroll?...` URLs to a window currently in enrollment if one exists,
+    /// otherwise the key window, otherwise spawns a new window (§3.3, §5.3).
     @discardableResult
     public func handleIncomingURL(_ url: URL) -> Bool {
+        if ObservePlaceholderWidgetDescriptor.isOpenURL(url) {
+            pruneDeallocatedWindows()
+            if let target = preferredTargetWindow() {
+                _ = focusWindow(id: target.windowID)
+            } else {
+                openMainWindowAction?(nil)
+            }
+            return true
+        }
         guard PendingEnrollmentDeepLink.parse(url: url) != nil else {
             return false
         }

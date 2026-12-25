@@ -342,3 +342,30 @@ extension EnrollmentDeepLinkTests {
         }
     #endif
 }
+
+extension EnrollmentDeepLinkTests {
+    @Test("Accepts observe://open widget deep link without mutating shell or enrollment state")
+    @MainActor
+    func acceptsWidgetOpenURLWithoutOpeningEnrollment() throws {
+        let harness = try ShellTestHarness()
+        defer { harness.cleanup() }
+
+        let prodID = try harness.enrollServer(
+            displayName: "prod",
+            url: ShellTestHarness.prodURL,
+            token: "obs_dev_prod_token_1111111111",
+            fingerprintHex: EnrollmentTestFixtures.prodFingerprintHex
+        )
+        let fakeService = FakeEnrollmentService.empty()
+        let shellStore = makeShellStore(harness: harness, enrollmentService: fakeService)
+        let initialPresentationID = shellStore.enrollmentPresentationID
+
+        let openURL = try #require(URL(string: "observe://open"))
+        #expect(shellStore.handleIncomingURL(openURL))
+        #expect(shellStore.rootRoute == .mainShell(activeServerID: prodID))
+        #expect(!shellStore.isPresentingAddServerSheet)
+        #expect(shellStore.pendingDeepLinkEnrollment == nil)
+        #expect(shellStore.enrollmentPresentationID == initialPresentationID)
+        #expect(fakeService.recordedClaims.isEmpty)
+    }
+}

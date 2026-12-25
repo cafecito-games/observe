@@ -42,9 +42,13 @@ targets:
             CFBundleURLName: games.cafecito.platform.observe
             CFBundleURLSchemes:
               - observe
+        NSSupportsLiveActivities: true
     dependencies:
       - package: Observe
         product: ObserveFeatures
+      - target: ObserveWidgets
+        embed: true
+        codeSign: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe
@@ -81,9 +85,13 @@ targets:
             CFBundleURLName: games.cafecito.platform.observe.mac
             CFBundleURLSchemes:
               - observe
+        NSSupportsLiveActivities: true
     dependencies:
       - package: Observe
         product: ObserveFeatures
+      - target: ObserveWidgets
+        embed: true
+        codeSign: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe.mac
@@ -112,13 +120,14 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     dependencies:
       - package: Observe
-        product: ObserveKit
-      - package: Observe
         product: ObserveUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: games.cafecito.platform.observe.widgets
         "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": games.cafecito.platform.observe.mac.widgets
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Widgets/ObserveWidgets.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Widgets/ObserveWidgetsMac.entitlements
+        "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": "YES"
         GENERATE_INFOPLIST_FILE: "YES"
         SKIP_INSTALL: "YES"
         "TARGETED_DEVICE_FAMILY[sdk=iphone*]": "1,2"

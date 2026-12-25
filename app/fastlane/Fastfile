@@ -29,9 +29,12 @@ APP_ICON_PATH = File.join(
   "AppIcon.png"
 )
 
-BUNDLE_ID = "games.cafecito.platform.observe"
+BUNDLE_ID = ObserveFastlane::IOS_APP_BUNDLE_ID
+WIDGETS_BUNDLE_ID = ObserveFastlane::IOS_WIDGETS_BUNDLE_ID
+IOS_BUNDLE_IDS = ObserveFastlane::IOS_BUNDLE_IDS
 SCHEME = "ObserveApp"
-APP_TARGET = "ObserveApp"
+APP_TARGET = ObserveFastlane::IOS_APP_TARGET
+WIDGETS_TARGET = ObserveFastlane::WIDGETS_TARGET
 
 def setup_api_key
   params = ObserveFastlane.resolve_api_key_params(env: ENV, ios_dir: IOS_DIR)
@@ -89,24 +92,30 @@ end
 
 def archive_ipa(version:, build_number:)
   team_id = ObserveFastlane.resolve_team_id(bundle_id: BUNDLE_ID, env: ENV)
-  profile_name = ObserveFastlane.resolve_provisioning_profile(bundle_id: BUNDLE_ID, env: ENV)
+  signing_targets = ObserveFastlane.resolve_ios_signing_targets(env: ENV)
+  provisioning_profiles = ObserveFastlane.resolve_provisioning_profiles(
+    bundle_ids: IOS_BUNDLE_IDS,
+    env: ENV
+  )
 
   FileUtils.mkdir_p(DERIVED_DATA_PATH)
   FileUtils.mkdir_p(BUILD_OUTPUT_DIR)
 
   begin
-    # Scope manual code signing strictly to the ObserveApp target's Release
-    # configuration so local SwiftPM package targets do not receive a
-    # provisioning profile specifier via global xcargs.
-    update_code_signing_settings(
-      use_automatic_signing: false,
-      path: PROJECT_PATH,
-      targets: [APP_TARGET],
-      build_configurations: ["Release"],
-      team_id: team_id,
-      profile_name: profile_name,
-      code_sign_identity: "Apple Distribution"
-    )
+    # Scope manual code signing strictly to the ObserveApp and ObserveWidgets
+    # targets' Release configurations so local SwiftPM package targets do not
+    # receive a provisioning profile specifier via global xcargs.
+    signing_targets.each do |entry|
+      update_code_signing_settings(
+        use_automatic_signing: false,
+        path: PROJECT_PATH,
+        targets: [entry[:target]],
+        build_configurations: ["Release"],
+        team_id: team_id,
+        profile_name: entry[:profile_name],
+        code_sign_identity: "Apple Distribution"
+      )
+    end
 
     build_app(
       project: PROJECT_PATH,
@@ -127,9 +136,7 @@ def archive_ipa(version:, build_number:)
         method: "app-store",
         signingStyle: "manual",
         teamID: team_id,
-        provisioningProfiles: {
-          BUNDLE_ID => profile_name
-        }
+        provisioningProfiles: provisioning_profiles
       }
     )
   ensure
@@ -142,7 +149,7 @@ rescue ObserveFastlane::ConfigurationError => e
 end
 
 platform :ios do
-  desc "Sync or provision the App Store certificate and provisioning profile via match"
+  desc "Sync or provision the App Store certificate and provisioning profiles via match"
   lane :match_appstore do |options|
     setup_ci if ENV["CI"]
     setup_api_key
@@ -150,18 +157,18 @@ platform :ios do
     force = parse_bool(options[:force], default: false)
     match(
       type: "appstore",
-      app_identifier: [BUNDLE_ID],
+      app_identifier: IOS_BUNDLE_IDS,
       readonly: readonly,
       force: force
     )
   end
 
-  desc "Regenerate the App Store provisioning profile after an App ID capability change"
+  desc "Regenerate the App Store provisioning profiles after an App ID capability change"
   lane :refresh_profile do
     setup_api_key
     match(
       type: "appstore",
-      app_identifier: [BUNDLE_ID],
+      app_identifier: IOS_BUNDLE_IDS,
       readonly: false,
       force: true
     )
@@ -187,7 +194,7 @@ platform :ios do
     generate_xcode_project
     match(
       type: "appstore",
-      app_identifier: [BUNDLE_ID],
+      app_identifier: IOS_BUNDLE_IDS,
       readonly: readonly
     )
     archive_ipa(version: version, build_number: build_number)
@@ -209,12 +216,12 @@ platform :ios do
     build_number = resolve_next_build_number(explicit: options[:build_number])
     readonly = parse_bool(options[:readonly], default: true)
 
-    UI.message("Building Observe GuardTower (#{BUNDLE_ID}) v#{version} (#{build_number}) for internal TestFlight")
+    UI.message("Building Observe GuardTower (#{IOS_BUNDLE_IDS.join(', ')}) v#{version} (#{build_number}) for internal TestFlight")
 
     generate_xcode_project
     match(
       type: "appstore",
-      app_identifier: [BUNDLE_ID],
+      app_identifier: IOS_BUNDLE_IDS,
       readonly: readonly
     )
     archive_ipa(version: version, build_number: build_number)
@@ -240,7 +247,7 @@ platform :ios do
     end
     sh("ruby", File.join(__dir__, "release_helpers_test.rb"))
 
-    UI.success("Fastlane dry run passed for #{BUNDLE_ID} (MARKETING_VERSION=#{version})")
+    UI.success("Fastlane dry run passed for #{IOS_BUNDLE_IDS.join(', ')} (MARKETING_VERSION=#{version})")
   rescue ObserveFastlane::ConfigurationError => e
     UI.user_error!(e.message)
   end

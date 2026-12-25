@@ -329,6 +329,19 @@ extension ObserveMacAppLifecycleAndCommandsTests {
         store.saveKeepDisplayAwakeDuringGlance(true)
         #expect(store.loadKeepDisplayAwakeDuringGlance())
     }
+
+    @Test("ObserveMacAppCoordinator opens a main window when observe://open arrives with no open windows")
+    func coordinatorHandlesWidgetOpenURL() throws {
+        let coordinator = ObserveMacAppCoordinator()
+        var openedRouteCount = 0
+        coordinator.openMainWindowAction = { _ in
+            openedRouteCount += 1
+        }
+
+        let openURL = try #require(URL(string: "observe://open"))
+        #expect(coordinator.handleIncomingURL(openURL))
+        #expect(openedRouteCount == 1)
+    }
 }
 
 @MainActor

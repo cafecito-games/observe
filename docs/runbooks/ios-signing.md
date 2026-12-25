@@ -21,17 +21,18 @@ must receive their version from the root Release workflow or an explicit
 
 | Item | Value |
 | --- | --- |
-| Bundle identifier | `games.cafecito.platform.observe` |
+| Bundle identifier (app) | `games.cafecito.platform.observe` |
+| Bundle identifier (widgets) | `games.cafecito.platform.observe.widgets` |
+| App Group (iOS) | `group.games.cafecito.platform.observe` |
 | App name | Observe GuardTower |
 | Xcode project | `app/App/ObserveApp.xcodeproj` generated from `app/App/project.yml` |
-| Scheme and app target | `ObserveApp` |
+| Scheme and targets | `ObserveApp` (embeds `ObserveWidgets`) |
 | Match repository | `git@github.com:cafecito-games/ios-certificates.git` |
-| Provisioning profile | `match AppStore games.cafecito.platform.observe` |
+| Provisioning profiles | `match AppStore games.cafecito.platform.observe`, `match AppStore games.cafecito.platform.observe.widgets` |
 | Distribution | Internal TestFlight only |
 | Required iPhoneOS SDK | `ObserveFastlane::MIN_IOS_SDK_VERSION` |
 
-The App Store profile must include the Push Notifications capability because
-`app/App/ObserveApp.entitlements` contains `aps-environment`.
+The `ObserveApp` App Store profile must include Push Notifications (`aps-environment`) and App Groups (`group.games.cafecito.platform.observe`); the `ObserveWidgets` App Store profile must include App Groups (`group.games.cafecito.platform.observe`).
 
 ## GitHub environment
 
@@ -60,8 +61,11 @@ directory and removed in an `always()` cleanup step.
 
 Before the first upload, confirm all of the following:
 
-1. Apple Developer contains an explicit App ID for
-   `games.cafecito.platform.observe` with Push Notifications enabled.
+1. Apple Developer contains explicit App IDs for
+   `games.cafecito.platform.observe` (Push Notifications + App Group
+   `group.games.cafecito.platform.observe`) and
+   `games.cafecito.platform.observe.widgets` (App Group
+   `group.games.cafecito.platform.observe`).
 2. App Store Connect contains an iOS app record for Observe GuardTower using
    that bundle identifier.
 3. An internal testing group exists and contains the intended testers.
