@@ -47,11 +47,12 @@ entitlements (App Groups and Keychain Access Groups).
 
 The macOS release workflow (`.github/workflows/mac-release.yml`) and the
 `mac-signing-canary` job in `.github/workflows/ios-signing-canary.yml` reuse
-the same protected `ios-release` GitHub environment and Infisical `/client/ios`
-secret layout as iOS. The App Store Connect Team API key authenticates both
-`fastlane match` and `xcrun notarytool`.
+the same protected `ios-release` GitHub environment and Boveda `/client/ios`
+secret layout as iOS (`vars.BOVEDA_URL`, `vars.BOVEDA_IDENTITY_ID`, and
+optional `vars.BOVEDA_PROJECT` defaulting to `uzirctl`). The App Store Connect
+Team API key authenticates both `fastlane match` and `xcrun notarytool`.
 
-| Environment secret | Infisical `prod` `/client/ios` key | Used by | Required |
+| Environment secret (fallback) | Boveda `prod` `/client/ios` key | Used by | Required |
 | --- | --- | --- | --- |
 | `APPSTORE_CONNECT_KEY_ID` | `appstore_connect_key_id` | `match`, `notarytool` | Yes |
 | `APPSTORE_CONNECT_ISSUER_ID` | `appstore_connect_issuer_id` | `match`, `notarytool` | Yes |
@@ -80,8 +81,9 @@ following:
    `cafecito-games/ios-certificates` (encrypted via `fastlane match`), along
    with Direct distribution provisioning profiles for both Mac bundle
    identifiers.
-3. The protected `ios-release` GitHub environment contains the five required
-   secrets (or Infisical OIDC / Universal Auth variables).
+3. The protected `ios-release` GitHub environment configures Boveda OIDC
+   variables (`BOVEDA_URL`, `BOVEDA_IDENTITY_ID`, optional `BOVEDA_PROJECT`)
+   or the five fallback secrets.
 
 Provision or update Developer ID signing assets from a maintainer Mac with
 write access to `cafecito-games/ios-certificates`:
@@ -207,7 +209,7 @@ When the macOS canary fails:
 2. Check whether the Developer ID Application certificate or Direct
    distribution provisioning profiles in `cafecito-games/ios-certificates` have
    expired or been invalidated.
-3. Confirm the App Store Connect API key and match deploy key in Infisical
+3. Confirm the App Store Connect API key and match deploy key in Boveda
    (`/client/ios`) or GitHub Actions secrets are still valid.
 4. Confirm the `xcode-27` runner satisfies
    `ObserveFastlane::MIN_MACOS_SDK_VERSION` (see the available SDK inventory

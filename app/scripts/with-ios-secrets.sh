@@ -3,16 +3,21 @@
 # SPDX-License-Identifier: MIT
 
 # Injects Apple signing, notarization, and App Store Connect credentials from
-# Infisical into a Fastlane command (iOS or macOS) using Cafecito's shared
+# Boveda into a Fastlane command (iOS or macOS) using Cafecito's shared
 # /client/ios secret layout.
 #
 # Credential resolution order:
-#   1. If the required Fastlane env vars are already exported (App Store
+#   1. If dry_run:true/1/yes is passed, runs the command directly without
+#      loading any credentials.
+#   2. If the required Fastlane env vars are already exported (App Store
 #      Connect API key vars, plus MATCH_PASSWORD unless running a standalone
 #      notarize command), runs the command directly.
-#   2. Otherwise loads Infisical credentials from the current environment or
-#      the Cafecito credential bridge (~/.uzir/infisical-env.sh uzirctl) and
-#      runs `infisical run` against env=prod, path=/client/ios.
+#   3. Otherwise fetches only the required secrets from Boveda into a private
+#      mode-0700 temporary directory using `boveda secret get --out-file
+#      --mode 0600` (default project=uzirctl, env=prod, path=/client/ios;
+#      override via OBSERVE_BOVEDA_PROJECT, OBSERVE_BOVEDA_ENV,
+#      OBSERVE_BOVEDA_PATH, and optional OBSERVE_BOVEDA_PROFILE) and removes
+#      all temporary files on exit.
 #
 # Never prints any secret value to stdout or stderr.
 
@@ -51,78 +56,82 @@ if (( has_asc_key == 1 )) && [[ "${needs_match_password}" -eq 0 || -n "${MATCH_P
     exec "$@"
 fi
 
-if ! command -v infisical >/dev/null 2>&1; then
-    echo "ERROR: infisical CLI not found on PATH. Install it (brew install infisical/get-cli/infisical) or export the Fastlane env vars directly." >&2
+if ! command -v boveda >/dev/null 2>&1; then
+    echo "ERROR: boveda CLI not found on PATH. Install and enroll boveda or export the Fastlane env vars directly." >&2
     exit 1
 fi
 
-bridge_script="${OBSERVE_INFISICAL_BRIDGE:-${HOME}/.uzir/infisical-env.sh}"
-bridge_profile="${OBSERVE_INFISICAL_PROFILE:-uzirctl}"
+project_slug="${OBSERVE_BOVEDA_PROJECT:-${BOVEDA_PROJECT:-uzirctl}}"
+environment_slug="${OBSERVE_BOVEDA_ENV:-${BOVEDA_ENV:-prod}}"
+secret_path="${OBSERVE_BOVEDA_PATH:-/client/ios}"
+profile_name="${OBSERVE_BOVEDA_PROFILE:-}"
 
-if [[ -z "${INFISICAL_TOKEN:-}" \
-   && -z "${INFISICAL_ACCESS_TOKEN_FILE:-}" \
-   && ( -z "${INFISICAL_CLIENT_ID:-}" || -z "${INFISICAL_CLIENT_SECRET:-}" ) ]]; then
-    if [[ -r "${bridge_script}" ]]; then
-        # shellcheck disable=SC1090
-        source "${bridge_script}" "${bridge_profile}" >/dev/null
-    fi
+boveda_base_args=()
+if [[ -n "${profile_name}" ]]; then
+    boveda_base_args+=(--profile "${profile_name}")
 fi
 
-if [[ -z "${INFISICAL_TOKEN:-}" ]]; then
-    if [[ -n "${INFISICAL_ACCESS_TOKEN_FILE:-}" && -r "${INFISICAL_ACCESS_TOKEN_FILE}" ]]; then
-        INFISICAL_TOKEN="$(cat "${INFISICAL_ACCESS_TOKEN_FILE}")"
-        export INFISICAL_TOKEN
-    elif [[ -n "${INFISICAL_CLIENT_ID:-}" && -n "${INFISICAL_CLIENT_SECRET:-}" ]]; then
-        INFISICAL_TOKEN="$(
-            infisical login \
-                --method=universal-auth \
-                --client-id="${INFISICAL_CLIENT_ID}" \
-                --client-secret="${INFISICAL_CLIENT_SECRET}" \
-                --silent \
-                --plain
-        )"
-        export INFISICAL_TOKEN
-    fi
+temp_directory="$(mktemp -d "${TMPDIR:-/tmp}/observe-apple-secrets.XXXXXX")"
+chmod 0700 "${temp_directory}"
+cleanup() {
+    rm -rf "${temp_directory}"
+}
+trap cleanup EXIT
+
+fetch_secret_file() {
+    local secret_name="$1"
+    local output_path="$2"
+    boveda "${boveda_base_args[@]+"${boveda_base_args[@]}"}" secret get "${secret_name}" \
+        --project "${project_slug}" \
+        --env "${environment_slug}" \
+        --path "${secret_path}" \
+        --out-file "${output_path}" \
+        --mode 0600 >/dev/null
+}
+
+if [[ -z "${APP_STORE_CONNECT_API_KEY_ID:-}" ]]; then
+    fetch_secret_file "appstore_connect_key_id" "${temp_directory}/asc_key_id"
+    APP_STORE_CONNECT_API_KEY_ID="$(tr -d '\r\n' < "${temp_directory}/asc_key_id")"
+    export APP_STORE_CONNECT_API_KEY_ID
 fi
 
-project_id="${OBSERVE_INFISICAL_PROJECT_ID:-${INFISICAL_PROJECT_ID:-}}"
-env_name="${OBSERVE_INFISICAL_ENV:-prod}"
-secret_path="${OBSERVE_INFISICAL_PATH:-/client/ios}"
-
-if [[ -z "${project_id}" ]]; then
-    echo "ERROR: INFISICAL_PROJECT_ID is not set. Export INFISICAL_PROJECT_ID (or OBSERVE_INFISICAL_PROJECT_ID) or configure ${bridge_script}." >&2
-    exit 1
+if [[ -z "${APP_STORE_CONNECT_API_KEY_ISSUER_ID:-}" ]]; then
+    fetch_secret_file "appstore_connect_issuer_id" "${temp_directory}/asc_issuer_id"
+    APP_STORE_CONNECT_API_KEY_ISSUER_ID="$(tr -d '\r\n' < "${temp_directory}/asc_issuer_id")"
+    export APP_STORE_CONNECT_API_KEY_ISSUER_ID
 fi
 
-# The inner /bin/bash -c body is deliberately single quoted: `infisical run`
-# injects the secrets as environment variables, so the expansions below must
-# happen in that inner shell, not here.
-# shellcheck disable=SC2016
-exec infisical run \
-    --projectId="${project_id}" \
-    --env="${env_name}" \
-    --path="${secret_path}" \
-    --silent \
-    -- /bin/bash -c '
-        set -euo pipefail
-        export APP_STORE_CONNECT_API_KEY_ID="${APP_STORE_CONNECT_API_KEY_ID:-${appstore_connect_key_id:-}}"
-        export APP_STORE_CONNECT_API_KEY_ISSUER_ID="${APP_STORE_CONNECT_API_KEY_ISSUER_ID:-${appstore_connect_issuer_id:-}}"
-        if [[ -z "${APP_STORE_CONNECT_API_KEY_PATH:-}" && -z "${APP_STORE_CONNECT_API_KEY_CONTENT:-}" ]]; then
-            export APP_STORE_CONNECT_API_KEY_CONTENT="${appstore_connect_private_key_base64:-}"
-        fi
-        export MATCH_PASSWORD="${MATCH_PASSWORD:-${match_password:-}}"
-        if [[ -z "${APPLE_TEAM_ID:-}" && -n "${apple_team_id:-}" ]]; then
-            export APPLE_TEAM_ID="${apple_team_id}"
-        fi
+if [[ -z "${APP_STORE_CONNECT_API_KEY_PATH:-}" && -z "${APP_STORE_CONNECT_API_KEY_CONTENT:-}" ]]; then
+    fetch_secret_file "appstore_connect_private_key_base64" "${temp_directory}/asc_key.raw"
+    python3 - "${temp_directory}/asc_key.raw" "${temp_directory}/asc_api_key.p8" <<'PY'
+import base64
+import os
+import pathlib
+import sys
 
-        # Scrub unrelated /client/ios secrets and Infisical auth tokens before
-        # handing control to Fastlane and xcodebuild.
-        unset appstore_connect_key_id appstore_connect_issuer_id appstore_connect_private_key_base64 \
-              match_password match_ssh_private_key_base64 apple_team_id \
-              apple_distribution_p12_base64 apple_distribution_p12_password \
-              reviewer_email reviewer_password \
-              INFISICAL_TOKEN INFISICAL_CLIENT_ID INFISICAL_CLIENT_SECRET \
-              INFISICAL_ACCESS_TOKEN_FILE INFISICAL_CONTROL_PROJECT_ID
+source_path = pathlib.Path(sys.argv[1])
+destination_path = pathlib.Path(sys.argv[2])
+raw_value = source_path.read_text(encoding="utf-8").strip()
+if raw_value.startswith("-----BEGIN "):
+    decoded_pem = raw_value + "\n"
+else:
+    decoded_pem = base64.b64decode(raw_value).decode("utf-8")
+    if not decoded_pem.endswith("\n"):
+        decoded_pem += "\n"
 
-        exec "$@"
-    ' _ "$@"
+file_descriptor = os.open(destination_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(file_descriptor, "w", encoding="utf-8") as file_handle:
+    file_handle.write(decoded_pem)
+PY
+    export APP_STORE_CONNECT_API_KEY_PATH="${temp_directory}/asc_api_key.p8"
+fi
+
+if (( needs_match_password == 1 )) && [[ -z "${MATCH_PASSWORD:-}" ]]; then
+    fetch_secret_file "match_password" "${temp_directory}/match_password"
+    MATCH_PASSWORD="$(tr -d '\r\n' < "${temp_directory}/match_password")"
+    export MATCH_PASSWORD
+fi
+
+# Run as a child process (not exec) so the EXIT trap always removes the
+# temporary directory and decoded .p8 file when Fastlane exits.
+"$@"

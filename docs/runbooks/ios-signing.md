@@ -43,9 +43,9 @@ Both iOS workflows use the protected `ios-release` environment. It should:
 
 - allow deployments from `main` and root `v*` release tags;
 - require a maintainer approval before credentials are released; and
-- contain the following environment secrets.
+- authenticate to Boveda over GitHub OIDC (`vars.BOVEDA_URL`, `vars.BOVEDA_IDENTITY_ID`, optional `vars.BOVEDA_PROJECT` defaulting to `uzirctl`, `vars.BOVEDA_ENV` defaulting to `prod`, `vars.BOVEDA_PATH` defaulting to `/client/ios`), or supply the direct fallback environment secrets below.
 
-| Environment secret | Infisical `prod` `/client/ios` key | Required |
+| Environment secret (fallback) | Boveda `prod` `/client/ios` key | Required |
 | --- | --- | --- |
 | `APPSTORE_CONNECT_KEY_ID` | `appstore_connect_key_id` | Yes |
 | `APPSTORE_CONNECT_ISSUER_ID` | `appstore_connect_issuer_id` | Yes |

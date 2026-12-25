@@ -50,7 +50,9 @@ VERIFY_MAC_ARTIFACT_SCRIPT = File.join(IOS_DIR, "scripts", "verify-mac-artifact.
 
 def setup_api_key
   params = ObserveFastlane.resolve_api_key_params(env: ENV, ios_dir: IOS_DIR)
-  lane_context[:OBSERVE_API_KEY_PARAMS] = params
+  # Store API key parameters in an instance variable rather than Fastlane's
+  # lane_context so raw key_content is never printed in Fastlane's crash table.
+  @observe_api_key_params = params
   app_store_connect_api_key(**params)
   # Spaceship tries to parse APP_STORE_CONNECT_API_KEY_PATH as JSON when set.
   # The key is already registered in the lane context, so clear the env var
@@ -62,11 +64,10 @@ rescue ObserveFastlane::ConfigurationError => e
 end
 
 def resolve_notarytool_api_key_params
-  cached = lane_context[:OBSERVE_API_KEY_PARAMS]
-  return cached if cached
+  return @observe_api_key_params if @observe_api_key_params
 
   params = ObserveFastlane.resolve_api_key_params(env: ENV, ios_dir: IOS_DIR)
-  lane_context[:OBSERVE_API_KEY_PARAMS] = params
+  @observe_api_key_params = params
   params
 end
 
@@ -427,7 +428,7 @@ platform :mac do
     timeout = ObserveFastlane.validate_notary_timeout!(options[:timeout] || "30m")
 
     if dry_run
-      if lane_context[:OBSERVE_API_KEY_PARAMS] || ObserveFastlane.api_key_env_configured?(env: ENV)
+      if @observe_api_key_params || ObserveFastlane.api_key_env_configured?(env: ENV)
         api_key_params = resolve_notarytool_api_key_params
         key_id = api_key_params[:key_id]
         issuer_id = api_key_params[:issuer_id]
