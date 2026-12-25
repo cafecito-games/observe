@@ -8,15 +8,58 @@
 
 /* Begin PBXBuildFile section */
 		061D6318CF872E5800241A98 /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 2813F8537A5CDB9C85676A30 /* ObserveFeatures */; };
+		26D3A50E3397959BA29A7E37 /* ObserveWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 51D674C453806A5486B541DB /* ObserveWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2D23B21DBD11C69D9C339F86 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 083C39EE376A1D7E313F0161 /* Assets.xcassets */; };
 		5BD337FFD850D34B71D7671A /* ObserveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */; };
+		7E791F3950E2DAD6CC5623BE /* ObserveWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 51D674C453806A5486B541DB /* ObserveWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		87809EFB3F64C6FE483C9EE3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 083C39EE376A1D7E313F0161 /* Assets.xcassets */; };
-		BF75714DC45D1BC8E5175521 /* ObserveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A8C27C5EC9887CF00CAE70B6 /* ObserveKit */; };
+		BF75714DC45D1BC8E5175521 /* ObserveUI in Frameworks */ = {isa = PBXBuildFile; productRef = 55522BFEFD4679D6A01F6D0A /* ObserveUI */; };
 		CC844F683DE5A3ED9098632D /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 05311F881A7248FAFFFCC40D /* ObserveFeatures */; };
 		E33F9E8E3F6ED08F2AC630E4 /* ObserveMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */; };
-		F9DEFE69872AC7E974CF3B8D /* ObserveUI in Frameworks */ = {isa = PBXBuildFile; productRef = 55522BFEFD4679D6A01F6D0A /* ObserveUI */; };
 		FF014D5FD333E08F0623C2F5 /* ObserveWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		661C3875F4BC40467A8C1910 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F1D5E253D8EFF5F1AC8A4A1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 14465E71EE050A188EC8E264;
+			remoteInfo = ObserveWidgets;
+		};
+		F63C8B17D1E85E1BD6858C07 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F1D5E253D8EFF5F1AC8A4A1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 14465E71EE050A188EC8E264;
+			remoteInfo = ObserveWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		77368708EC00447F3FC44386 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				7E791F3950E2DAD6CC5623BE /* ObserveWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2CC2B10614AFB0970E29AE4 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				26D3A50E3397959BA29A7E37 /* ObserveWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		083C39EE376A1D7E313F0161 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -26,6 +69,8 @@
 		79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveMacApp.swift; sourceTree = "<group>"; };
 		AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveWidgetsBundle.swift; sourceTree = "<group>"; };
 		C63C7393ED53A6990557550A /* ObserveMacApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObserveMacApp.entitlements; sourceTree = "<group>"; };
+		D3349EB477F5B820A015A1D7 /* ObserveWidgetsMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObserveWidgetsMac.entitlements; sourceTree = "<group>"; };
+		D8FD2468CF68A2244F20CBC8 /* ObserveWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObserveWidgets.entitlements; sourceTree = "<group>"; };
 		E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ObserveApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -43,8 +88,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BF75714DC45D1BC8E5175521 /* ObserveKit in Frameworks */,
-				F9DEFE69872AC7E974CF3B8D /* ObserveUI in Frameworks */,
+				BF75714DC45D1BC8E5175521 /* ObserveUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -62,7 +106,9 @@
 		2F5636CFF5D0DB482CD58ED3 /* Widgets */ = {
 			isa = PBXGroup;
 			children = (
+				D8FD2468CF68A2244F20CBC8 /* ObserveWidgets.entitlements */,
 				AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */,
+				D3349EB477F5B820A015A1D7 /* ObserveWidgetsMac.entitlements */,
 			);
 			path = Widgets;
 			sourceTree = "<group>";
@@ -138,7 +184,6 @@
 			);
 			name = ObserveWidgets;
 			packageProductDependencies = (
-				A8C27C5EC9887CF00CAE70B6 /* ObserveKit */,
 				55522BFEFD4679D6A01F6D0A /* ObserveUI */,
 			);
 			productName = ObserveWidgets;
@@ -152,10 +197,12 @@
 				F0002E348A2D4711576F44CC /* Sources */,
 				EDBF8BC994A4C0D58F04AF49 /* Resources */,
 				C794A8B1926AF9F5D7277D84 /* Frameworks */,
+				77368708EC00447F3FC44386 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E467C6FD7B733474528260E6 /* PBXTargetDependency */,
 			);
 			name = ObserveApp;
 			packageProductDependencies = (
@@ -172,10 +219,12 @@
 				D8E0CC4C74643FC3EB8D9974 /* Sources */,
 				79FF50D6C300BAD2956850EA /* Resources */,
 				0AD727FE83A43F6DFB83F56B /* Frameworks */,
+				A2CC2B10614AFB0970E29AE4 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				8C343A07EEA3EED583A2D5C9 /* PBXTargetDependency */,
 			);
 			name = ObserveMacApp;
 			packageProductDependencies = (
@@ -278,6 +327,19 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		8C343A07EEA3EED583A2D5C9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 14465E71EE050A188EC8E264 /* ObserveWidgets */;
+			targetProxy = F63C8B17D1E85E1BD6858C07 /* PBXContainerItemProxy */;
+		};
+		E467C6FD7B733474528260E6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 14465E71EE050A188EC8E264 /* ObserveWidgets */;
+			targetProxy = 661C3875F4BC40467A8C1910 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
 		19D0F91A83F4AA409D7BA7E4 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -310,6 +372,9 @@
 		414C2EDB40A77F41CCAFA79C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Widgets/ObserveWidgets.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Widgets/ObserveWidgetsMac.entitlements;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/WidgetsInfo.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -542,6 +607,9 @@
 		F272F9DFE8E0116F5BD15131 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Widgets/ObserveWidgets.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Widgets/ObserveWidgetsMac.entitlements;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/WidgetsInfo.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -622,10 +690,6 @@
 		55522BFEFD4679D6A01F6D0A /* ObserveUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ObserveUI;
-		};
-		A8C27C5EC9887CF00CAE70B6 /* ObserveKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = ObserveKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

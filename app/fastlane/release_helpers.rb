@@ -15,6 +15,20 @@ module ObserveFastlane
   # This is a floor, not a pin: newer SDKs are accepted automatically.
   MIN_IOS_SDK_VERSION = Gem::Version.new("26.0")
 
+  IOS_APP_TARGET = "ObserveApp"
+  MAC_APP_TARGET = "ObserveMacApp"
+  WIDGETS_TARGET = "ObserveWidgets"
+
+  IOS_APP_BUNDLE_ID = "games.cafecito.platform.observe"
+  IOS_WIDGETS_BUNDLE_ID = "games.cafecito.platform.observe.widgets"
+  IOS_BUNDLE_IDS = [IOS_APP_BUNDLE_ID, IOS_WIDGETS_BUNDLE_ID].freeze
+
+  MAC_APP_BUNDLE_ID = "games.cafecito.platform.observe.mac"
+  MAC_WIDGETS_BUNDLE_ID = "games.cafecito.platform.observe.mac.widgets"
+  MAC_BUNDLE_IDS = [MAC_APP_BUNDLE_ID, MAC_WIDGETS_BUNDLE_ID].freeze
+
+  APP_GROUP_BASE_ID = "group.games.cafecito.platform.observe"
+
   MARKETING_VERSION_PATTERN = /\A\d+(?:\.\d+){1,2}\z/.freeze
   BUILD_NUMBER_PATTERN = /\A[1-9]\d*\z/.freeze
   PEM_HEADER_PATTERN = /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/.freeze
@@ -163,6 +177,31 @@ module ObserveFastlane
     return from_match unless from_match.empty?
 
     "match AppStore #{bundle_id}"
+  end
+
+  # Resolves the `export_options[:provisioningProfiles]` map covering every
+  # bundle identifier in the iOS archive (host app + embedded extensions).
+  def resolve_provisioning_profiles(bundle_ids: IOS_BUNDLE_IDS, env: ENV)
+    bundle_ids.each_with_object({}) do |bundle_id, mapping|
+      mapping[bundle_id] = resolve_provisioning_profile(bundle_id: bundle_id, env: env)
+    end
+  end
+
+  # Returns the ordered list of Xcode targets and App Store provisioning
+  # profiles that must receive manual Release signing settings during `archive_ipa`.
+  def resolve_ios_signing_targets(env: ENV)
+    [
+      {
+        target: IOS_APP_TARGET,
+        bundle_id: IOS_APP_BUNDLE_ID,
+        profile_name: resolve_provisioning_profile(bundle_id: IOS_APP_BUNDLE_ID, env: env)
+      },
+      {
+        target: WIDGETS_TARGET,
+        bundle_id: IOS_WIDGETS_BUNDLE_ID,
+        profile_name: resolve_provisioning_profile(bundle_id: IOS_WIDGETS_BUNDLE_ID, env: env)
+      }
+    ]
   end
 
   # Builds the upload_to_testflight (pilot) options hash for internal-only

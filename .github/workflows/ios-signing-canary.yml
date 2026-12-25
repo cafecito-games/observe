@@ -365,7 +365,7 @@ jobs:
           runbook_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/runbooks/ios-signing.md"
 
           body="$(cat <<EOF
-          The scheduled iOS signing canary failed while verifying App Store signing (\`match_appstore readonly:true\`) and a signed Release archive (\`fastlane ios build readonly:true\`) for \`games.cafecito.platform.observe\`.
+          The scheduled iOS signing canary failed while verifying App Store signing (\`match_appstore readonly:true\`) and a signed Release archive (\`fastlane ios build readonly:true\`) for \`games.cafecito.platform.observe\` and \`games.cafecito.platform.observe.widgets\`.
 
           - **Workflow run:** ${run_url}
           - **Event:** \`${GITHUB_EVENT_NAME}\`
