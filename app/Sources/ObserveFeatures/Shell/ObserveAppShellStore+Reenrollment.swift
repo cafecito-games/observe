@@ -17,6 +17,7 @@ extension ObserveAppShellStore {
         let remainingProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = remainingProfiles
         updateCanCancelRootEnrollment()
+        onDidModifyProfiles?()
 
         guard wasActive || remainingProfiles.isEmpty else {
             return
@@ -123,6 +124,7 @@ extension ObserveAppShellStore {
         let remainingProfiles = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = remainingProfiles
         updateCanCancelRootEnrollment()
+        onDidModifyProfiles?()
 
         guard wasActive || remainingProfiles.isEmpty else {
             return

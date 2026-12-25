@@ -35,6 +35,19 @@ extension DashboardWidgetRendererRegistry {
         let subtitle: (Model) -> String
         let severity: (Model) -> ObserveSeverity
         let accessibility: (Model) -> String
+        let copyableValue: ((Model) -> String?)?
+
+        init(
+            subtitle: @escaping (Model) -> String,
+            severity: @escaping (Model) -> ObserveSeverity,
+            accessibility: @escaping (Model) -> String,
+            copyableValue: ((Model) -> String?)? = nil
+        ) {
+            self.subtitle = subtitle
+            self.severity = severity
+            self.accessibility = accessibility
+            self.copyableValue = copyableValue
+        }
     }
 
     private static func makeStatRegistration() -> DashboardWidgetRegistration {
@@ -51,7 +64,8 @@ extension DashboardWidgetRendererRegistry {
             projection: LoadedChromeProjection(
                 subtitle: \.subtitle,
                 severity: \.severity,
-                accessibility: \.accessibilitySummary
+                accessibility: \.accessibilitySummary,
+                copyableValue: \.formattedValue
             ),
             makeView: { context, outcome in
                 StatWidgetView(
@@ -77,7 +91,8 @@ extension DashboardWidgetRendererRegistry {
             projection: LoadedChromeProjection(
                 subtitle: \.subtitle,
                 severity: \.severity,
-                accessibility: \.accessibilitySummary
+                accessibility: \.accessibilitySummary,
+                copyableValue: { $0.meter.formattedValue }
             ),
             makeView: { context, outcome in
                 MeterWidgetView(

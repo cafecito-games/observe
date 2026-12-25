@@ -98,7 +98,7 @@ extension DashboardWidgetInspectorView {
             isHighlighted: isFocused(.compare),
             diagnostics: diagnostics(for: .compare, in: allDiagnostics)
         ) {
-            Picker(
+            let picker = Picker(
                 "Comparison",
                 selection: Binding(
                     get: { mode },
@@ -109,8 +109,12 @@ extension DashboardWidgetInspectorView {
                 Text("Previous window").tag(StatComparisonInspectorMode.previousWindow)
                 Text("Historical offset").tag(StatComparisonInspectorMode.historicalOffset)
             }
-            .pickerStyle(.segmented)
             .accessibilityLabel("Stat comparison mode")
+            #if os(macOS)
+                picker.pickerStyle(.menu).labelsHidden()
+            #else
+                picker.pickerStyle(.segmented)
+            #endif
         }
     }
 
@@ -216,6 +220,9 @@ extension DashboardWidgetInspectorView {
                 Text("Relative").tag(DashboardCompareDisplay.relative)
             }
             .pickerStyle(.segmented)
+            #if os(macOS)
+                .labelsHidden()
+            #endif
             .accessibilityLabel("Comparison change display")
         }
     }
@@ -230,7 +237,7 @@ extension DashboardWidgetInspectorView {
             isHighlighted: isFocused(.trendPolarity),
             diagnostics: diagnostics(for: .trendPolarity, in: allDiagnostics)
         ) {
-            Picker(
+            let picker = Picker(
                 "Favorable Direction",
                 selection: Binding(
                     get: { widget.trendPolarity },
@@ -241,8 +248,12 @@ extension DashboardWidgetInspectorView {
                 Text("Higher is better").tag(Optional(DashboardTrendPolarity.higherIsBetter))
                 Text("Lower is better").tag(Optional(DashboardTrendPolarity.lowerIsBetter))
             }
-            .pickerStyle(.segmented)
             .accessibilityLabel("Comparison favorable direction")
+            #if os(macOS)
+                picker.pickerStyle(.menu).labelsHidden()
+            #else
+                picker.pickerStyle(.segmented)
+            #endif
         }
     }
 

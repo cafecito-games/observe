@@ -43,16 +43,26 @@ public struct DashboardEditWorkspaceView: View {
 
             HStack(spacing: 0) {
                 centerSurface
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)
+                    .clipped()
 
                 Divider().overlay(ObserveColors.borderSubtle)
 
                 persistentInspectorColumn
                     .frame(width: 310)
                     .frame(maxHeight: .infinity)
+                    .clipped()
             }
         }
         .background(ObserveColors.backgroundPrimary)
+        #if os(macOS)
+            .navigationTitle(session.draft.title)
+            .navigationSubtitle(macEditSubtitle)
+            .toolbar {
+                macEditToolbar
+            }
+        #endif
         .onChange(of: session.draft) { _, _ in
             context.previewController.scheduleBoardCanvasSync(for: session)
             sceneController.announceValidationCountIfChanged(in: context)
@@ -60,7 +70,9 @@ public struct DashboardEditWorkspaceView: View {
         .onChange(of: session.selection) { _, newSelection in
             sceneController.announceSelection(newSelection, in: session)
         }
-        .background(editShellKeyboardShortcuts)
+        #if !os(macOS)
+            .background(editShellKeyboardShortcuts)
+        #endif
         .modifier(
             DashboardEditWorkspaceSheetsModifier(
                 sceneController: sceneController,
@@ -69,6 +81,99 @@ public struct DashboardEditWorkspaceView: View {
             )
         )
     }
+}
+
+extension DashboardEditWorkspaceView {
+    #if os(macOS)
+        private var macEditSubtitle: String {
+            guard session.isDirty else {
+                return "Editing · No changes"
+            }
+            let count = max(1, session.changedItemCount)
+            return count == 1 ? "Editing · 1 unsaved change" : "Editing · \(count) unsaved changes"
+        }
+
+        @ToolbarContentBuilder
+        private var macEditToolbar: some ToolbarContent {
+            ToolbarItem(placement: .principal) {
+                Picker(
+                    "Editor Surface",
+                    selection: Binding(
+                        get: { context.activeTab },
+                        set: { sceneController.selectTab($0) }
+                    )
+                ) {
+                    ForEach(DashboardEditTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 160)
+                .accessibilityLabel("Editor view mode")
+                .accessibilityIdentifier("dashboard-edit-tab-switcher")
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Discard…") {
+                    sceneController.requestDiscard()
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .disabled(commitController.phase.isBusy)
+                .help("Discard Changes… (⌥⌘⌫)")
+                .accessibilityIdentifier("dashboard-edit-discard")
+
+                Button("Save on This \(ObserveDeviceNoun.current)") {
+                    _ = commitController.saveLocal(
+                        uncommittedControlErrors: context.uncommittedControlErrors
+                    )
+                }
+                .buttonStyle(.bordered)
+                .disabled(!context.canCommitLocally || commitController.phase.isBusy)
+                .help("Save on This \(ObserveDeviceNoun.current) (⌘S)")
+                .accessibilityIdentifier("dashboard-edit-save-local")
+
+                if commitController.isPublishSupportedForCurrentSource {
+                    Button {
+                        Task {
+                            await commitController.beginPublish(
+                                uncommittedControlErrors: context.uncommittedControlErrors
+                            )
+                        }
+                    } label: {
+                        if commitController.phase == .runningDryRun {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Publish…")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(ObserveColors.accent)
+                    .disabled(!context.canCommitLocally || commitController.phase.isBusy)
+                    .help("Publish… (⇧⌘P)")
+                    .accessibilityIdentifier("dashboard-edit-publish")
+                } else {
+                    Menu {
+                        Text(DashboardLifecycleValidation.onCallPublishBlockedMessage)
+                        Button("Duplicate On call…", action: duplicateOnCallAction)
+                    } label: {
+                        Label("Publish…", systemImage: "lock")
+                    }
+                    .help(DashboardLifecycleValidation.onCallPublishBlockedMessage)
+                    .accessibilityIdentifier("dashboard-edit-publish-blocked")
+                }
+
+                Button("Done") {
+                    sceneController.requestDone()
+                }
+                .buttonStyle(.bordered)
+                .disabled(commitController.phase.isBusy)
+                .help("Done Editing (⌘⏎)")
+                .accessibilityIdentifier("dashboard-edit-done")
+            }
+        }
+    #endif
 
     @ViewBuilder
     private var centerSurface: some View {
@@ -122,9 +227,11 @@ public struct DashboardEditWorkspaceView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider().overlay(ObserveColors.borderSubtle)
+            #if !os(macOS)
+                Divider().overlay(ObserveColors.borderSubtle)
 
-            inspectorCommitFooter
+                inspectorCommitFooter
+            #endif
         }
         .background(ObserveColors.backgroundSecondary)
     }

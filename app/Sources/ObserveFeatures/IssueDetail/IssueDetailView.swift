@@ -49,20 +49,28 @@ public struct IssueDetailView: View {
     public var body: some View {
         contentBody
             .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("Issue")
+            .navigationTitle(macNavigationTitle)
+            #if os(macOS)
+                .navigationSubtitle("\(context.activeServer.displayName) · Issues")
+            #endif
             .observeNavigationTitleDisplayMode(.inline)
             .toolbar {
-                if let shareSummary = store.shareSummary {
-                    ToolbarItem(placement: .primaryAction) {
-                        ShareLink(item: shareSummary) {
-                            Image(systemName: "square.and.arrow.up")
-                                .foregroundStyle(ObserveColors.textSecondary)
+                #if os(macOS)
+                    macIssueDetailToolbar
+                #else
+                    if let shareSummary = store.shareSummary {
+                        ToolbarItem(placement: .primaryAction) {
+                            ShareLink(item: shareSummary) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .foregroundStyle(ObserveColors.textSecondary)
+                            }
+                            .accessibilityLabel("Share issue")
+                            .help("Share Issue")
                         }
-                        .accessibilityLabel("Share issue")
-                        .help("Share Issue")
                     }
-                }
+                #endif
             }
+            .focusedSceneValue(\.observeIssueCommandContext, makeIssueCommandContext())
             .overlay(alignment: .bottom) {
                 bannerOverlay
             }
@@ -165,6 +173,91 @@ public struct IssueDetailView: View {
             await store.refresh()
         }
     }
+}
+
+extension IssueDetailView {
+    private var macNavigationTitle: String {
+        #if os(macOS)
+            let headline = store.headerModel?.headline.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let headline, !headline.isEmpty {
+                return headline
+            }
+        #endif
+        return "Issue"
+    }
+
+    private func makeIssueCommandContext() -> ObserveIssueCommandContext? {
+        guard case .loaded(let detail) = store.state else {
+            return nil
+        }
+        let status = detail.issue.status
+        let canResolve = status != .resolved && !store.isMutatingStatus
+        let canIgnore = status != .ignored && !store.isMutatingStatus
+        let canFileGitHub = store.gitHubActionState == .canFile && !store.isMutatingStatus
+        let issueURL = context.activeServer.baseURL
+            .appendingPathComponent("issues")
+            .appendingPathComponent(detail.issue.groupID)
+            .absoluteString
+
+        return ObserveIssueCommandContext(
+            canResolve: canResolve,
+            canIgnore: canIgnore,
+            canFileGitHubIssue: canFileGitHub,
+            canCopyLink: true,
+            resolve: {
+                Task { await store.performStatusAction(.resolve) }
+            },
+            ignore: {
+                Task { await store.performStatusAction(.ignore) }
+            },
+            fileGitHubIssue: {
+                store.presentFileGitHubIssueSheet()
+            },
+            copyLink: {
+                SystemObservePasteboard.shared.writeString(issueURL)
+            }
+        )
+    }
+
+    #if os(macOS)
+        @ToolbarContentBuilder
+        private var macIssueDetailToolbar: some ToolbarContent {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if case .loaded(let detail) = store.state {
+                    Button {
+                        Task { await store.performStatusAction(.resolve) }
+                    } label: {
+                        Label("Resolve", systemImage: "checkmark.circle")
+                    }
+                    .disabled(detail.issue.status == .resolved || store.isMutatingStatus)
+                    .help("Resolve Issue (⌃⌘R)")
+
+                    Button {
+                        Task { await store.performStatusAction(.ignore) }
+                    } label: {
+                        Label("Ignore", systemImage: "eye.slash")
+                    }
+                    .disabled(detail.issue.status == .ignored || store.isMutatingStatus)
+                    .help("Ignore Issue (⌃⌘I)")
+
+                    Button {
+                        store.presentFileGitHubIssueSheet()
+                    } label: {
+                        Label("File GitHub Issue…", systemImage: "link.badge.plus")
+                    }
+                    .disabled(store.gitHubActionState != .canFile || store.isMutatingStatus)
+                    .help("File GitHub Issue…")
+                }
+
+                if let shareSummary = store.shareSummary {
+                    ShareLink(item: shareSummary) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .help("Share Issue")
+                }
+            }
+        }
+    #endif
 
     private var hasOverlayBanner: Bool {
         store.mutationErrorBanner != nil

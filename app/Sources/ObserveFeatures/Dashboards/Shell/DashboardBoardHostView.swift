@@ -55,6 +55,12 @@ public struct DashboardBoardHostView: View {
             }
         )
         .navigationTitle(navigationTitle(for: store))
+        #if os(macOS)
+            .navigationSubtitle(navigationSubtitle(for: store))
+            .toolbar {
+                macViewerToolbar(store: store, widthMode: widthMode)
+            }
+        #endif
         .observeNavigationTitleDisplayMode(.inline)
         .alert(
             "Unable to start Glance mode",
@@ -94,6 +100,28 @@ public struct DashboardBoardHostView: View {
                 Text(editSceneController.entryError ?? "")
             }
         )
+        .alert(
+            editLockConflictTitle(for: editSceneController.editLockConflict),
+            isPresented: Binding(
+                get: { editSceneController.editLockConflict != nil },
+                set: { presented in
+                    if !presented {
+                        editSceneController.clearEditLockConflict()
+                    }
+                }
+            ),
+            actions: {
+                Button("Show Window") {
+                    editSceneController.focusEditLockOwnerWindow()
+                }
+                Button("Cancel", role: .cancel) {
+                    editSceneController.clearEditLockConflict()
+                }
+            },
+            message: {
+                Text("A dashboard can only be edited in one window at a time.")
+            }
+        )
         .task {
             await context.dashboardSession.loadCatalogIfNeeded()
         }
@@ -101,6 +129,156 @@ public struct DashboardBoardHostView: View {
             store.syncFromCatalog(triggerExecutionIfChanged: true)
         }
     }
+}
+
+extension DashboardBoardHostView {
+    private func editLockConflictTitle(for conflict: ObserveEditLockConflict?) -> String {
+        guard let conflict else {
+            return "Board is being edited in another window"
+        }
+        return "“\(conflict.boardTitle)” is being edited in another window."
+    }
+
+    #if os(macOS)
+        private func navigationSubtitle(for store: DashboardStore) -> String {
+            let rangeLabel = resolvedRangeSubtitle(for: store)
+            return "\(context.activeServer.displayName) · \(rangeLabel)"
+        }
+
+        private func resolvedRangeSubtitle(for store: DashboardStore) -> String {
+            if let override = store.viewerState.rangeOverride {
+                return ObserveRangeSubtitleFormatter.subtitle(for: override)
+            }
+            if let resolved = store.plan?.resolvedRange {
+                return ObserveRangeSubtitleFormatter.subtitle(for: resolved)
+            }
+            if let document = store.activeDocument {
+                return ObserveRangeSubtitleFormatter.subtitle(forDocumentRange: document.range)
+            }
+            return ObserveRangeSubtitleFormatter.subtitle(for: context.timeRange)
+        }
+
+        @ToolbarContentBuilder
+        private func macViewerToolbar(
+            store: DashboardStore,
+            widthMode: DashboardLayoutWidthMode
+        ) -> some ToolbarContent {
+            ToolbarItemGroup(placement: .primaryAction) {
+                macTimeRangeMenu(store: store)
+                macRefreshButton(store: store)
+                macPauseLiveButton(store: store)
+            }
+
+            ToolbarSpacer(.fixed)
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let glanceAction = makeGlanceAction(for: store, widthMode: widthMode) {
+                    Button(action: glanceAction) {
+                        Label("Glance", systemImage: "display")
+                    }
+                    .help("Enter Glance (⌃⌘G)")
+                }
+
+                if let editAction = makeEditAction(for: store, widthMode: widthMode) {
+                    Button(action: editAction) {
+                        Label("Edit", systemImage: "pencil")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .buttonStyle(.bordered)
+                    .help("Edit Dashboard (⌘E)")
+                    .accessibilityIdentifier("dashboard-viewer-edit-button")
+                }
+            }
+
+            ObserveMacServerSwitcherToolbarContent(context: context)
+        }
+
+        private func macTimeRangeMenu(store: DashboardStore) -> some View {
+            let isOverridden = store.viewerState.rangeOverride != nil
+            let defaultRaw = store.activeDocument?.range.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let defaultShort = defaultRaw.isEmpty ? DashboardDocument.defaultRange : defaultRaw
+            let rangeText = resolvedRangeSubtitle(for: store)
+
+            return Menu {
+                ForEach(Array(TimeRange.standardPresets.enumerated()), id: \.element) { index, preset in
+                    Button {
+                        store.setRangeOverride(preset)
+                        context.setTimeRange(preset)
+                    } label: {
+                        let label = ObserveRangeSubtitleFormatter.subtitle(for: preset)
+                        if store.viewerState.rangeOverride == preset {
+                            Label(label, systemImage: "checkmark")
+                        } else {
+                            Text(label)
+                        }
+                    }
+                    .keyboardShortcut(
+                        KeyEquivalent(Character("\(index + 1)")),
+                        modifiers: [.command, .control]
+                    )
+                }
+
+                Divider()
+
+                Button {
+                    store.setRangeOverride(nil)
+                } label: {
+                    let title = "Board default (\(defaultShort))"
+                    if !isOverridden {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(title)
+                    }
+                }
+                .keyboardShortcut("0", modifiers: [.command, .control])
+            } label: {
+                Label(rangeText, systemImage: "clock")
+                    .labelStyle(.titleAndIcon)
+            }
+            .tint(isOverridden ? ObserveColors.accent : nil)
+            .help("Time Range (⌃⌘1–⌃⌘5)")
+        }
+
+        private func macRefreshButton(store: DashboardStore) -> some View {
+            let isRefreshing = store.isRefreshing || store.isDocumentRefreshing
+            return Button {
+                Task {
+                    if store.documentRefreshError != nil {
+                        await store.refreshCatalogAndSync()
+                    }
+                    await store.manualRefresh()
+                }
+            } label: {
+                ZStack {
+                    Image(systemName: "arrow.clockwise")
+                        .opacity(isRefreshing ? 0 : 1)
+                    if isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                .frame(width: 18, height: 18)
+            }
+            .help("Refresh (⌘R)")
+            .accessibilityLabel("Refresh dashboard")
+        }
+
+        private func macPauseLiveButton(store: DashboardStore) -> some View {
+            Button {
+                store.toggleLiveUpdatesPaused()
+            } label: {
+                Label(
+                    store.isLiveUpdatesPaused ? "Resume Live Updates" : "Pause Live Updates",
+                    systemImage: store.isLiveUpdatesPaused ? "play" : "pause"
+                )
+            }
+            .help(
+                store.isLiveUpdatesPaused
+                    ? "Resume Live Updates (⌥⌘R)"
+                    : "Pause Live Updates (⌥⌘R)"
+            )
+        }
+    #endif
 
     private func makeGlanceAction(
         for store: DashboardStore,

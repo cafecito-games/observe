@@ -19,7 +19,7 @@ extension DashboardEditSceneController {
             return
         }
         if isEditingDirty {
-            pendingExitDecision = .doneWithChanges(transition: .runLifecycleAction(.createNewBoard))
+            setNonCloseExitDecision(.doneWithChanges(transition: .runLifecycleAction(.createNewBoard)))
             return
         }
         activeModal = .createNewBoard
@@ -39,8 +39,10 @@ extension DashboardEditSceneController {
         }
         let isSameActiveBoard = activeContext?.activeCatalogID == entry.id
         if isEditingDirty, !(allowDuringActiveEditOfSameBoard && isSameActiveBoard) {
-            pendingExitDecision = .doneWithChanges(
-                transition: .runLifecycleAction(.duplicateBoard(entry.id))
+            setNonCloseExitDecision(
+                .doneWithChanges(
+                    transition: .runLifecycleAction(.duplicateBoard(entry.id))
+                )
             )
             return
         }
@@ -63,8 +65,10 @@ extension DashboardEditSceneController {
             return
         }
         if isEditingDirty {
-            pendingExitDecision = .doneWithChanges(
-                transition: .runLifecycleAction(.deleteBoard(entry.id))
+            setNonCloseExitDecision(
+                .doneWithChanges(
+                    transition: .runLifecycleAction(.deleteBoard(entry.id))
+                )
             )
             return
         }
@@ -97,8 +101,10 @@ extension DashboardEditSceneController {
             return
         }
         if isEditingDirty {
-            pendingExitDecision = .doneWithChanges(
-                transition: .runLifecycleAction(.resetOnCallOverride)
+            setNonCloseExitDecision(
+                .doneWithChanges(
+                    transition: .runLifecycleAction(.resetOnCallOverride)
+                )
             )
             return
         }
@@ -235,6 +241,8 @@ extension DashboardEditSceneController {
             }
         case .runLifecycleAction(let action):
             executeDeferredLifecycleAction(action, router: router)
+        case .closeWindow:
+            resolvePendingWindowCloseCompletion(.proceedClose)
         }
     }
 

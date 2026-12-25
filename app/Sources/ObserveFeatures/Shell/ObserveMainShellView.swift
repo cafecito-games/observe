@@ -5,24 +5,31 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
+#if os(macOS)
+    import AppKit
+#endif
+
 /// Adaptive five-tab app shell switching between a compact `TabView` (Dashboards, Issues, Logs,
-/// Metrics, Traces) on iPhone and a regular two-section `NavigationSplitView` sidebar (`DASHBOARDS`
-/// above `EXPLORE`) on iPad, with independent preserved `NavigationStack`s per destination.
+/// Metrics, Traces) on iPhone and a regular two-section `NavigationSplitView` sidebar on iPad and
+/// macOS, with independent preserved `NavigationStack`s per destination.
 @MainActor
 public struct ObserveMainShellView: View {
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.observeEffectiveScenePhase) private var scenePhase
 
     @Bindable private var shellStore: ObserveAppShellStore
     @Bindable private var pushCoordinator: PushNotificationCoordinator
     private let screenRegistry: ObserveShellScreenRegistry
+    private let macCoordinator: ObserveMacAppCoordinator?
 
     public init(
         shellStore: ObserveAppShellStore,
-        screenRegistry: ObserveShellScreenRegistry = .default
+        screenRegistry: ObserveShellScreenRegistry = .default,
+        macCoordinator: ObserveMacAppCoordinator? = nil
     ) {
         self.shellStore = shellStore
         self.pushCoordinator = shellStore.pushCoordinator
         self.screenRegistry = screenRegistry
+        self.macCoordinator = macCoordinator
     }
 
     public var body: some View {
@@ -31,7 +38,8 @@ public struct ObserveMainShellView: View {
                 ObserveAdaptiveShellContentView(
                     context: context,
                     router: context.router,
-                    screenRegistry: screenRegistry
+                    screenRegistry: screenRegistry,
+                    macCoordinator: macCoordinator
                 )
                 .id(shellStore.serverSessionToken)
             } else {
@@ -101,11 +109,31 @@ public struct ObserveMainShellView: View {
                     }
                 )
         )
+        #if os(macOS)
+            .sheet(
+                isPresented: Binding(
+                    get: { macCoordinator?.isPresentingKeyboardShortcuts == true },
+                    set: { presented in
+                        if !presented {
+                            macCoordinator?.isPresentingKeyboardShortcuts = false
+                        }
+                    }
+                )
+            ) {
+                ObserveKeyboardShortcutsSheet {
+                    macCoordinator?.isPresentingKeyboardShortcuts = false
+                }
+            }
+        #endif
         .task {
-            await shellStore.handleSceneDidBecomeActive()
+            // When coordinated by ObserveMacAppCoordinator, app-level NSApplication.didBecomeActive
+            // runs handleSceneDidBecomeActive once across all windows (§4.1.4).
+            if macCoordinator == nil {
+                await shellStore.handleSceneDidBecomeActive()
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase == .active else {
+            guard newPhase == .active, macCoordinator == nil else {
                 return
             }
             Task {
@@ -118,21 +146,26 @@ public struct ObserveMainShellView: View {
 @MainActor
 internal struct ObserveAdaptiveShellContentView: View {
     @Environment(\.observeHorizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.observeEffectiveScenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    #if os(macOS)
+        @Environment(\.openWindow) internal var openWindow
+    #endif
 
     let context: ObserveShellContext
     @Bindable var router: AppRouter
     let screenRegistry: ObserveShellScreenRegistry
+    let macCoordinator: ObserveMacAppCoordinator?
 
     @State private var lastLayoutMode: ObserveShellLayoutMode?
-    @State private var splitViewVisibility: NavigationSplitViewVisibility = .automatic
+    @State internal var splitViewVisibility: NavigationSplitViewVisibility = .automatic
+    @State internal var sidebarFilterFocusTrigger: Int = 0
 
     private var layoutMode: ObserveShellLayoutMode {
         ObserveShellLayoutMode.resolve(horizontalSizeClass: horizontalSizeClass)
     }
 
-    private var editSceneController: DashboardEditSceneController {
+    internal var editSceneController: DashboardEditSceneController {
         context.dashboardSession.editSceneController
     }
 
@@ -197,6 +230,9 @@ internal struct ObserveAdaptiveShellContentView: View {
                     splitViewVisibility: splitViewVisibility
                 )
             )
+            #if os(macOS)
+                .focusedSceneValue(\.observeWindowCommandTarget, makeWindowCommandTarget())
+            #endif
     }
 
     @ViewBuilder
@@ -258,12 +294,19 @@ internal struct ObserveAdaptiveShellContentView: View {
                 DashboardWidgetPaletteView(controller: editContext.canvasController)
                     .navigationTitle("Widgets")
                     .observeNavigationTitleDisplayMode(.inline)
+                    #if os(macOS)
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 320)
+                    #endif
             } else {
                 DashboardSidebarView(
                     context: context,
                     selection: splitViewSelection,
-                    sidebarVisibility: splitViewVisibility
+                    sidebarVisibility: splitViewVisibility,
+                    filterFocusTrigger: sidebarFilterFocusTrigger
                 )
+                #if os(macOS)
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 320)
+                #endif
             }
         } detail: {
             if let editContext = editSceneController.activeContext {
@@ -276,6 +319,12 @@ internal struct ObserveAdaptiveShellContentView: View {
                 regularDetailStack
             }
         }
+        #if os(macOS)
+            .frame(
+                minWidth: editSceneController.isEditing ? 1_120 : 900,
+                minHeight: editSceneController.isEditing ? 680 : 600
+            )
+        #endif
         .tint(ObserveColors.accent)
     }
 
@@ -307,9 +356,11 @@ internal struct ObserveAdaptiveShellContentView: View {
                 context: context,
                 screenRegistry: screenRegistry
             )
-            .toolbar {
-                serverSwitcherToolbarItem
-            }
+            #if !os(macOS)
+                .toolbar {
+                    serverSwitcherToolbarItem
+                }
+            #endif
             .navigationDestination(for: ObserveRegularDetailRoute.self) { route in
                 regularDetailDestination(for: route)
             }
@@ -318,71 +369,6 @@ internal struct ObserveAdaptiveShellContentView: View {
             if router.lastTransitionChangedTab {
                 transaction.disablesAnimations = true
             }
-        }
-    }
-
-    private func regularDetailDestination(for route: ObserveRegularDetailRoute) -> AnyView {
-        switch route {
-        case .dashboard(let dashboardRoute):
-            return dashboardsDestination(for: dashboardRoute)
-        case .issue(let issuesRoute):
-            return issuesDestination(for: issuesRoute)
-        case .log(let logsRoute):
-            return logsDestination(for: logsRoute)
-        case .metric(let metricsRoute):
-            return metricsDestination(for: metricsRoute)
-        case .trace(let tracesRoute):
-            return tracesDestination(for: tracesRoute)
-        }
-    }
-
-    @ViewBuilder
-    private func tabStack(for tab: ObserveTab) -> some View {
-        switch tab {
-        case .dashboards:
-            makeStack(
-                path: $router.dashboardsPath,
-                root: screenRegistry.makeDashboardsCatalogRoot(context)
-            ) { route in
-                dashboardsDestination(for: route)
-            }
-        case .issues:
-            makeStack(path: $router.issuesPath, root: screenRegistry.makeIssuesRoot(context)) { route in
-                issuesDestination(for: route)
-            }
-        case .logs:
-            makeStack(path: $router.logsPath, root: screenRegistry.makeLogsRoot(context)) { route in
-                logsDestination(for: route)
-            }
-        case .metrics:
-            makeStack(path: $router.metricsPath, root: screenRegistry.makeMetricsRoot(context)) { route in
-                metricsDestination(for: route)
-            }
-        case .traces:
-            makeStack(path: $router.tracesPath, root: screenRegistry.makeTracesRoot(context)) { route in
-                tracesDestination(for: route)
-            }
-        }
-    }
-
-    private func makeStack<Route: Hashable>(
-        path: Binding<[Route]>,
-        root: AnyView,
-        destination: @escaping (Route) -> AnyView
-    ) -> some View {
-        NavigationStack(path: path) {
-            root
-                .toolbar {
-                    serverSwitcherToolbarItem
-                }
-                .navigationDestination(for: Route.self, destination: destination)
-        }
-    }
-
-    @ToolbarContentBuilder
-    private var serverSwitcherToolbarItem: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            ObserveServerSwitcherView(shellStore: context.shellStore)
         }
     }
 }

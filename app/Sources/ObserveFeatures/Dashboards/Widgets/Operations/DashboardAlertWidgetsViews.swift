@@ -77,6 +77,13 @@ public struct DashboardAlertStatusWidgetView: View {
         )
     }
 
+    private var showsStackedRowLabel: Bool {
+        guard let contentWidth else {
+            return true
+        }
+        return DashboardAlertWidgetLayout.showsStackedRowLabel(contentWidth: contentWidth)
+    }
+
     @ViewBuilder
     private var countsGrid: some View {
         switch layoutMode {
@@ -191,7 +198,7 @@ public struct DashboardAlertStatusWidgetView: View {
     }
 
     private func stackedAlertCountRow(_ bucket: DashboardAlertStatusBucket) -> some View {
-        HStack(spacing: ObserveSpacing.sm) {
+        HStack(spacing: ObserveSpacing.xs) {
             Image(systemName: bucket.systemImage)
                 .font(ObserveTypography.captionSemibold)
                 .foregroundStyle(
@@ -200,14 +207,18 @@ public struct DashboardAlertStatusWidgetView: View {
                 .frame(minWidth: 14)
                 .accessibilityHidden(true)
 
-            Text(bucket.titleCaseLabel)
-                .font(ObserveTypography.body)
-                .foregroundStyle(
-                    bucket.accentSeverity == .neutral ? ObserveColors.textTertiary : bucket.accentSeverity.color
-                )
-                .fixedSize(horizontal: false, vertical: true)
+            if showsStackedRowLabel {
+                Text(bucket.titleCaseLabel)
+                    .font(ObserveTypography.body)
+                    .foregroundStyle(
+                        bucket.accentSeverity == .neutral ? ObserveColors.textTertiary : bucket.accentSeverity.color
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .allowsTightening(true)
+            }
 
-            Spacer(minLength: ObserveSpacing.sm)
+            Spacer(minLength: ObserveSpacing.xs)
 
             Text("\(bucket.count)")
                 .font(ObserveTypography.statValue)
@@ -235,6 +246,7 @@ public struct DashboardAlertStatusWidgetView: View {
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+        .help(bucket.tooltipLabel)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bucket.spokenLabel)
     }

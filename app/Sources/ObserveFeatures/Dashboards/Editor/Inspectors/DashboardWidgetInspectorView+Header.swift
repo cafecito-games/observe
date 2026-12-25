@@ -190,30 +190,33 @@ extension DashboardWidgetInspectorView {
             title: "Data Source",
             subtitle: "Mutually exclusive query, formula, or inline telemetry input."
         ) {
-            if supportedModes.count > 1 {
-                Picker(
-                    "Input Mode",
-                    selection: Binding(
-                        get: { inputMode },
-                        set: { requestInputModeSwitch(to: $0) }
-                    )
-                ) {
-                    ForEach(supportedModes, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityLabel("Widget data input mode")
-            }
-
+            if supportedModes.count > 1 { inputModePicker(inputMode: inputMode, supportedModes: supportedModes) }
             dataInputModeBody(
-                widget: widget,
-                descriptor: descriptor,
-                inputMode: inputMode,
-                referenceIndex: referenceIndex,
-                allDiagnostics: allDiagnostics
+                widget: widget, descriptor: descriptor, inputMode: inputMode,
+                referenceIndex: referenceIndex, allDiagnostics: allDiagnostics
             )
         }
+    }
+
+    @ViewBuilder
+    private func inputModePicker(
+        inputMode: DashboardWidgetInputMode,
+        supportedModes: [DashboardWidgetInputMode]
+    ) -> some View {
+        let binding = Binding(get: { inputMode }, set: { requestInputModeSwitch(to: $0) })
+        let picker = Picker("Input Mode", selection: binding) {
+            ForEach(supportedModes, id: \.self) { Text($0.displayName).tag($0) }
+        }
+        .accessibilityLabel("Widget data input mode")
+        #if os(macOS)
+            if supportedModes.count > 2 {
+                DashboardInspectorFieldRow(label: "Input Mode") { picker.pickerStyle(.menu).labelsHidden() }
+            } else {
+                picker.pickerStyle(.segmented).labelsHidden()
+            }
+        #else
+            picker.pickerStyle(.segmented)
+        #endif
     }
 
     @ViewBuilder

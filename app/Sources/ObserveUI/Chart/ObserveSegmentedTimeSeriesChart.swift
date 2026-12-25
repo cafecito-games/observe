@@ -28,8 +28,12 @@ public struct ObserveSegmentedTimeSeriesChart: View {
     public let legendStyle: ObserveChartLegendStyle
     public let accessibilityTitle: String
     public let chartHeight: CGFloat?
+    public let previewHoverDate: Date?
 
     @State private var selectedTimestamp: Date?
+    #if os(macOS)
+        @State private var hoveredTimestamp: Date?
+    #endif
 
     public init(
         series: [ObserveSegmentedChartSeries],
@@ -48,7 +52,8 @@ public struct ObserveSegmentedTimeSeriesChart: View {
         showAxes: Bool = true,
         legendStyle: ObserveChartLegendStyle? = nil,
         accessibilityTitle: String = "Time series",
-        height: CGFloat? = 160
+        height: CGFloat? = 160,
+        previewHoverDate: Date? = nil
     ) {
         self.series = series
         self.baselineSeries = baselineSeries
@@ -67,6 +72,7 @@ public struct ObserveSegmentedTimeSeriesChart: View {
         self.legendStyle = legendStyle ?? ((series.count > 1 || !baselineSeries.isEmpty) ? .compact : .hidden)
         self.accessibilityTitle = accessibilityTitle
         self.chartHeight = height
+        self.previewHoverDate = previewHoverDate
     }
 
     public var resolvedXDomain: ClosedRange<Date> {
@@ -149,6 +155,14 @@ public struct ObserveSegmentedTimeSeriesChart: View {
             maxTicks: ObserveChartTimeAxis.recommendedTickCount(for: duration)
         )
         let activeTooltip = selectedTimestamp.flatMap { tooltipSnapshot(at: $0) }
+        #if os(macOS)
+            let hoverTooltipData: ObserveChartHoverTooltipData? =
+                showAxes
+                ? (previewHoverDate ?? hoveredTimestamp)
+                    .flatMap { tooltipSnapshot(at: $0) }
+                    .map(Self.makeHoverTooltipData(from:))
+                : nil
+        #endif
 
         VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
             if let activeTooltip {
@@ -176,10 +190,19 @@ public struct ObserveSegmentedTimeSeriesChart: View {
                         .foregroundStyle(Color.observeTextTertiary.opacity(0.6))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
+                #if os(macOS)
+                    if let hoverTooltipData {
+                        RuleMark(x: .value("Hovered", hoverTooltipData.snappedDate))
+                            .foregroundStyle(Color.observeChartThresholdRule.opacity(0.60))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                    }
+                #endif
             }
             .chartXScale(domain: xDomain)
             .chartYScale(domain: yDomain)
-            .chartXSelection(value: $selectedTimestamp)
+            #if !os(macOS)
+                .chartXSelection(value: $selectedTimestamp)
+            #endif
             .chartLegend(.hidden)
             .chartXAxis(showAxes ? .visible : .hidden)
             .chartYAxis(showAxes ? .visible : .hidden)
@@ -210,6 +233,19 @@ public struct ObserveSegmentedTimeSeriesChart: View {
             .chartPlotStyle { plotArea in
                 plotArea.clipped()
             }
+            #if os(macOS)
+                .chartOverlay { proxy in
+                    if showAxes {
+                        ObserveChartHoverOverlay(
+                            proxy: proxy,
+                            tooltipData: hoverTooltipData,
+                            onHoverDateChanged: { date in
+                                hoveredTimestamp = date
+                            }
+                        )
+                    }
+                }
+            #endif
             .frame(height: chartHeight)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityTitle)

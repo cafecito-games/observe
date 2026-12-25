@@ -78,6 +78,12 @@ public enum DashboardAlertWidgetLayout: Sendable {
         _ = platform
         return contentWidth >= DashboardLayoutTokens.alertListRegularMinWidth ? .regular : .compact
     }
+
+    /// Reports whether stacked `alert_status` rows have room for their single-line title-case label
+    /// (`>= 96pt`) before dropping to icon + count only.
+    public static func showsStackedRowLabel(contentWidth: CGFloat) -> Bool {
+        contentWidth >= DashboardLayoutTokens.alertStatusStackedLabelMinWidth
+    }
 }
 
 /// Pure per-bucket display and accessibility model for `alert_status` tiles and stacked rows.

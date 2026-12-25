@@ -213,6 +213,43 @@ struct DashboardShellUITests {
         }
     }
 
+    @Test("DashboardWidgetCardShell stacks header badge above title on narrow cards without vertical title crush")
+    @MainActor
+    func narrowCardHeaderStacksBadgeAboveFullWidthTitle() {
+        #expect(DashboardLayoutTokens.cardHeaderTitleMinWidth == 96)
+
+        let badge = DashboardWidgetHeaderStatus(
+            label: "Critical",
+            systemImage: "exclamationmark.circle.fill",
+            severity: .critical
+        )
+        let wide = DashboardShellTestHost.measureCard(
+            CardShellProbe(
+                title: "p99 Tick Duration",
+                subtitle: "p99",
+                mode: .viewer,
+                width: 280,
+                valueText: "53ms",
+                headerStatus: badge
+            )
+        )
+        let narrow = DashboardShellTestHost.measureCard(
+            CardShellProbe(
+                title: "p99 Tick Duration",
+                subtitle: "p99",
+                mode: .viewer,
+                width: 158,
+                valueText: "53ms",
+                headerStatus: badge
+            )
+        )
+
+        // Stacked header adds only the badge line + title wrap height rather than crushing the title
+        // into one-character vertical lines (which exceeded 280pt tall).
+        #expect(narrow.size.height > wide.size.height)
+        #expect(narrow.size.height < wide.size.height + 80)
+    }
+
     private static var constrainedHeaderWrapWidth: CGFloat {
         #if os(macOS)
             // macOS cardTitle resolves to 13 pt (.body) vs 15 pt (.subheadline) on iOS.
@@ -224,8 +261,8 @@ struct DashboardShellUITests {
 }
 
 private struct CardShellProbe {
-    let title: String = "Checkout p99 API latency"
-    let subtitle: String? = "api.latency · p99"
+    var title: String = "Checkout p99 API latency"
+    var subtitle: String? = "api.latency · p99"
     let mode: DashboardPresentationMode
     let width: CGFloat
     let valueText: String

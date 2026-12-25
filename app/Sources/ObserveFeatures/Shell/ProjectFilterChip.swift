@@ -48,6 +48,18 @@ struct ProjectPickerMenu<LabelContent: View>: View {
             labelContent(project.map { label(for: $0) })
         }
         .observeChipMenuStyle()
+        #if os(macOS)
+            .focusedSceneValue(
+                \.observeProjectCommandContext,
+                ObserveProjectCommandContext(
+                    projects: projectIDs,
+                    selectedProject: project,
+                    selectProject: { @MainActor selected in
+                        onSelect(selected)
+                    }
+                )
+            )
+        #endif
         .task(id: retry) {
             failed = false
             do {

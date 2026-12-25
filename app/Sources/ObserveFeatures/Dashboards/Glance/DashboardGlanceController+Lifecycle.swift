@@ -8,11 +8,12 @@ import SwiftUI
 extension DashboardGlanceController {
     // MARK: - Scene, Width, Clock & Store Synchronization
 
-    /// Coordinates SwiftUI `scenePhase` transitions for Glance mode:
-    /// - Inactive / background: cancels dim timer, restores brightness once, suspends store work.
+    /// Coordinates normalized `@Environment(\.observeEffectiveScenePhase)` transitions for Glance:
+    /// - Inactive / background: cancels dim timer, restores brightness & display-sleep assertion
+    ///   once, suspends store work.
     /// - Active (returning from background while Glance stays presented): recaptures brightness,
-    ///   re-evaluates the dim decision, reapplies dimmed brightness/cadence if applicable, and
-    ///   resumes the store with one immediate refresh.
+    ///   re-acquires display-sleep assertion if enabled, re-evaluates dim decision, and resumes
+    ///   the store with one immediate refresh.
     public func handleScenePhaseChange(_ scenePhase: ScenePhase) {
         guard isPresented, let store = activeStore, phase != .exiting else {
             return
@@ -121,12 +122,14 @@ extension DashboardGlanceController {
     private func handleSceneDeactivated(store: DashboardStore) {
         if phase == .backgrounded {
             restoreBrightnessOnce()
+            endDisplaySleepAssertionOnce()
             store.setAppActive(false)
             return
         }
 
         cancelDimTimer()
         restoreBrightnessOnce()
+        endDisplaySleepAssertionOnce()
         capturedEntryBrightness = nil
         phase = .backgrounded
         store.setAppActive(false)
@@ -136,6 +139,7 @@ extension DashboardGlanceController {
         capturedEntryBrightness = brightnessController.currentBrightness()
         hasPendingBrightnessRestore = false
         teardownCoordinator.clearPendingBrightnessRestore()
+        beginDisplaySleepAssertionIfEnabled()
 
         let now = clock()
         let timeZone = timeZoneProvider()

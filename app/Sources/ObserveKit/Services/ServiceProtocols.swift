@@ -225,9 +225,20 @@ public protocol EnrollmentService: Sendable {
 public protocol PushRegistrationService: Sendable {
     func registerPushToken(
         _ token: String,
-        environment: PushEnvironment
+        environment: PushEnvironment,
+        platform: PushPlatform
     ) async throws -> DevicePushRegistrationStatus
     func clearPushToken() async throws -> DevicePushRegistrationStatus
+}
+
+extension PushRegistrationService {
+    /// Registers an APNs push token using the current build target's ``PushPlatform``.
+    public func registerPushToken(
+        _ token: String,
+        environment: PushEnvironment
+    ) async throws -> DevicePushRegistrationStatus {
+        try await registerPushToken(token, environment: environment, platform: .current)
+    }
 }
 
 /// Service interface for GitHub App OAuth connection status, repository discovery, and per-project

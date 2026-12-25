@@ -74,6 +74,7 @@ internal struct DashboardAlertListRowView: View {
                 .padding(.top, ObserveSpacing.xs)
                 .accessibilityHidden(true)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, ObserveSpacing.sm)
         .padding(.vertical, ObserveSpacing.sm)
         .frame(minHeight: DashboardLayoutTokens.minimumTouchTarget, alignment: .leading)

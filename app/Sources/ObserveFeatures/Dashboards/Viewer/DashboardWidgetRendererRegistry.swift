@@ -153,6 +153,8 @@ public struct DashboardWidgetCardChrome {
     public let headerStatus: DashboardWidgetHeaderStatus?
     public let accessibilityValue: String?
     public let accessibilityHint: String?
+    public let copyableValue: String?
+    public let menuActions: [DashboardWidgetCardMenuAction]
     public let onTap: (@MainActor () -> Void)?
 
     public init(
@@ -161,6 +163,8 @@ public struct DashboardWidgetCardChrome {
         headerStatus: DashboardWidgetHeaderStatus? = nil,
         accessibilityValue: String? = nil,
         accessibilityHint: String? = nil,
+        copyableValue: String? = nil,
+        menuActions: [DashboardWidgetCardMenuAction] = [],
         onTap: (@MainActor () -> Void)? = nil
     ) {
         self.subtitle = subtitle
@@ -168,6 +172,8 @@ public struct DashboardWidgetCardChrome {
         self.headerStatus = headerStatus
         self.accessibilityValue = accessibilityValue
         self.accessibilityHint = accessibilityHint
+        self.copyableValue = copyableValue
+        self.menuActions = menuActions
         self.onTap = onTap
     }
 }

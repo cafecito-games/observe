@@ -16,7 +16,7 @@ extension DashboardEditSceneController {
             finishExit(transition: .returnToViewer)
             return
         }
-        pendingExitDecision = .doneWithChanges(transition: .returnToViewer)
+        setNonCloseExitDecision(.doneWithChanges(transition: .returnToViewer))
     }
 
     /// Requests discarding unsaved changes. Exits immediately when clean; confirms when dirty.
@@ -26,19 +26,21 @@ extension DashboardEditSceneController {
             finishExit(transition: .returnToViewer)
             return
         }
-        pendingExitDecision = .discardConfirmation
+        setNonCloseExitDecision(.discardConfirmation)
     }
 
     /// Dismisses the dirty-exit or discard prompt and remains in edit mode.
     public func chooseKeepEditing() {
         pendingExitDecision = nil
+        resolvePendingWindowCloseCompletion(.cancelled)
     }
 
-    /// Resolves a dirty Done prompt by explicitly saving locally to this iPad first (never publishing),
+    /// Resolves a dirty Done prompt by explicitly saving locally to this device first (never publishing),
     /// exiting only if Save Local succeeds.
     public func chooseSaveLocalAndExit() {
         guard let context = activeContext else {
             pendingExitDecision = nil
+            resolvePendingWindowCloseCompletion(.proceedClose)
             return
         }
         let transition = pendingTransitionFromExitDecision()
@@ -49,6 +51,7 @@ extension DashboardEditSceneController {
                 uncommittedControlErrors: context.uncommittedControlErrors
             )
         else {
+            resolvePendingWindowCloseCompletion(.cancelled)
             return
         }
         finishExit(transition: transition)
@@ -59,6 +62,7 @@ extension DashboardEditSceneController {
     public func chooseDiscardAndExit() {
         guard let context = activeContext else {
             pendingExitDecision = nil
+            resolvePendingWindowCloseCompletion(.proceedClose)
             return
         }
         let transition = pendingTransitionFromExitDecision()
@@ -131,7 +135,10 @@ extension DashboardEditSceneController {
         isCompactWidthPaused = false
         lastAnnouncedBlockingIssueCount = 0
 
-        guard let context = activeContext else { return }
+        guard let context = activeContext else {
+            resolvePendingWindowCloseCompletion(.proceedClose)
+            return
+        }
         let initialCatalogID = context.initialCatalogID
         let targetCatalogID = context.activeCatalogID
         let preEditSnapshot = context.preEditSnapshot
@@ -141,6 +148,7 @@ extension DashboardEditSceneController {
         context.commitController.cancelAllWork()
         context.previewController.stop()
         activeContext = nil
+        onReleaseEditLock?()
 
         if restoreShellState, let router = boundRouter {
             restorePreEditNavigation(
@@ -151,6 +159,7 @@ extension DashboardEditSceneController {
             )
         }
         announce("Exited edit mode")
+        resolvePendingWindowCloseCompletion(.proceedClose)
     }
 
     /// Tears down both edit mode and any pending lifecycle deletes on server switch or disposal.

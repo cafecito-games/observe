@@ -36,6 +36,10 @@ public struct IssuesView: View {
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(ObserveTab.issues.title)
         #if os(macOS)
+            .navigationSubtitle(
+                "\(context.activeServer.displayName) · "
+                    + ObserveRangeSubtitleFormatter.subtitle(for: store.query.timeRange)
+            )
             // macOS places issue search in the unified toolbar (⌘F-focusable) instead of an inline header field.
             .observeSearchable(
                 text: Binding(
@@ -46,6 +50,9 @@ public struct IssuesView: View {
             )
             .onSubmit(of: .search) {
                 Task { await store.submitSearch() }
+            }
+            .toolbar {
+                macIssuesToolbar
             }
         #endif
         .overlay(alignment: .bottom) {
@@ -231,6 +238,70 @@ public struct IssuesView: View {
 }
 
 extension IssuesView {
+    #if os(macOS)
+        @ToolbarContentBuilder
+        private var macIssuesToolbar: some ToolbarContent {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    ForEach(TimeRange.standardPresets, id: \.self) { preset in
+                        Button {
+                            context.setTimeRange(preset)
+                            Task { await store.selectTimeRange(preset) }
+                        } label: {
+                            if store.query.timeRange == preset {
+                                Label(ObserveRangeSubtitleFormatter.subtitle(for: preset), systemImage: "checkmark")
+                            } else {
+                                Text(ObserveRangeSubtitleFormatter.subtitle(for: preset))
+                            }
+                        }
+                    }
+                } label: {
+                    Label(ObserveRangeSubtitleFormatter.subtitle(for: store.query.timeRange), systemImage: "clock")
+                        .labelStyle(.titleAndIcon)
+                }
+                .help("Time Range (⌃⌘1–⌃⌘5)")
+
+                Button {
+                    Task { await store.refresh() }
+                } label: {
+                    ZStack {
+                        Image(systemName: "arrow.clockwise")
+                            .opacity(store.isRefreshing ? 0 : 1)
+                        if store.isRefreshing {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                    .frame(width: 18, height: 18)
+                }
+                .help("Refresh (⌘R)")
+                .accessibilityLabel("Refresh issues")
+            }
+
+            ToolbarSpacer(.fixed)
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    ForEach(IssueStatus.allCases, id: \.self) { status in
+                        Button {
+                            Task { await store.selectStatus(status) }
+                        } label: {
+                            if store.query.status == status {
+                                Label(status.rawValue.capitalized, systemImage: "checkmark")
+                            } else {
+                                Text(status.rawValue.capitalized)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(store.query.status.rawValue.capitalized, systemImage: "line.3.horizontal.decrease.circle")
+                }
+                .help("Filter by Issue Status")
+            }
+
+            ObserveMacServerSwitcherToolbarContent(context: context)
+        }
+    #endif
+
     @ViewBuilder
     private func swipeButtons(for issue: IssueGroup) -> some View {
         ForEach(IssueStatusAction.availableActions(for: issue.status), id: \.self) { action in

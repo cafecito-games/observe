@@ -12,7 +12,7 @@ import SwiftUI
 @MainActor
 public struct DashboardGlanceView: View {
     @Environment(\.observeHorizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.observeEffectiveScenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let controller: DashboardGlanceController

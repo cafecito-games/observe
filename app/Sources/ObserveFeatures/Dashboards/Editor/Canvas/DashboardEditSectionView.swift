@@ -118,13 +118,18 @@ internal struct DashboardEditSectionView<WidgetPreview: View>: View {
                     .font(ObserveTypography.sectionHeader)
                     .tracking(ObserveTypography.sectionHeaderTracking)
                     .foregroundStyle(isSelected ? ObserveColors.accentText : ObserveColors.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text("· \(widgetCount) \(widgetCount == 1 ? "widget" : "widgets")")
                     .font(ObserveTypography.caption)
                     .foregroundStyle(ObserveColors.textMuted)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .frame(minHeight: DashboardLayoutTokens.minimumTouchTarget, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .layoutPriority(-1)
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -148,6 +153,8 @@ internal struct DashboardEditSectionView<WidgetPreview: View>: View {
                     .stroke(ObserveColors.borderDefault, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Default collapsed state for \(section.title)")
@@ -166,6 +173,8 @@ internal struct DashboardEditSectionView<WidgetPreview: View>: View {
                     .stroke(ObserveColors.borderDefault, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .buttonStyle(.plain)
     }
 
@@ -188,6 +197,8 @@ internal struct DashboardEditSectionView<WidgetPreview: View>: View {
                         .stroke(ObserveColors.borderDefault, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .disabled(!deleteAvailability.isEnabled)

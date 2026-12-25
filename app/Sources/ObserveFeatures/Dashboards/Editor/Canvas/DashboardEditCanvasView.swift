@@ -5,12 +5,16 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
+#if os(macOS)
+    import AppKit
+#endif
+
 /// Interactive iPad dashboard edit canvas rendering sections, 12-column rows, restrained-visual
 /// 44pt-hit-target resize dividers, line-only drop targets, row-height controls, atomic section
 /// creation/rename sheets, and hardware keyboard shortcuts.
 @MainActor
 public struct DashboardEditCanvasView<WidgetPreview: View>: View {
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.observeEffectiveScenePhase) private var scenePhase
 
     public let controller: DashboardCanvasEditController
     private let widgetPreview: (DashboardWidgetDraft) -> WidgetPreview
@@ -103,6 +107,15 @@ public struct DashboardEditCanvasView<WidgetPreview: View>: View {
         .onChange(of: scenePhase) { _, newPhase in
             controller.handleScenePhaseChange(newPhase)
         }
+        #if os(macOS)
+            .onChange(of: controller.activeDragPayload != nil) { _, isDragging in
+                if isDragging {
+                    NSCursor.closedHand.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+        #endif
         .task(id: controller.activeAutoScroll) {
             await runSpringLoadedAutoScroll(direction: controller.activeAutoScroll)
         }
@@ -208,45 +221,60 @@ extension View {
     /// Attaches hardware keyboard commands providing drag-free parity for canvas resizing,
     /// reordering, moving to a new row, duplicating, deleting, and changing row heights.
     @MainActor
+    @ViewBuilder
     public func dashboardCanvasKeyboardShortcuts(
         controller: DashboardCanvasEditController,
         onEscapePressed: (() -> Void)? = nil
     ) -> some View {
-        background(
-            Group {
-                Button("") { _ = controller.handleKeyboardCommand(.shrinkLeadingOrSelectedWidget) }
-                    .keyboardShortcut("[", modifiers: [.command])
-                Button("") { _ = controller.handleKeyboardCommand(.widenLeadingOrSelectedWidget) }
-                    .keyboardShortcut("]", modifiers: [.command])
-                Button("") { _ = controller.handleKeyboardCommand(.moveSelectedWidgetBefore) }
-                    .keyboardShortcut(.leftArrow, modifiers: [.option])
-                Button("") { _ = controller.handleKeyboardCommand(.moveSelectedWidgetAfter) }
-                    .keyboardShortcut(.rightArrow, modifiers: [.option])
-                Button("") { _ = controller.handleKeyboardCommand(.moveSelectedWidgetToNewRow) }
-                    .keyboardShortcut(.downArrow, modifiers: [.option, .shift])
-                Button("") { _ = controller.handleKeyboardCommand(.duplicateSelectedWidget) }
-                    .keyboardShortcut("d", modifiers: [.command])
-                Button("") { _ = controller.handleKeyboardCommand(.deleteSelectedEntity) }
-                    .keyboardShortcut(.delete, modifiers: [.command])
-                Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.compact)) }
-                    .keyboardShortcut("1", modifiers: [.command, .option])
-                Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.medium)) }
-                    .keyboardShortcut("2", modifiers: [.command, .option])
-                Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.tall)) }
-                    .keyboardShortcut("3", modifiers: [.command, .option])
-                Button("") {
-                    if let onEscapePressed {
-                        onEscapePressed()
-                    } else {
-                        controller.cancelActiveDrag()
-                        controller.cancelDividerResize()
-                    }
+        #if os(macOS)
+            // On macOS, Dashboard edit commands live in ObserveCommands (single source of truth)
+            // so only Escape stays local to the canvas without introducing shortcut collisions (§4.3.2).
+            self.onKeyPress(.escape) {
+                if let onEscapePressed {
+                    onEscapePressed()
+                } else {
+                    controller.cancelActiveDrag()
+                    controller.cancelDividerResize()
                 }
-                .keyboardShortcut(.escape, modifiers: [])
+                return .handled
             }
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-        )
+        #else
+            background(
+                Group {
+                    Button("") { _ = controller.handleKeyboardCommand(.shrinkLeadingOrSelectedWidget) }
+                        .keyboardShortcut("[", modifiers: [.command])
+                    Button("") { _ = controller.handleKeyboardCommand(.widenLeadingOrSelectedWidget) }
+                        .keyboardShortcut("]", modifiers: [.command])
+                    Button("") { _ = controller.handleKeyboardCommand(.moveSelectedWidgetBefore) }
+                        .keyboardShortcut(.leftArrow, modifiers: [.option])
+                    Button("") { _ = controller.handleKeyboardCommand(.moveSelectedWidgetAfter) }
+                        .keyboardShortcut(.rightArrow, modifiers: [.option])
+                    Button("") { _ = controller.handleKeyboardCommand(.moveSelectedWidgetToNewRow) }
+                        .keyboardShortcut(.downArrow, modifiers: [.option, .shift])
+                    Button("") { _ = controller.handleKeyboardCommand(.duplicateSelectedWidget) }
+                        .keyboardShortcut("d", modifiers: [.command])
+                    Button("") { _ = controller.handleKeyboardCommand(.deleteSelectedEntity) }
+                        .keyboardShortcut(.delete, modifiers: [.command])
+                    Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.compact)) }
+                        .keyboardShortcut("1", modifiers: [.command, .option])
+                    Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.medium)) }
+                        .keyboardShortcut("2", modifiers: [.command, .option])
+                    Button("") { _ = controller.handleKeyboardCommand(.setSelectedRowHeight(.tall)) }
+                        .keyboardShortcut("3", modifiers: [.command, .option])
+                    Button("") {
+                        if let onEscapePressed {
+                            onEscapePressed()
+                        } else {
+                            controller.cancelActiveDrag()
+                            controller.cancelDividerResize()
+                        }
+                    }
+                    .keyboardShortcut(.escape, modifiers: [])
+                }
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            )
+        #endif
     }
 }

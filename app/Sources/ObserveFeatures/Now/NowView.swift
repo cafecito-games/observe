@@ -9,7 +9,7 @@ import SwiftUI
 /// pending rules, today's resolved transitions, pull-to-refresh, and visibility/foreground-gated polling.
 @MainActor
 public struct NowView: View {
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.observeEffectiveScenePhase) private var scenePhase
 
     private let store: AlertsStore
     private let serverURL: URL?

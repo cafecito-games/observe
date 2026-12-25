@@ -44,6 +44,7 @@ internal struct DashboardVariablePickersBar: View {
         } label: {
             enabledPickerLabel(variable)
         }
+        .observeChipMenuStyle()
         .accessibilityLabel(variable.accessibilityLabel)
         .accessibilityValue(variable.accessibilityValue)
         .accessibilityHint(variable.accessibilityHint)

@@ -3,6 +3,7 @@
 
 import Foundation
 import ObserveKit
+import ObserveUI
 import SwiftUI
 
 /// Unified route wrapper backing the single stable `NavigationStack` inside the regular-width
@@ -64,6 +65,11 @@ extension AppRouter {
         guard newPath.allSatisfy({ $0.ownerTab == activeTab }) else {
             return
         }
+        if newPath.isEmpty && suppressImplicitEmptyPathReset {
+            suppressImplicitEmptyPathReset = false
+            return
+        }
+        suppressImplicitEmptyPathReset = false
         clearTabChangeAnimationFlag()
         switch activeTab {
         case .dashboards:
@@ -124,8 +130,42 @@ internal struct ObserveRegularDetailRootView: View {
     var body: some View {
         switch selectedTab {
         case .dashboards:
-            screenRegistry.makeDashboardViewer(selectedDashboardID, context)
-                .id(selectedDashboardID)
+            #if os(macOS)
+                let catalogStore = context.dashboardSession.catalogStore
+                if catalogStore.catalogState.isLoaded && catalogStore.entries.isEmpty {
+                    ObserveEmptyStateView(
+                        systemImage: "rectangle.grid.2x2",
+                        title: "No dashboards yet",
+                        subtitle:
+                            "Create a local board, or publish one with `observe dashboards apply`.",
+                        actionTitle: "New Local Dashboard",
+                        onAction: {
+                            context.dashboardSession.editSceneController.requestCreateNewBoard(
+                                widthMode: .regular,
+                                router: context.router
+                            )
+                        }
+                    )
+                    .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
+                    .navigationTitle("Dashboards")
+                    .navigationSubtitle(context.activeServer.displayName)
+                } else if catalogStore.catalogState.isLoaded, catalogStore.entry(for: selectedDashboardID) == nil {
+                    ObserveEmptyStateView(
+                        systemImage: "sidebar.left",
+                        title: "Select a dashboard",
+                        subtitle: "Choose a dashboard or Explore view from the sidebar."
+                    )
+                    .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
+                    .navigationTitle("Dashboards")
+                    .navigationSubtitle(context.activeServer.displayName)
+                } else {
+                    screenRegistry.makeDashboardViewer(selectedDashboardID, context)
+                        .id(selectedDashboardID)
+                }
+            #else
+                screenRegistry.makeDashboardViewer(selectedDashboardID, context)
+                    .id(selectedDashboardID)
+            #endif
         case .issues:
             screenRegistry.makeIssuesRoot(context)
         case .logs:

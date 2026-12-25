@@ -11,10 +11,13 @@ import SwiftUI
 public struct LogsView: View {
     private static let topAnchorID = "logs-live-top-anchor"
 
-    @Environment(\.scenePhase) private var scenePhase
-    @Bindable private var store: LogTailStore
-    private let context: ObserveShellContext
+    @Environment(\.observeEffectiveScenePhase) private var scenePhase
+    @Bindable internal var store: LogTailStore
+    internal let context: ObserveShellContext
     private let title: String
+    #if os(macOS)
+        @State internal var macSearchText: String
+    #endif
 
     public init(
         store: LogTailStore,
@@ -24,6 +27,9 @@ public struct LogsView: View {
         self.store = store
         self.context = context
         self.title = title
+        #if os(macOS)
+            self._macSearchText = State(initialValue: store.filter.queryText)
+        #endif
     }
 
     public var body: some View {
@@ -74,12 +80,44 @@ public struct LogsView: View {
         }
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(title)
+        #if os(macOS)
+            .navigationSubtitle(macNavigationSubtitle)
+            .observeSearchable(text: $macSearchText, prompt: "Search logs")
+            .onSubmit(of: .search) {
+                store.applyQueryText(macSearchText)
+            }
+            .onChange(of: macSearchText) { oldValue, newValue in
+                if !oldValue.isEmpty && newValue.isEmpty {
+                    store.applyQueryText("")
+                }
+            }
+            .onChange(of: store.filter.queryText) { _, updated in
+                if macSearchText != updated {
+                    macSearchText = updated
+                }
+            }
+        #endif
         .observeNavigationTitleDisplayMode(store.isScoped ? .inline : .large)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
                 timeRangeMenu
+                #if os(macOS)
+                    macLogsToolbarActions
+                #endif
             }
+            #if os(macOS)
+                ObserveMacServerSwitcherToolbarContent(context: context)
+            #endif
         }
+        .observeRefreshable {
+            store.reload()
+        }
+        .focusedSceneValue(
+            \.observeLiveUpdatesPause,
+            ObserveLiveUpdatesPauseAction(isPaused: store.isPaused) {
+                store.togglePause()
+            }
+        )
         .onAppear {
             store.handleScenePhaseChange(scenePhase)
             store.onAppear()
@@ -101,7 +139,9 @@ public struct LogsView: View {
             }
         }
     }
+}
 
+extension LogsView {
     private func headerSection(summary: LogVolumeSummary) -> some View {
         HStack(alignment: .center, spacing: ObserveSpacing.md) {
             Text(summary.summaryLine(timeRange: store.activeTimeRange))

@@ -39,8 +39,10 @@ extension DashboardWidgetRendererRegistry {
         projection: LoadedChromeProjection<Model>
     ) -> DashboardWidgetCardChrome {
         let descriptor: MetricWidgetChromeDescriptor
+        var copyableValue: String?
         switch outcome {
         case .loaded(let model):
+            copyableValue = projection.copyableValue?(model)
             descriptor = MetricWidgetChromeDescriptor(
                 subtitle: projection.subtitle(model),
                 severity: projection.severity(model),
@@ -73,6 +75,17 @@ extension DashboardWidgetRendererRegistry {
                 isPlaceholder: true
             )
         }
-        return MetricWidgetChromeFactory.make(context: context, descriptor: descriptor)
+        let base = MetricWidgetChromeFactory.make(context: context, descriptor: descriptor)
+        guard let copyableValue else { return base }
+        return DashboardWidgetCardChrome(
+            subtitle: base.subtitle,
+            severity: base.severity,
+            headerStatus: base.headerStatus,
+            accessibilityValue: base.accessibilityValue,
+            accessibilityHint: base.accessibilityHint,
+            copyableValue: copyableValue,
+            menuActions: base.menuActions,
+            onTap: base.onTap
+        )
     }
 }

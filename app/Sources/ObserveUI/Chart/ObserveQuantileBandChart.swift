@@ -18,6 +18,10 @@ public struct ObserveQuantileBandChart: View {
     public let accessibilityTitle: String
     public let chartHeight: CGFloat?
 
+    #if os(macOS)
+        @State private var hoveredTimestamp: Date?
+    #endif
+
     public init(
         series: [ObserveQuantileBandSeries],
         unit: ObserveChartUnit = .milliseconds,
@@ -89,6 +93,13 @@ public struct ObserveQuantileBandChart: View {
             maxTicks: ObserveChartTimeAxis.recommendedTickCount(for: duration)
         )
 
+        #if os(macOS)
+            let hoverTooltipData: ObserveChartHoverTooltipData? =
+                showAxes
+                ? hoveredTimestamp.flatMap { makeQuantileHoverTooltip(at: $0, in: xDomain) }
+                : nil
+        #endif
+
         VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
             Chart {
                 ForEach(Array(series.enumerated()), id: \.element.id) { index, item in
@@ -105,6 +116,14 @@ public struct ObserveQuantileBandChart: View {
                                 .foregroundStyle(Color.observeTextTertiary)
                         }
                 }
+
+                #if os(macOS)
+                    if let hoverTooltipData {
+                        RuleMark(x: .value("Hovered", hoverTooltipData.snappedDate))
+                            .foregroundStyle(Color.observeChartThresholdRule.opacity(0.60))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                    }
+                #endif
             }
             .chartXScale(domain: xDomain)
             .chartYScale(domain: yDomain)
@@ -138,6 +157,19 @@ public struct ObserveQuantileBandChart: View {
             .chartPlotStyle { plotArea in
                 plotArea.clipped()
             }
+            #if os(macOS)
+                .chartOverlay { proxy in
+                    if showAxes {
+                        ObserveChartHoverOverlay(
+                            proxy: proxy,
+                            tooltipData: hoverTooltipData,
+                            onHoverDateChanged: { date in
+                                hoveredTimestamp = date
+                            }
+                        )
+                    }
+                }
+            #endif
             .frame(height: chartHeight)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityTitle)
@@ -217,7 +249,9 @@ public struct ObserveQuantileBandChart: View {
             }
         }
     }
+}
 
+extension ObserveQuantileBandChart {
     private var legendView: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: ObserveSpacing.md) {
@@ -257,3 +291,79 @@ public struct ObserveQuantileBandChart: View {
         }
     }
 }
+
+#if os(macOS)
+    extension ObserveQuantileBandChart {
+        internal func makeQuantileHoverTooltip(
+            at targetDate: Date,
+            in xDomain: ClosedRange<Date>
+        ) -> ObserveChartHoverTooltipData? {
+            let allDates = series.flatMap(\.allDates)
+            guard
+                let snappedDate = allDates.min(by: {
+                    abs($0.timeIntervalSince(targetDate)) < abs($1.timeIntervalSince(targetDate))
+                })
+            else {
+                return nil
+            }
+            let rows = series.enumerated().flatMap { index, item in
+                quantileTooltipRows(for: item, index: index, snappedDate: snappedDate)
+            }
+            guard !rows.isEmpty else {
+                return nil
+            }
+            return ObserveChartHoverTooltipData(
+                snappedDate: snappedDate,
+                timestampText: ObserveChartTimeAxis.formatTick(snappedDate, in: xDomain),
+                rows: rows
+            )
+        }
+
+        private func quantileTooltipRows(
+            for item: ObserveQuantileBandSeries,
+            index: Int,
+            snappedDate: Date
+        ) -> [ObserveChartHoverTooltipRow] {
+            let color = item.color ?? ObserveColors.chartSeries(at: index)
+            var rows: [ObserveChartHoverTooltipRow] = []
+            for line in item.lines {
+                let points = line.segments.flatMap(\.points)
+                if let nearest = points.min(by: {
+                    abs($0.timestamp.timeIntervalSince(snappedDate))
+                        < abs($1.timestamp.timeIntervalSince(snappedDate))
+                }) {
+                    let name = series.count > 1 ? "\(item.name) \(line.label)" : line.label
+                    rows.append(
+                        ObserveChartHoverTooltipRow(
+                            id: "\(item.id)::\(line.id)",
+                            color: color,
+                            name: name,
+                            value: ObserveChartValueFormatter.formatValue(nearest.value, unit: unit)
+                        )
+                    )
+                }
+            }
+            let bandSamples = item.bandSegments.flatMap(\.samples)
+            if let sample = bandSamples.min(by: {
+                abs($0.timestamp.timeIntervalSince(snappedDate))
+                    < abs($1.timestamp.timeIntervalSince(snappedDate))
+            }) {
+                let lowText = ObserveChartValueFormatter.formatValue(sample.lower, unit: unit)
+                let highText = ObserveChartValueFormatter.formatValue(sample.upper, unit: unit)
+                let name =
+                    series.count > 1
+                    ? "\(item.name) \(item.lowerLabel)–\(item.upperLabel)"
+                    : "\(item.lowerLabel)–\(item.upperLabel)"
+                rows.append(
+                    ObserveChartHoverTooltipRow(
+                        id: "\(item.id)::band",
+                        color: color.opacity(0.45),
+                        name: name,
+                        value: "\(lowText) – \(highText)"
+                    )
+                )
+            }
+            return rows
+        }
+    }
+#endif

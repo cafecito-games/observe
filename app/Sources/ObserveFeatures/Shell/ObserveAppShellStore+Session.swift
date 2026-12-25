@@ -5,13 +5,22 @@ import Foundation
 import ObserveKit
 
 extension ObserveAppShellStore {
-    internal func resolveInitialLaunchState(launchNotification: AlertPushNotification?) {
+    internal func resolveInitialLaunchState(
+        launchNotification: AlertPushNotification?,
+        preferredServerID: String? = nil
+    ) {
         let snapshots = (try? profileStore.fetchSnapshots()) ?? []
         enrolledProfiles = snapshots
         updateCanCancelRootEnrollment()
 
         let matchedProfile = launchNotification.flatMap { matchingProfile(for: $0, in: snapshots) }
-        guard let selected = matchedProfile ?? snapshots.first(where: { $0.isActive }) ?? snapshots.last else {
+        let preferredProfile = preferredServerID.flatMap { targetID in
+            snapshots.first(where: { $0.id == targetID })
+        }
+        guard
+            let selected = matchedProfile ?? preferredProfile ?? snapshots.first(where: { $0.isActive })
+                ?? snapshots.last
+        else {
             resetToEnrollmentRoute(notice: nil, deferredNotification: launchNotification)
             return
         }
@@ -27,7 +36,7 @@ extension ObserveAppShellStore {
             return
         }
 
-        let resolvedSelected = ensureActiveLaunchProfile(selected)
+        let resolvedSelected = isWindowScoped ? selected : ensureActiveLaunchProfile(selected)
         let session = serviceSessionFactory.makeSession(for: resolvedSelected, credentials: credentials)
         dashboardSession?.dispose()
         activeServer = resolvedSelected

@@ -4,18 +4,22 @@
 import Foundation
 import ObserveKit
 
-/// Namespaced `UserDefaults` keys used by the Observe iOS app shell.
+/// Namespaced `UserDefaults` keys used by the Observe app shell.
 public enum ObserveShellPreferencesKeys: Sendable {
     public static let lastSelectedTab = "games.cafecito.platform.observe.shell.lastSelectedTab"
     public static let lastTimeRange = "games.cafecito.platform.observe.shell.lastTimeRange"
+    public static let keepDisplayAwakeDuringGlance =
+        "games.cafecito.platform.observe.shell.keepDisplayAwakeDuringGlance"
 }
 
-/// Persists non-secret shell preferences (last-used tab and global ``TimeRange``) in an injectable
-/// `UserDefaults` suite so state restores cleanly across launches and tests stay isolated.
+/// Persists non-secret shell preferences (last-used tab, global ``TimeRange``, and Glance display
+/// sleep preference) in an injectable `UserDefaults` suite so state restores cleanly across
+/// launches and tests stay isolated.
 @MainActor
 public final class ObserveShellPreferencesStore {
     public static let defaultTab: ObserveTab = .dashboards
     public static let defaultTimeRange: TimeRange = .last1Hour
+    public static let defaultKeepDisplayAwakeDuringGlance: Bool = true
     /// Legacy raw tab identifier persisted before the `Now` tab was folded into Dashboards.
     public static let legacyNowTabRawValue = "now"
 
@@ -69,6 +73,19 @@ public final class ObserveShellPreferencesStore {
             return
         }
         userDefaults.set(data, forKey: ObserveShellPreferencesKeys.lastTimeRange)
+    }
+
+    /// Loads whether Glance mode should hold an idle-display-sleep assertion on macOS (default `true`).
+    public func loadKeepDisplayAwakeDuringGlance() -> Bool {
+        if userDefaults.object(forKey: ObserveShellPreferencesKeys.keepDisplayAwakeDuringGlance) == nil {
+            return Self.defaultKeepDisplayAwakeDuringGlance
+        }
+        return userDefaults.bool(forKey: ObserveShellPreferencesKeys.keepDisplayAwakeDuringGlance)
+    }
+
+    /// Saves whether Glance mode should prevent display sleep on macOS.
+    public func saveKeepDisplayAwakeDuringGlance(_ keepAwake: Bool) {
+        userDefaults.set(keepAwake, forKey: ObserveShellPreferencesKeys.keepDisplayAwakeDuringGlance)
     }
 
     private static func isValid(_ timeRange: TimeRange) -> Bool {

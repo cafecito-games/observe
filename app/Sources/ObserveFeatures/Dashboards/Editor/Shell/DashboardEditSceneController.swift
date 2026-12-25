@@ -28,12 +28,26 @@ public final class DashboardEditSceneController {
     public internal(set) var isCompactWidthPaused: Bool = false
     /// Non-destructive entry failure surfaced when a selected board cannot open losslessly.
     public internal(set) var entryError: String?
+    /// Conflict surfaced when another macOS window is already editing this board (§4.1.4).
+    public internal(set) var editLockConflict: ObserveEditLockConflict?
     /// Restored Stage 3 sidebar visibility applied when exiting edit mode.
     public internal(set) var restoredSidebarVisibility: NavigationSplitViewVisibility?
     /// Most recent VoiceOver announcement emitted by this edit scene controller.
     public internal(set) var lastAccessibilityAnnouncement: String?
     /// Ordered history of VoiceOver announcements emitted in this controller's lifetime.
     public internal(set) var accessibilityAnnouncements: [String] = []
+
+    /// Optional multi-window edit-lock validator injected by ``ObserveMacAppCoordinator``.
+    @ObservationIgnored
+    public var editLockValidator: (@MainActor (DashboardCatalogID, String) -> ObserveEditLockConflict?)?
+    /// Optional edit-lock release hook invoked when exiting edit mode.
+    @ObservationIgnored
+    public var onReleaseEditLock: (@MainActor () -> Void)?
+    /// Optional window-focus callback invoked by the edit-lock conflict alert's `[Show Window]` button.
+    @ObservationIgnored
+    public var onFocusEditLockOwner: (@MainActor (UUID) -> Void)?
+    @ObservationIgnored
+    internal var pendingWindowCloseCompletion: (@MainActor (DashboardEditWindowCloseOutcome) -> Void)?
 
     @ObservationIgnored
     internal let services: ObserveServiceContainer
@@ -111,16 +125,22 @@ public final class DashboardEditSceneController {
         if let existing = activeContext {
             if existing.activeCatalogID == entry.id { return true }
             if existing.session.isDirty {
-                pendingExitDecision = .doneWithChanges(transition: .switchToEdit(entry.id))
+                setNonCloseExitDecision(.doneWithChanges(transition: .switchToEdit(entry.id)))
                 return false
             }
             teardownActiveSession(restoreShellState: false)
+        }
+
+        if let conflict = editLockValidator?(entry.id, entry.title) {
+            editLockConflict = conflict
+            return false
         }
 
         let session: DashboardEditSession
         do {
             session = try DashboardEditSession(catalogEntry: entry)
         } catch {
+            onReleaseEditLock?()
             entryError = error.localizedDescription
             return false
         }
@@ -142,6 +162,54 @@ public final class DashboardEditSceneController {
     /// Clears the transient edit-entry load error.
     public func clearEntryError() {
         entryError = nil
+    }
+
+    /// Clears any presented multi-window edit-lock conflict alert.
+    public func clearEditLockConflict() {
+        editLockConflict = nil
+    }
+
+    /// Brings the window currently holding the edit lock to the front and clears the alert.
+    public func focusEditLockOwnerWindow() {
+        guard let conflict = editLockConflict else {
+            return
+        }
+        editLockConflict = nil
+        onFocusEditLockOwner?(conflict.ownerWindowID)
+    }
+
+    /// Presents the window-modal dirty-draft decision sheet for `⌘W` / `⌘Q` on macOS (§4.1.4).
+    public func requestWindowCloseDecision(
+        completion: @escaping @MainActor (DashboardEditWindowCloseOutcome) -> Void
+    ) {
+        guard let context = activeContext, context.session.isDirty else {
+            resolvePendingWindowCloseCompletion(.proceedClose)
+            completion(.proceedClose)
+            return
+        }
+        if let previousCompletion = pendingWindowCloseCompletion {
+            pendingWindowCloseCompletion = { outcome in
+                previousCompletion(outcome)
+                completion(outcome)
+            }
+        } else {
+            pendingWindowCloseCompletion = completion
+        }
+        pendingExitDecision = .doneWithChanges(transition: .closeWindow)
+    }
+
+    /// Captures, clears, and invokes any pending window-close / quit continuation at most once.
+    internal func resolvePendingWindowCloseCompletion(_ outcome: DashboardEditWindowCloseOutcome) {
+        let closeCompletion = pendingWindowCloseCompletion
+        pendingWindowCloseCompletion = nil
+        closeCompletion?(outcome)
+    }
+
+    /// Presents a non-close exit decision while cancelling any superseded window-close continuation
+    /// so `.terminateLater` quit flows can never be stranded.
+    internal func setNonCloseExitDecision(_ decision: DashboardEditExitDecision) {
+        resolvePendingWindowCloseCompletion(.cancelled)
+        pendingExitDecision = decision
     }
 
     // MARK: - Board / YAML Tab Switching & Paste YAML

@@ -6,19 +6,55 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
+/// Controls where the dashboard title and action controls are rendered:
+/// - `.inline`: iOS/iPadOS full in-canvas header with title + controls cluster.
+/// - `.toolbar`: macOS unified window toolbar owns the title/subtitle and controls; the in-canvas
+///   header shows only provenance, metadata, paused pill, variable pickers, and inline error banner (§4.2.2).
+public enum DashboardHeaderChromeMode: Sendable, Hashable {
+    case inline
+    case toolbar
+
+    public static var platformDefault: DashboardHeaderChromeMode {
+        #if os(macOS)
+            return .toolbar
+        #else
+            return .inline
+        #endif
+    }
+}
+
 /// Read-only dashboard header displaying title, provenance badge, revision and refresh status,
 /// time range menu, template variable pickers, manual refresh, and regular-width Glance trigger.
-///
-/// Intentionally exposes no Edit or mutation controls in Stage 3.
 @MainActor
 internal struct DashboardHeaderView: View {
     let store: DashboardStore
     let document: DashboardDocument
     let widthMode: DashboardLayoutWidthMode
     let serverURL: URL?
+    let chromeMode: DashboardHeaderChromeMode
     let onEnterGlance: (() -> Void)?
     let onEnterEdit: (() -> Void)?
     let onReenroll: ((ObserveError) -> Void)?
+
+    init(
+        store: DashboardStore,
+        document: DashboardDocument,
+        widthMode: DashboardLayoutWidthMode,
+        serverURL: URL?,
+        chromeMode: DashboardHeaderChromeMode = .platformDefault,
+        onEnterGlance: (() -> Void)?,
+        onEnterEdit: (() -> Void)?,
+        onReenroll: ((ObserveError) -> Void)?
+    ) {
+        self.store = store
+        self.document = document
+        self.widthMode = widthMode
+        self.serverURL = serverURL
+        self.chromeMode = chromeMode
+        self.onEnterGlance = onEnterGlance
+        self.onEnterEdit = onEnterEdit
+        self.onReenroll = onReenroll
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { timelineContext in
@@ -32,7 +68,11 @@ internal struct DashboardHeaderView: View {
             )
 
             VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                titleAndActionsBlock(presentation: presentation)
+                if chromeMode == .toolbar {
+                    toolbarMetadataStrip(presentation: presentation)
+                } else {
+                    titleAndActionsBlock(presentation: presentation)
+                }
 
                 if !presentation.variables.isEmpty {
                     DashboardVariablePickersBar(
@@ -66,6 +106,51 @@ internal struct DashboardHeaderView: View {
         }
     }
 
+    private func toolbarMetadataStrip(presentation: DashboardHeaderPresentation) -> some View {
+        HStack(alignment: .center, spacing: ObserveSpacing.sm) {
+            DashboardSourceBadge(source: presentation.source)
+
+            if presentation.isStale {
+                HStack(spacing: ObserveSpacing.xs) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(ObserveTypography.captionSemibold)
+                        .foregroundStyle(ObserveColors.severityWarning)
+                    Text(presentation.metadataSummary)
+                        .font(.subheadline)
+                        .foregroundStyle(ObserveColors.severityWarning)
+                }
+                .help(presentation.staleHelpText ?? "Dashboard refresh is overdue.")
+            } else {
+                Text(presentation.metadataSummary)
+                    .font(.subheadline)
+                    .foregroundStyle(ObserveColors.textSecondary)
+            }
+
+            if presentation.isLiveUpdatesPaused {
+                HStack(spacing: ObserveSpacing.xs) {
+                    Image(systemName: "pause.circle")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Paused")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(ObserveColors.textSecondary)
+                .padding(.horizontal, ObserveSpacing.sm)
+                .padding(.vertical, 2)
+                .background(ObserveColors.surfaceControl)
+                .overlay(
+                    Capsule().stroke(ObserveColors.borderDefault, lineWidth: 1)
+                )
+                .clipShape(Capsule())
+                .accessibilityLabel("Live updates paused")
+            }
+
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension DashboardHeaderView {
     @ViewBuilder
     private func titleAndActionsBlock(presentation: DashboardHeaderPresentation) -> some View {
         if widthMode == .regular {
@@ -225,7 +310,9 @@ internal struct DashboardHeaderView: View {
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("r", modifiers: .command)
+        #if !os(macOS)
+            .keyboardShortcut("r", modifiers: .command)
+        #endif
         .accessibilityLabel("Refresh dashboard")
         .accessibilityValue(presentation.refreshAccessibilityValue)
         .accessibilityHint("Reloads all visible dashboard widgets")
@@ -271,7 +358,9 @@ internal struct DashboardHeaderView: View {
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("e", modifiers: .command)
+        #if !os(macOS)
+            .keyboardShortcut("e", modifiers: .command)
+        #endif
         .accessibilityLabel("Edit dashboard")
         .accessibilityHint("Opens dashboard edit mode")
         .accessibilityIdentifier("dashboard-viewer-edit-button")

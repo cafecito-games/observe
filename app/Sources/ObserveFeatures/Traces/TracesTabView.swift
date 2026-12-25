@@ -60,10 +60,48 @@ public struct TracesTabView: View {
         }
         .background(ObserveColors.backgroundPrimary.ignoresSafeArea())
         .navigationTitle(ObserveTab.traces.title)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                timeRangeMenu
+        #if os(macOS)
+            .navigationSubtitle(
+                "\(context.activeServer.displayName) · \(ObserveRangeSubtitleFormatter.subtitle(for: store.timeRange))"
+            )
+            .observeSearchable(text: searchBinding, prompt: "Search transaction names")
+            .onSubmit(of: .search) {
+                Task { await store.submitSearchNow() }
             }
+        #endif
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                timeRangeMenu
+                #if os(macOS)
+                    Button {
+                        Task { await store.refresh() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .help("Refresh (⌘R)")
+
+                    Button {
+                        isPresentingFilterSheet = true
+                    } label: {
+                        Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    .disabled(store.isUnsupportedServer)
+                    .help("Trace Filters")
+
+                    Button {
+                        isPresentingDirectLookupSheet = true
+                    } label: {
+                        Label("Lookup Trace by ID", systemImage: "number")
+                    }
+                    .help("Open Trace by ID")
+                #endif
+            }
+            #if os(macOS)
+                ObserveMacServerSwitcherToolbarContent(context: context)
+            #endif
+        }
+        .observeRefreshable {
+            await store.refresh()
         }
         .sheet(isPresented: $isPresentingFilterSheet) {
             TraceFilterEditorSheet(store: store, system: context.services.system)
@@ -218,7 +256,9 @@ public struct TracesTabView: View {
             }
         }
     }
+}
 
+extension TracesTabView {
     private var timeRangeMenu: some View {
         Menu {
             ForEach(TimeRange.standardPresets, id: \.self) { preset in

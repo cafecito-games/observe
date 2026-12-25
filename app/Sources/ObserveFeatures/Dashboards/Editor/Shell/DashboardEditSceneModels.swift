@@ -103,11 +103,18 @@ public struct DashboardPreEditShellSnapshot: Sendable, Equatable {
     }
 }
 
+/// Outcome reported to a macOS window-close or quit coordinator after a dirty-draft decision.
+public enum DashboardEditWindowCloseOutcome: Sendable, Equatable {
+    case proceedClose
+    case cancelled
+}
+
 /// Follow-up action to execute after a dirty edit session resolves its Done exit decision.
 public enum DashboardEditExitTransition: Sendable, Hashable {
     case returnToViewer
     case switchToEdit(DashboardCatalogID)
     case runLifecycleAction(DashboardPendingLifecycleAction)
+    case closeWindow
 }
 
 /// Explicit user decision required before discarding or leaving a dirty dashboard edit session.

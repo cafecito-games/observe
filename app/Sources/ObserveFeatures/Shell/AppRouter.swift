@@ -40,6 +40,12 @@ public final class AppRouter {
     /// push/pop transitions.
     internal private(set) var lastTransitionChangedTab: Bool = false
 
+    /// Set when a programmatic route push (such as push notification tap or cross-screen drill-in)
+    /// updated a non-empty detail path alongside a tab/sidebar selection change so macOS's native
+    /// `List(selection:)` cannot implicitly wipe `regularDetailPath` in the same layout cycle.
+    @ObservationIgnored
+    internal var suppressImplicitEmptyPathReset: Bool = false
+
     @ObservationIgnored
     private var onTabSelected: ((ObserveTab) -> Void)?
 
@@ -252,6 +258,8 @@ public final class AppRouter {
         mutatePath: () -> Void
     ) {
         let tabWillChange = selectedTab != targetTab
+        let boardWillChange = dashboardID != nil && selectedDashboardID != dashboardID
+        let selectionWillChange = tabWillChange || boardWillChange
         lastTransitionChangedTab = tabWillChange
         mutatePath()
         if let dashboardID, selectedDashboardID != dashboardID {
@@ -259,6 +267,13 @@ public final class AppRouter {
         }
         if tabWillChange {
             selectedTab = targetTab
+        }
+        if selectionWillChange && !regularDetailPath.isEmpty {
+            suppressImplicitEmptyPathReset = true
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                self?.suppressImplicitEmptyPathReset = false
+            }
         }
     }
 

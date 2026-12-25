@@ -29,20 +29,38 @@ public enum PushEnvironment: String, Sendable, Hashable, CaseIterable, Codable {
     }
 }
 
+/// Apple APNs client platform registered with Observe (`POST /v1/devices/push`).
+public enum PushPlatform: String, Sendable, Hashable, CaseIterable, Codable {
+    case ios
+    case macos
+
+    /// Platform matching the current compilation target (`macos` on macOS, `ios` on iOS/iPadOS).
+    public static var current: PushPlatform {
+        #if os(macOS)
+            return .macos
+        #else
+            return .ios
+        #endif
+    }
+}
+
 /// Server acknowledgement returned by `POST /v1/devices/push` and `DELETE /v1/devices/push`.
 public struct DevicePushRegistrationStatus: Sendable, Hashable {
     public let deviceID: String
     public let isRegistered: Bool
     public let environment: PushEnvironment?
+    public let platform: PushPlatform?
 
     public init(
         deviceID: String,
         isRegistered: Bool,
-        environment: PushEnvironment? = nil
+        environment: PushEnvironment? = nil,
+        platform: PushPlatform? = nil
     ) {
         self.deviceID = deviceID
         self.isRegistered = isRegistered
         self.environment = environment
+        self.platform = platform
     }
 }
 

@@ -20,6 +20,10 @@ public struct DashboardEditWidgetTileView<PreviewContent: View>: View {
     public let isGeometryEditable: Bool
     private let previewContent: (DashboardWidgetDraft) -> PreviewContent
 
+    #if os(macOS)
+        @State private var isHovered: Bool = false
+    #endif
+
     public init(
         controller: DashboardCanvasEditController,
         widget: DashboardWidgetDraft,
@@ -67,7 +71,7 @@ public struct DashboardEditWidgetTileView<PreviewContent: View>: View {
             tileHeader
             tileBody
         }
-        .padding(ObserveSpacing.md)
+        .padding(tilePadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ObserveColors.surfaceCard)
         .overlay(
@@ -83,6 +87,11 @@ public struct DashboardEditWidgetTileView<PreviewContent: View>: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.lg, style: .continuous))
         .contentShape(Rectangle())
+        #if os(macOS)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+        #endif
         .onTapGesture {
             try? controller.session.select(.widget(widget.id))
         }
@@ -125,21 +134,44 @@ public struct DashboardEditWidgetTileView<PreviewContent: View>: View {
 }
 
 extension DashboardEditWidgetTileView {
+    private var tilePadding: CGFloat {
+        #if os(macOS)
+            return ObserveSpacing.sm + 2
+        #else
+            return ObserveSpacing.md
+        #endif
+    }
+
+    private var showsHeaderControls: Bool {
+        #if os(macOS)
+            return isSelected || isHovered
+        #else
+            return true
+        #endif
+    }
+
     private var tileHeader: some View {
-        HStack(alignment: .center, spacing: ObserveSpacing.xs) {
+        HStack(alignment: .top, spacing: ObserveSpacing.xs) {
             VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
                 Text(displayTitle)
                     .font(ObserveTypography.cardTitle)
                     .foregroundStyle(ObserveColors.textPrimary)
                     .lineLimit(2)
+                    .allowsTightening(false)
                     .fixedSize(horizontal: false, vertical: true)
+                    #if os(macOS)
+                        .help(displayTitle)
+                    #endif
 
                 Text("\(effectiveSpan)/\(DashboardRowLayoutEngine.totalColumns) cols")
                     .font(ObserveTypography.codeCompact)
                     .foregroundStyle(ObserveColors.textMuted)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            .layoutPriority(1)
 
-            Spacer(minLength: ObserveSpacing.xs)
+            Spacer(minLength: ObserveSpacing.xxs)
 
             if readiness.needsConfiguration {
                 statusBadge(
@@ -155,24 +187,53 @@ extension DashboardEditWidgetTileView {
                 )
             }
 
-            dragGrip
-            duplicateButton
-            deleteButton
+            if showsHeaderControls {
+                HStack(spacing: headerControlSpacing) {
+                    dragGrip
+                    duplicateButton
+                    deleteButton
+                }
+            }
         }
     }
 
-    private var dragGrip: some View {
-        Image(systemName: "line.3.horizontal")
+    private var headerControlSpacing: CGFloat {
+        #if os(macOS)
+            return 2
+        #else
+            return ObserveSpacing.xs
+        #endif
+    }
+
+    private var headerControlSize: CGFloat {
+        #if os(macOS)
+            return 24
+        #else
+            return 30
+        #endif
+    }
+
+    private func headerControlIcon(systemName: String, color: Color) -> some View {
+        let icon = Image(systemName: systemName)
             .font(ObserveTypography.captionSemibold)
-            .foregroundStyle(ObserveColors.textSecondary)
-            .frame(width: 30, height: 30)
-            .background(ObserveColors.surfaceControl)
-            .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            .foregroundStyle(color)
+            .frame(width: headerControlSize, height: headerControlSize)
+            .contentShape(Rectangle())
+        #if os(macOS)
+            return icon
+        #else
+            return
+                icon
+                .background(ObserveColors.surfaceControl)
+                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+        #endif
+    }
+
+    private var dragGrip: some View {
+        headerControlIcon(systemName: "line.3.horizontal", color: ObserveColors.textSecondary)
             .draggable(DashboardEditDragPayload.widget(widget.id)) {
                 dragGhostView
-                    .onAppear {
-                        _ = controller.beginDrag(.widget(widget.id))
-                    }
+                    .onAppear { _ = controller.beginDrag(.widget(widget.id)) }
             }
             .accessibilityLabel("Drag \(displayTitle)")
     }
@@ -181,17 +242,17 @@ extension DashboardEditWidgetTileView {
         Button {
             _ = controller.duplicateWidget(id: widget.id)
         } label: {
-            Image(systemName: "plus.square.on.square")
-                .font(ObserveTypography.captionSemibold)
-                .foregroundStyle(
-                    duplicateAvailability.isEnabled
-                        ? ObserveColors.textSecondary : ObserveColors.textMuted
-                )
-                .frame(width: 30, height: 30)
-                .background(ObserveColors.surfaceControl)
-                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            headerControlIcon(
+                systemName: "plus.square.on.square",
+                color: duplicateAvailability.isEnabled ? ObserveColors.textSecondary : ObserveColors.textMuted
+            )
         }
-        .buttonStyle(.plain)
+        #if os(macOS)
+            .buttonStyle(.borderless)
+            .help("Duplicate \(displayTitle)")
+        #else
+            .buttonStyle(.plain)
+        #endif
         .disabled(!duplicateAvailability.isEnabled)
         .accessibilityLabel("Duplicate \(displayTitle)")
         .accessibilityHint(duplicateAvailability.disabledReason ?? "")
@@ -201,18 +262,17 @@ extension DashboardEditWidgetTileView {
         Button {
             _ = controller.deleteWidget(id: widget.id)
         } label: {
-            Image(systemName: "xmark")
-                .font(ObserveTypography.captionSemibold)
-                .foregroundStyle(
-                    deleteAvailability.isEnabled
-                        ? ObserveColors.severityCritical
-                        : ObserveColors.textMuted
-                )
-                .frame(width: 30, height: 30)
-                .background(ObserveColors.surfaceControl)
-                .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.sm, style: .continuous))
+            headerControlIcon(
+                systemName: "xmark",
+                color: deleteAvailability.isEnabled ? ObserveColors.severityCritical : ObserveColors.textMuted
+            )
         }
-        .buttonStyle(.plain)
+        #if os(macOS)
+            .buttonStyle(.borderless)
+            .help("Delete \(displayTitle)")
+        #else
+            .buttonStyle(.plain)
+        #endif
         .disabled(!deleteAvailability.isEnabled)
         .accessibilityLabel("Delete \(displayTitle)")
         .accessibilityHint(deleteAvailability.disabledReason ?? "")

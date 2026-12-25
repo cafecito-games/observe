@@ -67,19 +67,19 @@ public struct DashboardInspectorPanelView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: ObserveSpacing.md) {
-                if findingNavigator.hasFindings {
-                    serverFindingNavigationBar
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: ObserveSpacing.md) {
+                    if findingNavigator.hasFindings { serverFindingNavigationBar }
+                    if isShowingBoardTabs { boardTabPicker }
+                    selectedWidgetPreviewStrip
+                    inspectorBody
                 }
-                if isShowingBoardTabs {
-                    boardTabPicker
-                }
-                selectedWidgetPreviewStrip
-                inspectorBody
+                .frame(width: max(0, proxy.size.width - ObserveSpacing.md * 2), alignment: .leading)
+                .padding(ObserveSpacing.md)
             }
-            .padding(ObserveSpacing.md)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .background(ObserveColors.backgroundSecondary)
         .onAppear {
             syncBoardTabFromSelection()
@@ -110,11 +110,12 @@ public struct DashboardInspectorPanelView: View {
 
     private var boardTabPicker: some View {
         Picker("Inspector Section", selection: $boardTab) {
-            ForEach(DashboardBoardInspectorTab.allCases, id: \.self) { tab in
-                Text(tab.displayName).tag(tab)
-            }
+            ForEach(DashboardBoardInspectorTab.allCases, id: \.self) { Text($0.displayName).tag($0) }
         }
         .pickerStyle(.segmented)
+        #if os(macOS)
+            .labelsHidden().controlSize(.small)
+        #endif
         .accessibilityLabel("Board inspector section")
     }
 
