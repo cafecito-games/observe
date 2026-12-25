@@ -47,12 +47,14 @@ entitlements (App Groups and Keychain Access Groups).
 
 The macOS release workflow (`.github/workflows/mac-release.yml`) and the
 `mac-signing-canary` job in `.github/workflows/ios-signing-canary.yml` reuse
-the same protected `ios-release` GitHub environment and Boveda `/client/ios`
-secret layout as iOS (`vars.BOVEDA_URL`, `vars.BOVEDA_IDENTITY_ID`, and
-optional `vars.BOVEDA_PROJECT` defaulting to `uzirctl`). The App Store Connect
-Team API key authenticates both `fastlane match` and `xcrun notarytool`.
+the same protected `ios-release` GitHub environment and Boveda
+`cafecito/prod/signing/apple` secret layout as iOS (`vars.BOVEDA_URL`,
+`vars.BOVEDA_IDENTITY_ID`, optional `vars.BOVEDA_PROJECT` defaulting to
+`cafecito`, and optional `vars.BOVEDA_PATH` defaulting to `/signing/apple`).
+The App Store Connect Team API key authenticates both `fastlane match` and
+`xcrun notarytool`.
 
-| Environment secret (fallback) | Boveda `prod` `/client/ios` key | Used by | Required |
+| Environment secret (fallback) | Boveda `cafecito` `prod` `/signing/apple` key | Used by | Required |
 | --- | --- | --- | --- |
 | `APPSTORE_CONNECT_KEY_ID` | `appstore_connect_key_id` | `match`, `notarytool` | Yes |
 | `APPSTORE_CONNECT_ISSUER_ID` | `appstore_connect_issuer_id` | `match`, `notarytool` | Yes |
@@ -210,7 +212,7 @@ When the macOS canary fails:
    distribution provisioning profiles in `cafecito-games/ios-certificates` have
    expired or been invalidated.
 3. Confirm the App Store Connect API key and match deploy key in Boveda
-   (`/client/ios`) or GitHub Actions secrets are still valid.
+   (`cafecito/prod/signing/apple`) or GitHub Actions secrets are still valid.
 4. Confirm the `xcode-27` runner satisfies
    `ObserveFastlane::MIN_MACOS_SDK_VERSION` (see the available SDK inventory
    printed by `.github/scripts/select-xcode.sh`).

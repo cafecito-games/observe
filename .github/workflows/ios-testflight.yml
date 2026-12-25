@@ -168,9 +168,9 @@ jobs:
         with:
           url: ${{ vars.BOVEDA_URL }}
           identity-id: ${{ vars.BOVEDA_IDENTITY_ID }}
-          project: ${{ vars.BOVEDA_PROJECT || 'uzirctl' }}
+          project: ${{ vars.BOVEDA_PROJECT || 'cafecito' }}
           environment: ${{ vars.BOVEDA_ENV || 'prod' }}
-          path: ${{ vars.BOVEDA_PATH || '/client/ios' }}
+          path: ${{ vars.BOVEDA_PATH || '/signing/apple' }}
           recursive: "false"
           secrets: |
             appstore_connect_key_id

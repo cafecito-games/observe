@@ -4,7 +4,7 @@
 
 # Injects Apple signing, notarization, and App Store Connect credentials from
 # Boveda into a Fastlane command (iOS or macOS) using Cafecito's shared
-# /client/ios secret layout.
+# cafecito/prod/signing/apple secret layout.
 #
 # Credential resolution order:
 #   1. If dry_run:true/1/yes is passed, runs the command directly without
@@ -14,7 +14,7 @@
 #      notarize command), runs the command directly.
 #   3. Otherwise fetches only the required secrets from Boveda into a private
 #      mode-0700 temporary directory using `boveda secret get --out-file
-#      --mode 0600` (default project=uzirctl, env=prod, path=/client/ios;
+#      --mode 0600` (default project=cafecito, env=prod, path=/signing/apple;
 #      override via OBSERVE_BOVEDA_PROJECT, OBSERVE_BOVEDA_ENV,
 #      OBSERVE_BOVEDA_PATH, and optional OBSERVE_BOVEDA_PROFILE) and removes
 #      all temporary files on exit.
@@ -61,9 +61,9 @@ if ! command -v boveda >/dev/null 2>&1; then
     exit 1
 fi
 
-project_slug="${OBSERVE_BOVEDA_PROJECT:-${BOVEDA_PROJECT:-uzirctl}}"
+project_slug="${OBSERVE_BOVEDA_PROJECT:-${BOVEDA_PROJECT:-cafecito}}"
 environment_slug="${OBSERVE_BOVEDA_ENV:-${BOVEDA_ENV:-prod}}"
-secret_path="${OBSERVE_BOVEDA_PATH:-/client/ios}"
+secret_path="${OBSERVE_BOVEDA_PATH:-/signing/apple}"
 profile_name="${OBSERVE_BOVEDA_PROFILE:-}"
 
 boveda_base_args=()
