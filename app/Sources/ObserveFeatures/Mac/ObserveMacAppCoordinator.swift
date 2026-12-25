@@ -96,7 +96,10 @@ public final class ObserveMacAppCoordinator {
     @ObservationIgnored internal var openMainWindowAction: (@MainActor (ObserveWindowRoute?) -> Void)?
     @ObservationIgnored internal var openSettingsWindowAction: (@MainActor () -> Void)?
     @ObservationIgnored internal var pendingQuitWindowIDs: [UUID] = []
+    @ObservationIgnored internal var activeQuitPromptWindowID: UUID?
     @ObservationIgnored internal var isTerminationInProgress: Bool = false
+    /// Optional hook overriding `NSApp.reply(toApplicationShouldTerminate:)` for deterministic testing.
+    @ObservationIgnored public var terminationReplyHandler: (@MainActor (Bool) -> Void)?
     @ObservationIgnored internal var deferredNotificationForNewWindow: AlertPushNotification?
     @ObservationIgnored internal var deferredEnrollmentURLForNewWindow: URL?
     @ObservationIgnored internal var keyRecencyCounter: UInt64 = 0
@@ -311,15 +314,5 @@ public final class ObserveMacAppCoordinator {
             return preferred
         }
         return windows.values.compactMap(\.shellStore).first { $0.activeServer?.id == serverID }
-    }
-
-    internal func pruneDeallocatedWindows() {
-        let staleIDs = windows.compactMap { id, entry in
-            entry.shellStore == nil ? id : nil
-        }
-        for staleID in staleIDs {
-            releaseEditLocks(forWindowID: staleID)
-            windows.removeValue(forKey: staleID)
-        }
     }
 }

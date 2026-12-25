@@ -125,7 +125,7 @@ public final class DashboardEditSceneController {
         if let existing = activeContext {
             if existing.activeCatalogID == entry.id { return true }
             if existing.session.isDirty {
-                pendingExitDecision = .doneWithChanges(transition: .switchToEdit(entry.id))
+                setNonCloseExitDecision(.doneWithChanges(transition: .switchToEdit(entry.id)))
                 return false
             }
             teardownActiveSession(restoreShellState: false)
@@ -183,11 +183,33 @@ public final class DashboardEditSceneController {
         completion: @escaping @MainActor (DashboardEditWindowCloseOutcome) -> Void
     ) {
         guard let context = activeContext, context.session.isDirty else {
+            resolvePendingWindowCloseCompletion(.proceedClose)
             completion(.proceedClose)
             return
         }
-        pendingWindowCloseCompletion = completion
+        if let previousCompletion = pendingWindowCloseCompletion {
+            pendingWindowCloseCompletion = { outcome in
+                previousCompletion(outcome)
+                completion(outcome)
+            }
+        } else {
+            pendingWindowCloseCompletion = completion
+        }
         pendingExitDecision = .doneWithChanges(transition: .closeWindow)
+    }
+
+    /// Captures, clears, and invokes any pending window-close / quit continuation at most once.
+    internal func resolvePendingWindowCloseCompletion(_ outcome: DashboardEditWindowCloseOutcome) {
+        let closeCompletion = pendingWindowCloseCompletion
+        pendingWindowCloseCompletion = nil
+        closeCompletion?(outcome)
+    }
+
+    /// Presents a non-close exit decision while cancelling any superseded window-close continuation
+    /// so `.terminateLater` quit flows can never be stranded.
+    internal func setNonCloseExitDecision(_ decision: DashboardEditExitDecision) {
+        resolvePendingWindowCloseCompletion(.cancelled)
+        pendingExitDecision = decision
     }
 
     // MARK: - Board / YAML Tab Switching & Paste YAML
