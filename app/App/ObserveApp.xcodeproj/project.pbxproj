@@ -64,11 +64,11 @@
 /* Begin PBXFileReference section */
 		083C39EE376A1D7E313F0161 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		09054078B5F88B9DC91AF13E /* app */ = {isa = PBXFileReference; lastKnownFileType = folder; name = app; path = ..; sourceTree = SOURCE_ROOT; };
-		3DE0F07285A8359131F18D79 /* ObserveMacApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ObserveMacApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		51D674C453806A5486B541DB /* ObserveWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ObserveWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveMacApp.swift; sourceTree = "<group>"; };
 		AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveWidgetsBundle.swift; sourceTree = "<group>"; };
 		C63C7393ED53A6990557550A /* ObserveMacApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObserveMacApp.entitlements; sourceTree = "<group>"; };
+		CE77BFF1493C449BD35582E5 /* Observe.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Observe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D3349EB477F5B820A015A1D7 /* ObserveWidgetsMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObserveWidgetsMac.entitlements; sourceTree = "<group>"; };
 		D8FD2468CF68A2244F20CBC8 /* ObserveWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObserveWidgets.entitlements; sourceTree = "<group>"; };
 		E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ObserveApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -161,8 +161,8 @@
 		FD1E78DF57E0223F89345AD1 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				CE77BFF1493C449BD35582E5 /* Observe.app */,
 				E3CBAB36C71A7E3AA75C97D1 /* ObserveApp.app */,
-				3DE0F07285A8359131F18D79 /* ObserveMacApp.app */,
 				51D674C453806A5486B541DB /* ObserveWidgets.appex */,
 			);
 			name = Products;
@@ -231,7 +231,7 @@
 				2813F8537A5CDB9C85676A30 /* ObserveFeatures */,
 			);
 			productName = ObserveMacApp;
-			productReference = 3DE0F07285A8359131F18D79 /* ObserveMacApp.app */;
+			productReference = CE77BFF1493C449BD35582E5 /* Observe.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -514,6 +514,8 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.mac;
+				PRODUCT_MODULE_NAME = ObserveMacApp;
+				PRODUCT_NAME = Observe;
 				SDKROOT = macosx;
 			};
 			name = Debug;
@@ -600,6 +602,8 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.mac;
+				PRODUCT_MODULE_NAME = ObserveMacApp;
+				PRODUCT_NAME = Observe;
 				SDKROOT = macosx;
 			};
 			name = Release;

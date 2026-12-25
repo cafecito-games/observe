@@ -42,10 +42,13 @@ MAC_BUNDLE_ID = ObserveFastlane::MAC_APP_BUNDLE_ID
 MAC_WIDGETS_BUNDLE_ID = ObserveFastlane::MAC_WIDGETS_BUNDLE_ID
 MAC_BUNDLE_IDS = ObserveFastlane::MAC_BUNDLE_IDS
 MAC_SCHEME = "ObserveMacApp"
-MAC_APP_NAME = "ObserveMacApp"
+MAC_APP_NAME = ObserveFastlane::MAC_APP_NAME
 MAC_ARCHIVE_PATH = File.join(BUILD_OUTPUT_DIR, "ObserveMacApp.xcarchive")
 MAC_APP_PATH = File.join(BUILD_OUTPUT_DIR, "#{MAC_APP_NAME}.app")
 MAC_ZIP_PATH = File.join(BUILD_OUTPUT_DIR, "#{MAC_APP_NAME}.zip")
+MAC_DMG_PATH = File.join(BUILD_OUTPUT_DIR, "#{MAC_APP_NAME}.dmg")
+PACKAGE_MAC_DMG_SCRIPT = File.join(IOS_DIR, "scripts", "package-mac-dmg.py")
+PACKAGE_MAC_DMG_TEST_SCRIPT = File.join(IOS_DIR, "scripts", "test-package-mac-dmg.py")
 VERIFY_MAC_ARTIFACT_SCRIPT = File.join(IOS_DIR, "scripts", "verify-mac-artifact.sh")
 
 def setup_api_key
@@ -136,6 +139,63 @@ def create_mac_zip(app_path:, zip_path:)
   zip_path
 end
 
+def create_mac_dmg(app_path:, dmg_path:, sign_identity: nil)
+  UI.user_error!("macOS app bundle not found at #{app_path}") unless Dir.exist?(app_path)
+
+  cmd = ObserveFastlane.package_mac_dmg_command(
+    script_path: PACKAGE_MAC_DMG_SCRIPT,
+    app_path: app_path,
+    output_dmg: dmg_path,
+    volume_name: MAC_APP_NAME,
+    sign_identity: sign_identity
+  )
+  sh(*cmd)
+  dmg_path
+end
+
+def submit_notarytool_archive!(archive_path:, api_key_params:, timeout:)
+  ObserveFastlane.with_notarytool_credentials(api_key_params) do |creds|
+    submit_cmd = ObserveFastlane.notarytool_submit_command(
+      archive_path: archive_path,
+      key_path: creds[:key_path],
+      key_id: creds[:key_id],
+      issuer_id: creds[:issuer_id],
+      timeout: timeout
+    )
+    UI.message("Submitting #{archive_path} to Apple Notary service (timeout=#{timeout})...")
+    stdout, stderr, status = Open3.capture3(*submit_cmd)
+    UI.message(stderr) unless stderr.to_s.strip.empty?
+
+    result =
+      begin
+        ObserveFastlane.parse_notarytool_submit_result(stdout)
+      rescue ObserveFastlane::ConfigurationError
+        { id: "", status: "Unknown", message: stdout.to_s.strip }
+      end
+
+    if !status.success? || !ObserveFastlane.notarization_accepted?(result)
+      submission_id = result[:id].to_s.strip
+      unless submission_id.empty?
+        log_cmd = ObserveFastlane.notarytool_log_command(
+          submission_id: submission_id,
+          key_path: creds[:key_path],
+          key_id: creds[:key_id],
+          issuer_id: creds[:issuer_id]
+        )
+        log_out, log_err, _log_status = Open3.capture3(*log_cmd)
+        UI.error("Notarization log for submission #{submission_id}:\n#{log_out}") unless log_out.to_s.strip.empty?
+        UI.error(log_err) unless log_err.to_s.strip.empty?
+      end
+      UI.user_error!(
+        "Apple notarization failed for #{archive_path} (exit=#{status.exitstatus}, status=#{result[:status]}, id=#{submission_id}): #{result[:message]}"
+      )
+    end
+
+    UI.success("Apple notarization accepted for #{archive_path} (submission id=#{result[:id]})")
+    result
+  end
+end
+
 def verify_mac_codesign_signatures(app_path:)
   widgets_appex = File.join(app_path, "Contents", "PlugIns", "ObserveWidgets.appex")
   UI.user_error!("macOS app bundle not found at #{app_path}") unless Dir.exist?(app_path)
@@ -215,6 +275,7 @@ def archive_mac_app(version:, build_number:)
   FileUtils.mkdir_p(BUILD_OUTPUT_DIR)
   FileUtils.rm_rf(MAC_APP_PATH)
   FileUtils.rm_f(MAC_ZIP_PATH)
+  FileUtils.rm_f(MAC_DMG_PATH)
 
   begin
     signing_targets.each do |entry|
@@ -387,7 +448,7 @@ platform :mac do
     )
   end
 
-  desc "Build and Developer ID sign ObserveMacApp.app (plus embedded ObserveWidgets.appex) without notarizing"
+  desc "Build and Developer ID sign Observe.app (plus embedded ObserveWidgets.appex) without notarizing"
   lane :build do |options|
     setup_ci if ENV["CI"]
     preflight_macos_sdk
@@ -419,12 +480,27 @@ platform :mac do
     UI.user_error!(e.message)
   end
 
-  desc "Notarize, staple, validate, and re-zip ObserveMacApp.app (supports dry_run:true)"
+  desc "Package Observe.app into a drag-to-Applications .dmg (optionally signed)"
+  lane :package_dmg do |options|
+    app_path = File.expand_path(options[:app_path] || MAC_APP_PATH, IOS_DIR)
+    output_dmg = File.expand_path(options[:output_dmg] || MAC_DMG_PATH, IOS_DIR)
+    sign_identity = options[:sign_identity].to_s.strip
+    sign_identity = nil if sign_identity.empty?
+
+    create_mac_dmg(app_path: app_path, dmg_path: output_dmg, sign_identity: sign_identity)
+    UI.success("Packaged drag-to-Applications DMG at #{output_dmg}")
+  rescue ObserveFastlane::ConfigurationError => e
+    UI.user_error!(e.message)
+  end
+
+  desc "Notarize, staple, validate, and package Observe.app into .zip and signed/notarized .dmg (supports dry_run:true)"
   lane :notarize do |options|
     dry_run = parse_bool(options[:dry_run], default: false)
+    skip_dmg = parse_bool(options[:skip_dmg], default: false)
     app_path = File.expand_path(options[:app_path] || MAC_APP_PATH, IOS_DIR)
     zip_path = File.expand_path(options[:zip_path] || MAC_ZIP_PATH, IOS_DIR)
     output_zip = File.expand_path(options[:output_zip] || zip_path, IOS_DIR)
+    output_dmg = File.expand_path(options[:output_dmg] || MAC_DMG_PATH, IOS_DIR)
     timeout = ObserveFastlane.validate_notary_timeout!(options[:timeout] || "30m")
 
     if dry_run
@@ -440,7 +516,7 @@ platform :mac do
         UI.message("Notarization dry run: no App Store Connect credentials exported; validating command construction with placeholders")
       end
 
-      submit_cmd = ObserveFastlane.notarytool_submit_command(
+      submit_zip_cmd = ObserveFastlane.notarytool_submit_command(
         archive_path: zip_path,
         key_path: key_label,
         key_id: key_id,
@@ -453,13 +529,33 @@ platform :mac do
         key_id: key_id,
         issuer_id: issuer_id
       )
+      dmg_cmd = ObserveFastlane.package_mac_dmg_command(
+        script_path: PACKAGE_MAC_DMG_SCRIPT,
+        app_path: app_path,
+        output_dmg: output_dmg,
+        volume_name: MAC_APP_NAME,
+        sign_identity: ObserveFastlane::DEVELOPER_ID_SIGN_IDENTITY
+      )
+      submit_dmg_cmd = ObserveFastlane.notarytool_submit_command(
+        archive_path: output_dmg,
+        key_path: key_label,
+        key_id: key_id,
+        issuer_id: issuer_id,
+        timeout: timeout
+      )
 
       UI.message("Planned notarization commands (dry_run=true; Apple Notary service will not be contacted):")
-      UI.message("  1. #{Shellwords.join(submit_cmd)}")
+      UI.message("  1. #{Shellwords.join(submit_zip_cmd)}")
       UI.message("  2. (on failure) #{Shellwords.join(log_cmd)}")
       UI.message("  3. #{Shellwords.join(['xcrun', 'stapler', 'staple', '-v', app_path])}")
       UI.message("  4. #{Shellwords.join(['xcrun', 'stapler', 'validate', '-v', app_path])}")
       UI.message("  5. #{Shellwords.join(['ditto', '-c', '-k', '--norsrc', '--keepParent', app_path, output_zip])}")
+      unless skip_dmg
+        UI.message("  6. #{Shellwords.join(dmg_cmd)}")
+        UI.message("  7. #{Shellwords.join(submit_dmg_cmd)}")
+        UI.message("  8. #{Shellwords.join(['xcrun', 'stapler', 'staple', '-v', output_dmg])}")
+        UI.message("  9. #{Shellwords.join(['xcrun', 'stapler', 'validate', '-v', output_dmg])}")
+      end
       UI.success("macOS notarization dry run passed")
       next
     end
@@ -468,57 +564,38 @@ platform :mac do
     create_mac_zip(app_path: app_path, zip_path: zip_path) unless File.exist?(zip_path)
 
     api_key_params = resolve_notarytool_api_key_params
-    ObserveFastlane.with_notarytool_credentials(api_key_params) do |creds|
-      submit_cmd = ObserveFastlane.notarytool_submit_command(
-        archive_path: zip_path,
-        key_path: creds[:key_path],
-        key_id: creds[:key_id],
-        issuer_id: creds[:issuer_id],
-        timeout: timeout
-      )
-      UI.message("Submitting #{zip_path} to Apple Notary service (timeout=#{timeout})...")
-      stdout, stderr, status = Open3.capture3(*submit_cmd)
-      UI.message(stderr) unless stderr.to_s.strip.empty?
-
-      result =
-        begin
-          ObserveFastlane.parse_notarytool_submit_result(stdout)
-        rescue ObserveFastlane::ConfigurationError
-          { id: "", status: "Unknown", message: stdout.to_s.strip }
-        end
-
-      if !status.success? || !ObserveFastlane.notarization_accepted?(result)
-        submission_id = result[:id].to_s.strip
-        unless submission_id.empty?
-          log_cmd = ObserveFastlane.notarytool_log_command(
-            submission_id: submission_id,
-            key_path: creds[:key_path],
-            key_id: creds[:key_id],
-            issuer_id: creds[:issuer_id]
-          )
-          log_out, log_err, _log_status = Open3.capture3(*log_cmd)
-          UI.error("Notarization log for submission #{submission_id}:\n#{log_out}") unless log_out.to_s.strip.empty?
-          UI.error(log_err) unless log_err.to_s.strip.empty?
-        end
-        UI.user_error!(
-          "Apple notarization failed (exit=#{status.exitstatus}, status=#{result[:status]}, id=#{submission_id}): #{result[:message]}"
-        )
-      end
-
-      UI.success("Apple notarization accepted (submission id=#{result[:id]})")
-    end
+    submit_notarytool_archive!(archive_path: zip_path, api_key_params: api_key_params, timeout: timeout)
 
     sh("xcrun", "stapler", "staple", "-v", app_path)
     sh("xcrun", "stapler", "validate", "-v", app_path)
     create_mac_zip(app_path: app_path, zip_path: output_zip)
     UI.success("Stapled, validated, and packaged #{output_zip}")
+
+    unless skip_dmg
+      create_mac_dmg(
+        app_path: app_path,
+        dmg_path: output_dmg,
+        sign_identity: ObserveFastlane::DEVELOPER_ID_SIGN_IDENTITY
+      )
+      submit_notarytool_archive!(archive_path: output_dmg, api_key_params: api_key_params, timeout: timeout)
+      sh("xcrun", "stapler", "staple", "-v", output_dmg)
+      sh("xcrun", "stapler", "validate", "-v", output_dmg)
+      UI.success("Signed, notarized, stapled, and validated #{output_dmg}")
+    end
   rescue ObserveFastlane::ConfigurationError => e
     UI.user_error!(e.message)
   end
 
-  desc "Verify signed/notarized ObserveMacApp artifact via verify-mac-artifact.sh"
+  desc "Verify signed/notarized Observe artifact (.dmg, .zip, or .app) via verify-mac-artifact.sh"
   lane :verify_artifact do |options|
-    default_artifact = File.exist?(MAC_ZIP_PATH) ? MAC_ZIP_PATH : MAC_APP_PATH
+    default_artifact =
+      if File.exist?(MAC_DMG_PATH)
+        MAC_DMG_PATH
+      elsif File.exist?(MAC_ZIP_PATH)
+        MAC_ZIP_PATH
+      else
+        MAC_APP_PATH
+      end
     artifact = File.expand_path(options[:artifact] || default_artifact, IOS_DIR)
     require_notarized = parse_bool(options[:require_notarized], default: true)
     require_developer_id = parse_bool(options[:require_developer_id], default: false)
@@ -531,7 +608,7 @@ platform :mac do
     sh(*cmd)
   end
 
-  desc "Build, sign, notarize, staple, and verify ObserveMacApp (supports dry_run:true)"
+  desc "Build, sign, notarize, staple, package .dmg/.zip, and verify Observe (supports dry_run:true)"
   lane :release do |options|
     is_dry_run = parse_bool(options[:dry_run], default: false)
     if is_dry_run
@@ -546,7 +623,7 @@ platform :mac do
         env: ENV,
         latest_testflight_build: 0
       )
-      UI.message("Planned macOS release: ObserveMacApp v#{version} (#{build_number}) -> build -> notarize -> verify_artifact")
+      UI.message("Planned macOS release: Observe v#{version} (#{build_number}) -> build -> notarize (.zip + .dmg) -> verify_artifact")
       notarize(dry_run: true, timeout: options[:timeout] || "30m")
       next
     end
@@ -557,22 +634,24 @@ platform :mac do
       readonly: options[:readonly]
     )
     notarize(timeout: options[:timeout] || "30m")
-    verify_artifact(artifact: MAC_ZIP_PATH, require_notarized: true, smoke_launch: true)
+    verify_artifact(artifact: MAC_DMG_PATH, require_notarized: true, smoke_launch: true)
   rescue ObserveFastlane::ConfigurationError => e
     UI.user_error!(e.message)
   end
 
-  desc "Credential-free validation of macOS SDK floor, Mac project/entitlements, Fastlane tests, and notarization dry-run"
+  desc "Credential-free validation of macOS SDK floor, Mac project/entitlements, DMG packager tests, Fastlane tests, and notarization dry-run"
   lane :dry_run do
     preflight_macos_sdk
     version = ObserveFastlane.resolve_marketing_version(env: ENV, project_yml_path: PROJECT_YML_PATH)
     ObserveFastlane.validate_mac_project_config!(app_dir: APP_DIR)
     UI.user_error!("Missing executable verification script at #{VERIFY_MAC_ARTIFACT_SCRIPT}") unless File.executable?(VERIFY_MAC_ARTIFACT_SCRIPT)
+    UI.user_error!("Missing executable DMG packager script at #{PACKAGE_MAC_DMG_SCRIPT}") unless File.executable?(PACKAGE_MAC_DMG_SCRIPT)
 
     %w[Appfile Matchfile Fastfile release_helpers.rb release_helpers_test.rb].each do |filename|
       sh("ruby", "-c", File.join(__dir__, filename))
     end
     sh("ruby", File.join(__dir__, "release_helpers_test.rb"))
+    sh("python3", PACKAGE_MAC_DMG_TEST_SCRIPT)
 
     notarize(dry_run: true)
     UI.success("Fastlane macOS dry run passed for #{MAC_BUNDLE_IDS.join(', ')} (MARKETING_VERSION=#{version})")

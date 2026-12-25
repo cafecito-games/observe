@@ -23,6 +23,8 @@ module ObserveFastlane
 
   IOS_APP_TARGET = "ObserveApp"
   MAC_APP_TARGET = "ObserveMacApp"
+  MAC_APP_NAME = "Observe"
+  MAC_PRODUCT_MODULE_NAME = "ObserveMacApp"
   WIDGETS_TARGET = "ObserveWidgets"
 
   IOS_APP_BUNDLE_ID = "games.cafecito.platform.observe"
@@ -321,6 +323,37 @@ module ObserveFastlane
     value
   end
 
+  def package_mac_dmg_command(
+    script_path:,
+    app_path:,
+    output_dmg:,
+    volume_name: MAC_APP_NAME,
+    sign_identity: nil
+  )
+    {
+      script_path: script_path,
+      app_path: app_path,
+      output_dmg: output_dmg,
+      volume_name: volume_name
+    }.each do |field, value|
+      raise ConfigurationError, "missing required package_mac_dmg argument: #{field}" if value.to_s.strip.empty?
+    end
+
+    cmd = [
+      "python3",
+      script_path.to_s.strip,
+      "--app",
+      app_path.to_s.strip,
+      "--output",
+      output_dmg.to_s.strip,
+      "--volume-name",
+      volume_name.to_s.strip
+    ]
+    identity = sign_identity.to_s.strip
+    cmd.concat(["--sign-identity", identity]) unless identity.empty?
+    cmd
+  end
+
   def notarytool_submit_command(archive_path:, key_path:, key_id:, issuer_id:, timeout: "30m")
     validated_timeout = validate_notary_timeout!(timeout)
     {
@@ -451,6 +484,9 @@ module ObserveFastlane
     icon_path = File.join(app_dir, "Resources", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png")
     errors << "missing AppIcon PNG at #{icon_path}" unless File.exist?(icon_path)
 
+    dmg_background_path = File.join(app_dir, "Resources", "DMGBackground.png")
+    errors << "missing DMGBackground PNG at #{dmg_background_path}" unless File.exist?(dmg_background_path)
+
     spec = YAML.safe_load(File.read(project_yml_path)) || {}
     targets = spec["targets"] || {}
 
@@ -460,6 +496,21 @@ module ObserveFastlane
     if mac_app.nil?
       errors << "missing target #{MAC_APP_TARGET} in #{project_yml_path}"
     else
+      mac_product_name = mac_app["productName"].to_s
+      if mac_product_name != MAC_APP_NAME
+        errors << "#{MAC_APP_TARGET} productName is #{mac_product_name.inspect}, expected #{MAC_APP_NAME.inspect}"
+      end
+
+      mac_setting_product_name = mac_app.dig("settings", "base", "PRODUCT_NAME").to_s
+      if mac_setting_product_name != MAC_APP_NAME
+        errors << "#{MAC_APP_TARGET} PRODUCT_NAME is #{mac_setting_product_name.inspect}, expected #{MAC_APP_NAME.inspect}"
+      end
+
+      mac_module_name = mac_app.dig("settings", "base", "PRODUCT_MODULE_NAME").to_s
+      if mac_module_name != MAC_PRODUCT_MODULE_NAME
+        errors << "#{MAC_APP_TARGET} PRODUCT_MODULE_NAME is #{mac_module_name.inspect}, expected #{MAC_PRODUCT_MODULE_NAME.inspect}"
+      end
+
       mac_bundle_id = mac_app.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER").to_s
       if mac_bundle_id != MAC_APP_BUNDLE_ID
         errors << "#{MAC_APP_TARGET} PRODUCT_BUNDLE_IDENTIFIER is #{mac_bundle_id.inspect}, expected #{MAC_APP_BUNDLE_ID.inspect}"

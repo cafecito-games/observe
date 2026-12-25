@@ -237,6 +237,11 @@ tasks:
     cmds:
       - python3 .github/scripts/test-prepare-apple-signing-env.py
 
+  test:package-mac-dmg:
+    desc: Run unit tests for headless macOS DMG packaging helpers
+    cmds:
+      - python3 app/scripts/test-package-mac-dmg.py
+
   test:release-scripts:
     desc: Run disposable-remote fixture tests for module release scripts
     cmds:
@@ -315,6 +320,7 @@ tasks:
       - task: test:observekit-imports
       - task: test:select-xcode
       - task: test:apple-signing-env
+      - task: test:package-mac-dmg
       - task: test:release-scripts
       - task: vulncheck
       - task: test:race
@@ -1304,21 +1310,28 @@ tasks:
       - ./scripts/with-ios-secrets.sh fastlane mac match_developer_id readonly:true {{.CLI_ARGS}}
 
   app:mac:build:signed:
-    desc: Build and Developer ID sign ObserveMacApp.app (with embedded ObserveWidgets.appex) via Boveda
+    desc: Build and Developer ID sign Observe.app (with embedded ObserveWidgets.appex) via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane mac build {{.CLI_ARGS}}
 
+  app:mac:dmg:
+    desc: Package built Observe.app into a drag-to-Applications .dmg (optionally signed via sign_identity:...)
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - fastlane mac package_dmg {{.CLI_ARGS}}
+
   app:mac:notarize:
-    desc: Notarize, staple, validate, and re-zip ObserveMacApp.app via Apple notarytool and Boveda (supports dry_run:true)
+    desc: Notarize, staple, validate, and package Observe.app into .zip and signed/notarized .dmg via Apple notarytool and Boveda (supports dry_run:true)
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane mac notarize {{.CLI_ARGS}}
 
   app:mac:verify:
-    desc: Verify a built ObserveMacApp.app or .zip artifact (codesign, Hardened Runtime, entitlements, staple, Gatekeeper, smoke launch)
+    desc: Verify a built Observe.dmg, Observe.zip, or Observe.app artifact (codesign, Hardened Runtime, entitlements, staple, Gatekeeper, smoke launch)
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:

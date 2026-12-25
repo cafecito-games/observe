@@ -19,6 +19,11 @@ on:
         required: false
         default: false
         type: boolean
+      upload_to_release:
+        description: "Attach the verified Observe-<version>.dmg and Observe-<version>.zip to GitHub Release v<version>."
+        required: false
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       version:
@@ -38,6 +43,11 @@ on:
         required: false
         default: false
         type: boolean
+      upload_to_release:
+        description: "Attach the verified Observe-<version>.dmg and Observe-<version>.zip to GitHub Release v<version>."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -48,7 +58,7 @@ concurrency:
 
 jobs:
   build-and-notarize:
-    name: Build, sign, and notarize ObserveMacApp
+    name: Build, sign, and notarize Observe
     # Apple signing material lives in this protected environment. Repository
     # and private-only organization secrets are not exposed to this public repo.
     environment: ios-release
@@ -59,6 +69,7 @@ jobs:
       id-token: write
     outputs:
       artifact_name: ${{ steps.version.outputs.artifact_name }}
+      dmg_filename: ${{ steps.version.outputs.dmg_filename }}
       zip_filename: ${{ steps.version.outputs.zip_filename }}
       version: ${{ steps.version.outputs.version }}
       commit_sha: ${{ steps.version.outputs.commit_sha }}
@@ -87,13 +98,15 @@ jobs:
           if [[ "${INPUT_DRY_RUN}" == "true" ]]; then
             dry_run="true"
           fi
-          zip_filename="ObserveMacApp-${version}.zip"
+          dmg_filename="Observe-${version}.dmg"
+          zip_filename="Observe-${version}.zip"
           artifact_name="observe-mac-${version}-${commit_sha}"
 
           {
             echo "VERSION=${version}"
             echo "BUILD_NUMBER=${build_number}"
             echo "COMMIT_SHA=${commit_sha}"
+            echo "DMG_FILENAME=${dmg_filename}"
             echo "ZIP_FILENAME=${zip_filename}"
             echo "DRY_RUN=${dry_run}"
           } >> "${GITHUB_ENV}"
@@ -101,6 +114,7 @@ jobs:
             echo "version=${version}"
             echo "build_number=${build_number}"
             echo "commit_sha=${commit_sha}"
+            echo "dmg_filename=${dmg_filename}"
             echo "zip_filename=${zip_filename}"
             echo "artifact_name=${artifact_name}"
             echo "dry_run=${dry_run}"
@@ -230,7 +244,7 @@ jobs:
           DIRECT_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: python3 .github/scripts/prepare-apple-signing-env.py
 
-      - name: Build, Developer ID sign, notarize, and staple ObserveMacApp
+      - name: Build, Developer ID sign, notarize, and staple Observe (.dmg and .zip)
         if: steps.version.outputs.dry_run != 'true'
         working-directory: app
         env:
@@ -238,14 +252,18 @@ jobs:
         run: |
           set -euo pipefail
           fastlane mac build readonly:true
-          fastlane mac notarize output_zip:".build/fastlane/${ZIP_FILENAME}"
+          fastlane mac notarize \
+            output_zip:".build/fastlane/${ZIP_FILENAME}" \
+            output_dmg:".build/fastlane/${DMG_FILENAME}"
 
-      - name: Upload stapled ObserveMacApp artifact
+      - name: Upload stapled Observe artifacts
         if: success() && steps.version.outputs.dry_run != 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ steps.version.outputs.artifact_name }}
-          path: app/.build/fastlane/${{ steps.version.outputs.zip_filename }}
+          path: |
+            app/.build/fastlane/${{ steps.version.outputs.dmg_filename }}
+            app/.build/fastlane/${{ steps.version.outputs.zip_filename }}
           if-no-files-found: error
           retention-days: 90
 
@@ -264,7 +282,7 @@ jobs:
           rm -f "${RUNNER_TEMP}/asc_api_key.p8" "${RUNNER_TEMP}/match_deploy_key"
 
   verify-clean-machine:
-    name: Verify stapled artifact on clean machine
+    name: Verify stapled Observe DMG and zip on clean machine
     needs: [build-and-notarize]
     if: needs.build-and-notarize.outputs.dry_run != 'true'
     # Deliberately runs without the ios-release environment, secrets, or signing
@@ -283,17 +301,54 @@ jobs:
       - name: Select Xcode for macOS SDK floor
         run: .github/scripts/select-xcode.sh --sdk macosx --apply --github-env "$GITHUB_ENV"
 
-      - name: Download stapled ObserveMacApp artifact
+      - name: Download stapled Observe artifacts
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ${{ needs.build-and-notarize.outputs.artifact_name }}
           path: ${{ runner.temp }}/mac-artifact
 
-      - name: Verify codesign, staple, Gatekeeper, and clean-machine launch
+      - name: Verify DMG (codesign, staple, Gatekeeper, Applications symlink, and clean-machine launch)
+        env:
+          DMG_FILENAME: ${{ needs.build-and-notarize.outputs.dmg_filename }}
+        run: >-
+          ./app/scripts/verify-mac-artifact.sh
+          --artifact "${RUNNER_TEMP}/mac-artifact/${DMG_FILENAME}"
+          --require-notarized
+          --smoke-launch
+
+      - name: Verify zip archive (codesign, staple, and Gatekeeper)
         env:
           ZIP_FILENAME: ${{ needs.build-and-notarize.outputs.zip_filename }}
         run: >-
           ./app/scripts/verify-mac-artifact.sh
           --artifact "${RUNNER_TEMP}/mac-artifact/${ZIP_FILENAME}"
           --require-notarized
-          --smoke-launch
+
+  publish-release-assets:
+    name: Attach verified macOS artifacts to GitHub Release
+    needs: [build-and-notarize, verify-clean-machine]
+    if: needs.build-and-notarize.outputs.dry_run != 'true' && inputs.upload_to_release == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified Observe artifacts
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: ${{ needs.build-and-notarize.outputs.artifact_name }}
+          path: ${{ runner.temp }}/mac-artifact
+
+      - name: Upload Observe DMG and zip to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build-and-notarize.outputs.version }}
+          DMG_FILENAME: ${{ needs.build-and-notarize.outputs.dmg_filename }}
+          ZIP_FILENAME: ${{ needs.build-and-notarize.outputs.zip_filename }}
+        run: |
+          set -euo pipefail
+          gh release upload "v${VERSION}" \
+            "${RUNNER_TEMP}/mac-artifact/${DMG_FILENAME}" \
+            "${RUNNER_TEMP}/mac-artifact/${ZIP_FILENAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber

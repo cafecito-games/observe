@@ -323,7 +323,7 @@ jobs:
       - name: Verify Developer ID signatures and entitlements
         run: >-
           ./app/scripts/verify-mac-artifact.sh
-          --artifact app/.build/fastlane/ObserveMacApp.app
+          --artifact app/.build/fastlane/Observe.app
           --require-developer-id
           --allow-unnotarized
 
