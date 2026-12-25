@@ -1,0 +1,220 @@
+# macOS Developer ID Signing, Notarization, and Verification Runbook
+
+Copyright (c) 2026 Cafecito Games LLC  
+SPDX-License-Identifier: MIT
+
+This runbook covers Developer ID code signing, Apple notarization, stapling,
+clean-machine Gatekeeper verification, and signing canary triage for
+**Observe for macOS** (`games.cafecito.platform.observe.mac`) and its embedded
+WidgetKit extension (`games.cafecito.platform.observe.mac.widgets`).
+
+For iOS App Store signing and TestFlight distribution, see
+[`docs/runbooks/ios-signing.md`](ios-signing.md).
+
+## Distribution model
+
+Observe for macOS is distributed directly outside the Mac App Store as a
+**Developer ID-signed, Apple-notarized, and stapled** `.app` bundle packaged in
+a `.zip` archive (`ObserveMacApp-<version>.zip`).
+
+Out of scope for this pipeline: Mac App Store submission, Sparkle or any
+self-update mechanism, and Homebrew cask distribution.
+
+## Signing inventory
+
+| Item | Value |
+| --- | --- |
+| Bundle identifier (app) | `games.cafecito.platform.observe.mac` |
+| Bundle identifier (widgets) | `games.cafecito.platform.observe.mac.widgets` |
+| App Group (macOS) | `$(TeamIdentifierPrefix)group.games.cafecito.platform.observe` |
+| Keychain Access Group (macOS) | `$(AppIdentifierPrefix)games.cafecito.platform.observe.mac` |
+| Entitlements (app) | `app/App/Mac/ObserveMacApp.entitlements` (App Sandbox, outgoing network client, App Group, Keychain access group) |
+| Entitlements (widgets) | `app/App/Widgets/ObserveWidgetsMac.entitlements` (App Sandbox, App Group) |
+| Signing identity | `Developer ID Application` (Hardened Runtime + secure `--timestamp`) |
+| Xcode project | `app/App/ObserveApp.xcodeproj` generated from `app/App/project.yml` |
+| Scheme and targets | `ObserveMacApp` (embeds `ObserveWidgets` at `Contents/PlugIns/ObserveWidgets.appex`) |
+| Match repository | `git@github.com:cafecito-games/ios-certificates.git` |
+| Provisioning profiles | `match Direct games.cafecito.platform.observe.mac macos`, `match Direct games.cafecito.platform.observe.mac.widgets macos` |
+| Export method | `developer-id` (`signingStyle: manual`) |
+| Required macOS SDK | `ObserveFastlane::MIN_MACOS_SDK_VERSION` (`27.0+`, hosted `xcode-27`) |
+
+Both `ObserveMacApp` and `ObserveWidgets` enable Hardened Runtime
+(`ENABLE_HARDENED_RUNTIME = YES`) and App Sandbox. Direct distribution builds
+require Developer ID provisioning profiles because both targets use restricted
+entitlements (App Groups and Keychain Access Groups).
+
+## GitHub environment and secrets
+
+The macOS release workflow (`.github/workflows/mac-release.yml`) and the
+`mac-signing-canary` job in `.github/workflows/ios-signing-canary.yml` reuse
+the same protected `ios-release` GitHub environment and Infisical `/client/ios`
+secret layout as iOS. The App Store Connect Team API key authenticates both
+`fastlane match` and `xcrun notarytool`.
+
+| Environment secret | Infisical `prod` `/client/ios` key | Used by | Required |
+| --- | --- | --- | --- |
+| `APPSTORE_CONNECT_KEY_ID` | `appstore_connect_key_id` | `match`, `notarytool` | Yes |
+| `APPSTORE_CONNECT_ISSUER_ID` | `appstore_connect_issuer_id` | `match`, `notarytool` | Yes |
+| `APPSTORE_CONNECT_PRIVATE_KEY_BASE64` | `appstore_connect_private_key_base64` | `match`, `notarytool` | Yes |
+| `MATCH_PASSWORD` | `match_password` | `match` | Yes |
+| `MATCH_SSH_PRIVATE_KEY` | `match_ssh_private_key_base64` | `match` | Yes |
+| `APPLE_TEAM_ID` | `apple_team_id` | `xcodebuild` export | Optional |
+| `MATCH_KEYCHAIN_PASSWORD` | — | ephemeral CI keychain | Optional |
+
+In CI, private keys are materialized only as mode-`0600` files under
+`$RUNNER_TEMP` and deleted in an `always()` cleanup step. The clean-machine
+verification job (`verify-clean-machine`) deliberately runs **without** the
+`ios-release` environment or any Apple credentials.
+
+## First-time setup
+
+Before the first signed macOS build or notarization run, confirm all of the
+following:
+
+1. Apple Developer contains explicit macOS App IDs for
+   `games.cafecito.platform.observe.mac` (App Groups:
+   `group.games.cafecito.platform.observe`) and
+   `games.cafecito.platform.observe.mac.widgets` (App Groups:
+   `group.games.cafecito.platform.observe`).
+2. A valid **Developer ID Application** certificate exists in
+   `cafecito-games/ios-certificates` (encrypted via `fastlane match`), along
+   with Direct distribution provisioning profiles for both Mac bundle
+   identifiers.
+3. The protected `ios-release` GitHub environment contains the five required
+   secrets (or Infisical OIDC / Universal Auth variables).
+
+Provision or update Developer ID signing assets from a maintainer Mac with
+write access to `cafecito-games/ios-certificates`:
+
+```sh
+task app:mac:match:setup
+```
+
+## Local validation, signing, notarization, and verification
+
+Credential-free preflight (validates macOS SDK floor, `project.yml` +
+entitlements alignment, Ruby syntax, helper unit tests, and notarization
+command construction without contacting Apple):
+
+```sh
+task app:fastlane:test
+task app:mac:fastlane:dry-run
+```
+
+Standalone notarization dry-run (prints planned `xcrun notarytool`, `stapler`,
+and `ditto` commands without contacting Apple):
+
+```sh
+task app:mac:notarize -- dry_run:true
+```
+
+Read-only Developer ID signing sync from a configured maintainer Mac:
+
+```sh
+task app:mac:match:readonly
+```
+
+Build and Developer ID sign `ObserveMacApp.app` + embedded
+`ObserveWidgets.appex` (verifies `codesign --verify --deep --strict` on both
+and packages `app/.build/fastlane/ObserveMacApp.zip`):
+
+```sh
+VERSION=0.7.1 task app:mac:build:signed
+```
+
+Submit to Apple Notary service (`xcrun notarytool submit --wait`), staple the
+ticket onto `ObserveMacApp.app`, validate the staple, and re-zip the stapled
+bundle:
+
+```sh
+task app:mac:notarize
+```
+
+Verify a built `.zip` or `.app` artifact (unpacks into a clean temp dir, checks
+bundle IDs, `codesign --verify --deep --strict`, Hardened Runtime, Developer ID
+authority, secure timestamp, entitlements, `xcrun stapler validate`,
+`spctl --assess --type execute -vv`, and clean-machine launch smoke test):
+
+```sh
+task app:mac:verify -- --artifact .build/fastlane/ObserveMacApp.zip --require-notarized --smoke-launch
+```
+
+For local ad-hoc or non-notarized builds (verifies `codesign`, Hardened
+Runtime, entitlements, and smoke launch without requiring Apple notarization):
+
+```sh
+task app:mac:verify -- --artifact /path/to/ObserveMacApp.app --allow-unnotarized --smoke-launch
+```
+
+## GitHub Actions release and clean-machine verification
+
+`.github/workflows/mac-release.yml` runs on `xcode-27` via `workflow_dispatch`
+or `workflow_call`:
+
+1. **`build-and-notarize`** (`environment: ios-release`): selects Xcode via
+   `.github/scripts/select-xcode.sh --sdk macosx`, runs helper tests and
+   `fastlane mac dry_run`, syncs Developer ID assets read-only, builds and
+   signs `ObserveMacApp.app` + `ObserveWidgets.appex`, submits to Apple
+   `notarytool --wait`, staples and validates the ticket, re-zips
+   `ObserveMacApp-<version>.zip`, and uploads the stapled zip and `*.dSYM.zip`
+   artifacts. Setting `dry_run: true` skips credentials/notarization and runs
+   preflight + notarization dry-run + unsigned macOS build verification.
+2. **`verify-clean-machine`** (NO `environment`, NO secrets, NO keychain): runs
+   on a fresh `xcode-27` runner that has never seen the Developer ID signing
+   identity, downloads the stapled zip, unpacks it cleanly, and runs
+   `app/scripts/verify-mac-artifact.sh --require-notarized --smoke-launch`
+   (`codesign --verify --deep --strict`, `xcrun stapler validate`,
+   `spctl --assess --type execute -vv`, and a clean-`HOME` launch smoke test).
+
+## Debugging notarization failures
+
+When `xcrun notarytool submit --wait` returns a non-`Accepted` status,
+`fastlane mac notarize` automatically runs `xcrun notarytool log <id>` and
+prints Apple's JSON diagnostics before failing. Common causes:
+
+- Missing Hardened Runtime (`flags=...runtime`) on the app or embedded
+  `ObserveWidgets.appex`.
+- Missing secure timestamp (`--timestamp`).
+- Unsigned nested binaries or mismatched Team IDs between `ObserveMacApp.app`
+  and `ObserveWidgets.appex`.
+- Unresolved `$(TeamIdentifierPrefix)` / `$(AppIdentifierPrefix)` entitlements
+  due to missing Direct distribution provisioning profiles.
+
+To inspect a previous submission manually:
+
+```sh
+xcrun notarytool log <submission-id> \
+  --key /path/to/AuthKey.p8 \
+  --key-id <KEY_ID> \
+  --issuer <ISSUER_UUID>
+```
+
+## macOS signing canary triage
+
+The **Apple Signing Canary** (`.github/workflows/ios-signing-canary.yml`) runs
+monthly (`0 9 1 * *`) and on demand via `workflow_dispatch`. Its parallel
+`mac-signing-canary` job runs `fastlane mac match_developer_id readonly:true`,
+`fastlane mac build readonly:true`, and `verify-mac-artifact.sh
+--require-developer-id --allow-unnotarized` (verifying both `ObserveMacApp.app`
+and `ObserveWidgets.appex` Developer ID signatures without notarizing or
+uploading). On failure it opens or updates a `macOS signing canary failed`
+issue.
+
+When the macOS canary fails:
+
+1. Inspect the failed workflow run and confirm the `ios-release` environment
+   deployment was approved.
+2. Check whether the Developer ID Application certificate or Direct
+   distribution provisioning profiles in `cafecito-games/ios-certificates` have
+   expired or been invalidated.
+3. Confirm the App Store Connect API key and match deploy key in Infisical
+   (`/client/ios`) or GitHub Actions secrets are still valid.
+4. Confirm the `xcode-27` runner satisfies
+   `ObserveFastlane::MIN_MACOS_SDK_VERSION` (see the available SDK inventory
+   printed by `.github/scripts/select-xcode.sh`).
+5. Renew/refresh signing assets from a maintainer Mac with
+   `task app:mac:match:setup` (never run destructive match nukes against a
+   shared Developer ID certificate unless explicitly coordinated across all
+   Cafecito Games Mac apps).
+6. Re-run the **Apple Signing Canary** workflow via `workflow_dispatch` before
+   closing the alert issue.

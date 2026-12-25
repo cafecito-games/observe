@@ -227,6 +227,11 @@ tasks:
     cmds:
       - bash .github/scripts/test-observekit-imports.sh
 
+  test:select-xcode:
+    desc: Run fixture tests for fail-closed Xcode selection and SDK floor guards
+    cmds:
+      - bash .github/scripts/test-select-xcode.sh
+
   test:release-scripts:
     desc: Run disposable-remote fixture tests for module release scripts
     cmds:
@@ -303,6 +308,7 @@ tasks:
       - task: lint:shell
       - task: check:observekit-imports
       - task: test:observekit-imports
+      - task: test:select-xcode
       - task: test:release-scripts
       - task: vulncheck
       - task: test:race
@@ -1191,6 +1197,19 @@ tasks:
           -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
           -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
 
+  app:mac:test:without-building:
+    desc: Run the macOS Swift Testing suites prepared by app:mac:build without rebuilding
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    deps:
+      - app:check-xcode
+    cmds:
+      - |
+        DESTINATION="${MAC_DESTINATION:-platform=macOS}"
+        xcodebuild test-without-building -scheme Observe-Package -enableCodeCoverage NO \
+          -destination "${DESTINATION}" -derivedDataPath '{{.APP_DERIVED_DATA}}' \
+          -skipPackagePluginValidation ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO
+
   app:render-showcase:
     desc: Render deterministic Dark and Light dashboard widget showcase PNGs into app/docs/images/widgets/
     dir: '{{.APP_DIR}}'
@@ -1256,6 +1275,48 @@ tasks:
     platforms: [darwin]
     cmds:
       - fastlane ios dry_run
+
+  app:mac:fastlane:dry-run:
+    desc: Run macOS Fastlane preflight checks (macOS SDK floor, entitlements, Ruby syntax, helper tests, notarization dry-run) without Apple credentials
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - fastlane mac dry_run
+
+  app:mac:match:setup:
+    desc: Provision or update the Developer ID certificate and macOS profiles in cafecito-games/ios-certificates via Infisical
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - ./scripts/with-ios-secrets.sh fastlane mac match_developer_id readonly:false {{.CLI_ARGS}}
+
+  app:mac:match:readonly:
+    desc: Sync the existing Developer ID certificate and macOS profiles read-only via Infisical
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - ./scripts/with-ios-secrets.sh fastlane mac match_developer_id readonly:true {{.CLI_ARGS}}
+
+  app:mac:build:signed:
+    desc: Build and Developer ID sign ObserveMacApp.app (with embedded ObserveWidgets.appex) via Infisical
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - ./scripts/with-ios-secrets.sh fastlane mac build {{.CLI_ARGS}}
+
+  app:mac:notarize:
+    desc: Notarize, staple, validate, and re-zip ObserveMacApp.app via Apple notarytool and Infisical (supports dry_run:true)
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - ./scripts/with-ios-secrets.sh fastlane mac notarize {{.CLI_ARGS}}
+
+  app:mac:verify:
+    desc: Verify a built ObserveMacApp.app or .zip artifact (codesign, Hardened Runtime, entitlements, staple, Gatekeeper, smoke launch)
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - ./scripts/verify-mac-artifact.sh {{.CLI_ARGS}}
 
   app:match:setup:
     desc: Provision or update the App Store certificate and provisioning profile in cafecito-games/ios-certificates via Infisical

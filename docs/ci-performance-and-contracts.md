@@ -8,10 +8,10 @@ This document describes how Observe runs bounded cross-module contract checks on
 
 | Workflow | File | Triggers | Runner | Purpose |
 | --- | --- | --- | --- | --- |
-| **PR Checks** | [`.github/workflows/pr-checks.yml`](../.github/workflows/pr-checks.yml) | `pull_request` (all), `push` to `main` (code/CI paths) | Linux (`ubuntu-latest`) for Go; macOS (`xcode-27`) for Swift/iOS | Required Go build/vet/test/lint/release-snapshot checks, path-scoped bounded contract checks, black-box cross-module integration suites, and macOS Swift contract/unit tests. |
+| **PR Checks** | [`.github/workflows/pr-checks.yml`](../.github/workflows/pr-checks.yml) | `pull_request` (all), `push` to `main` (code/CI paths) | Linux (`ubuntu-latest`) for Go; macOS (`xcode-27`) for Swift/iOS/macOS | Required Go build/vet/test/lint/release-snapshot checks, path-scoped bounded contract checks, black-box cross-module integration suites, and PR-gating iOS and native macOS Swift build/contract/unit tests. |
 | **Performance Benchmarks** | [`.github/workflows/performance-benchmarks.yml`](../.github/workflows/performance-benchmarks.yml) | `schedule` (`0 6 * * 1-6` daily `smoke`, `0 6 * * 0` weekly `full`) and manual `workflow_dispatch` | Pinned Linux (`ubuntu-24.04`) | Runs deterministic storage benchmarks (`server/internal/tools` `storage-bench`), compares against committed baselines with variance & noise-floor reporting (warn-only), and retains machine-readable artifacts for 90 days. |
 
-Go CI remains strictly Linux-compatible (`ubuntu-latest` / `ubuntu-24.04`). Swift and Xcode contract tests stay isolated on `xcode-27` inside `ios-checks`.
+Go CI remains strictly Linux-compatible (`ubuntu-latest` / `ubuntu-24.04`). Swift and Xcode contract tests stay isolated on `xcode-27` inside `ios-checks` and `mac-checks`. Both Apple jobs gate pull requests (rather than running schedule-only) because the hosted `xcode-27` Apple Silicon image ships Xcode 27.0/27.1/27.2 with iOS and macOS 27.0/27.2 SDKs, builds the macOS 26 deployment target today, and runs native macOS Swift Testing suites without iOS Simulator boot overhead.
 
 ---
 
@@ -25,7 +25,8 @@ Go CI remains strictly Linux-compatible (`ubuntu-latest` / `ubuntu-24.04`). Swif
 | **SDK Integration (black box)** | `task sdk:integration` | `ubuntu-latest` | `sdk_integration`: `server/**`, `sdk/go/**`, `symbolic/**`, `api/**`, `go.work*`, `Taskfile.yml`, `.github/workflows/pr-checks.yml`, `.github/scripts/**` | Separate-process `sdk/go` producer/client round trips (`GOWORK=off`), retry/delivery recovery, UTC-midnight tied-timestamp cursor pagination, log predicates/facets, trace summaries, signed credentials, and native symbolication. |
 | **Scout Integration (black box)** | `task scout:integration` | `ubuntu-latest` | `scout_integration`: `server/**`, `scout/**`, `sdk/go/**`, `go.work*`, `Taskfile.yml`, `.github/workflows/pr-checks.yml`, `.github/scripts/**` | Real `observe-scout` binary (`GOWORK=off`), collectors, log rotation/multiline, `SIGTERM`/`SIGKILL` restarts, outage recovery, and checkpoint persistence. |
 | **Alerts Integration (black box)** | `task alerts:integration` | `ubuntu-latest` | `alerts_integration`: `server/**`, `cli/**`, `sdk/go/**`, `api/**`, `go.work*`, `Taskfile.yml`, `.github/workflows/pr-checks.yml`, `.github/scripts/**` | Real `observe` CLI rule submission, alert evaluation, webhook routing, and prune-on-delete resolution. |
-| **iOS Build, Lint & Test** | `task app:test:without-building` (repro: `task app:test`) | `xcode-27` | `ios`: `app/**`, `api/**`, `Taskfile.yml`, `.github/workflows/pr-checks.yml`, `.github/scripts/run-contract-check.sh` | Swift format, strict SwiftLint, Xcode build, and Swift Testing suites including `ObserveContractFixtures`, `LogMidnightContractTests`, and `MidnightLogFixturesTests`. |
+| **iOS Build, Lint & Test** | `task app:test:without-building` (repro: `task app:test`) | `xcode-27` | `app`: `app/**`, `api/**`, `Taskfile.yml`, `.github/workflows/pr-checks.yml`, `.github/scripts/run-contract-check.sh`, `.github/scripts/select-xcode.sh`, `.github/scripts/check-observekit-imports.sh` | Fail-closed Xcode selection (`iphoneos` SDK 27.0+), `ObserveKit` import guard, Swift format, strict SwiftLint, `ObserveApp` + embedded `ObserveWidgets.appex` build, and iOS Simulator Swift Testing suites including `ObserveContractFixtures`, `LogMidnightContractTests`, and `MidnightLogFixturesTests`. |
+| **macOS Build & Test** | `task app:mac:test:without-building` (repro: `task app:mac:test`) | `xcode-27` | `app`: `app/**`, `api/**`, `Taskfile.yml`, `.github/workflows/pr-checks.yml`, `.github/scripts/run-contract-check.sh`, `.github/scripts/select-xcode.sh`, `.github/scripts/check-observekit-imports.sh` | PR-gating native macOS build and test lane: fail-closed Xcode selection (`macosx` SDK 27.0+), Fastlane unit tests & macOS dry-run, `ObserveMacApp` + embedded `ObserveWidgets.appex` build, and native `platform=macOS` Swift Testing suites (avoiding Simulator boot latency for all four SwiftPM test targets). |
 
 All four branch-protection status checks (`Build & Vet`, `Test (race)`, `Lint`, `Release Snapshot`) keep their exact job names and skip-step semantics when no Go files change.
 
@@ -132,6 +133,9 @@ task alerts:integration
 
 # iOS Swift contract & unit tests (macOS with Xcode Simulator)
 task app:test
+
+# macOS native Swift contract & unit tests (macOS, no simulator boot)
+task app:mac:test
 
 # Run smoke storage benchmarks locally and compare against the committed baseline
 task server:bench:storage:smoke -- --out /tmp/storage-smoke.json --raw-out /tmp/storage-smoke.txt

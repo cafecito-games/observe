@@ -4,6 +4,8 @@
 # SPDX-License-Identifier: MIT
 
 require "fileutils"
+require "open3"
+require "shellwords"
 require_relative "release_helpers"
 
 default_platform(:ios)
@@ -36,15 +38,36 @@ SCHEME = "ObserveApp"
 APP_TARGET = ObserveFastlane::IOS_APP_TARGET
 WIDGETS_TARGET = ObserveFastlane::WIDGETS_TARGET
 
+MAC_BUNDLE_ID = ObserveFastlane::MAC_APP_BUNDLE_ID
+MAC_WIDGETS_BUNDLE_ID = ObserveFastlane::MAC_WIDGETS_BUNDLE_ID
+MAC_BUNDLE_IDS = ObserveFastlane::MAC_BUNDLE_IDS
+MAC_SCHEME = "ObserveMacApp"
+MAC_APP_NAME = "ObserveMacApp"
+MAC_ARCHIVE_PATH = File.join(BUILD_OUTPUT_DIR, "ObserveMacApp.xcarchive")
+MAC_APP_PATH = File.join(BUILD_OUTPUT_DIR, "#{MAC_APP_NAME}.app")
+MAC_ZIP_PATH = File.join(BUILD_OUTPUT_DIR, "#{MAC_APP_NAME}.zip")
+VERIFY_MAC_ARTIFACT_SCRIPT = File.join(IOS_DIR, "scripts", "verify-mac-artifact.sh")
+
 def setup_api_key
   params = ObserveFastlane.resolve_api_key_params(env: ENV, ios_dir: IOS_DIR)
+  lane_context[:OBSERVE_API_KEY_PARAMS] = params
   app_store_connect_api_key(**params)
   # Spaceship tries to parse APP_STORE_CONNECT_API_KEY_PATH as JSON when set.
   # The key is already registered in the lane context, so clear the env var
   # whenever a raw .p8 key path was supplied.
   ENV.delete("APP_STORE_CONNECT_API_KEY_PATH")
+  params
 rescue ObserveFastlane::ConfigurationError => e
   UI.user_error!(e.message)
+end
+
+def resolve_notarytool_api_key_params
+  cached = lane_context[:OBSERVE_API_KEY_PARAMS]
+  return cached if cached
+
+  params = ObserveFastlane.resolve_api_key_params(env: ENV, ios_dir: IOS_DIR)
+  lane_context[:OBSERVE_API_KEY_PARAMS] = params
+  params
 end
 
 def preflight_ios_sdk
@@ -57,6 +80,19 @@ def preflight_ios_sdk
   )
   UI.message("Using iPhoneOS SDK #{sdk_version} from #{developer_dir}")
 rescue ObserveFastlane::UnsupportedIOSSDKError, ArgumentError => e
+  UI.user_error!(e.message)
+end
+
+def preflight_macos_sdk
+  sdk_version = sh("xcrun", "--sdk", "macosx", "--show-sdk-version").strip
+  developer_dir = sh("xcode-select", "-p").strip
+
+  ObserveFastlane.validate_macos_sdk!(
+    sdk_version: sdk_version,
+    xcode_path: developer_dir
+  )
+  UI.message("Using macOS SDK #{sdk_version} from #{developer_dir}")
+rescue ObserveFastlane::UnsupportedMacOSSDKError, ArgumentError => e
   UI.user_error!(e.message)
 end
 
@@ -88,6 +124,24 @@ def parse_bool(value, default:)
   return false if %w[false 0 no].include?(normalized)
 
   UI.user_error!("Invalid boolean option #{value.inspect}: expected true or false")
+end
+
+def create_mac_zip(app_path:, zip_path:)
+  UI.user_error!("macOS app bundle not found at #{app_path}") unless Dir.exist?(app_path)
+
+  FileUtils.mkdir_p(File.dirname(zip_path))
+  FileUtils.rm_f(zip_path)
+  sh("ditto", "-c", "-k", "--norsrc", "--keepParent", app_path, zip_path)
+  zip_path
+end
+
+def verify_mac_codesign_signatures(app_path:)
+  widgets_appex = File.join(app_path, "Contents", "PlugIns", "ObserveWidgets.appex")
+  UI.user_error!("macOS app bundle not found at #{app_path}") unless Dir.exist?(app_path)
+  UI.user_error!("Embedded widget extension not found at #{widgets_appex}") unless Dir.exist?(widgets_appex)
+
+  sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", widgets_appex)
+  sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", app_path)
 end
 
 def archive_ipa(version:, build_number:)
@@ -144,6 +198,69 @@ def archive_ipa(version:, build_number:)
     # app/App/ObserveApp.xcodeproj in git.
     generate_xcode_project
   end
+rescue ObserveFastlane::ConfigurationError => e
+  UI.user_error!(e.message)
+end
+
+def archive_mac_app(version:, build_number:)
+  team_id = ObserveFastlane.resolve_mac_team_id(bundle_id: MAC_BUNDLE_ID, env: ENV)
+  signing_targets = ObserveFastlane.resolve_mac_signing_targets(env: ENV)
+  provisioning_profiles = ObserveFastlane.resolve_mac_provisioning_profiles(
+    bundle_ids: MAC_BUNDLE_IDS,
+    env: ENV
+  )
+
+  FileUtils.mkdir_p(DERIVED_DATA_PATH)
+  FileUtils.mkdir_p(BUILD_OUTPUT_DIR)
+  FileUtils.rm_rf(MAC_APP_PATH)
+  FileUtils.rm_f(MAC_ZIP_PATH)
+
+  begin
+    signing_targets.each do |entry|
+      update_code_signing_settings(
+        use_automatic_signing: false,
+        path: PROJECT_PATH,
+        targets: [entry[:target]],
+        build_configurations: ["Release"],
+        team_id: team_id,
+        profile_name: entry[:profile_name],
+        code_sign_identity: ObserveFastlane::DEVELOPER_ID_SIGN_IDENTITY
+      )
+    end
+
+    build_app(
+      project: PROJECT_PATH,
+      scheme: MAC_SCHEME,
+      sdk: "macosx",
+      destination: "generic/platform=macOS",
+      configuration: "Release",
+      export_method: "developer-id",
+      derived_data_path: DERIVED_DATA_PATH,
+      archive_path: MAC_ARCHIVE_PATH,
+      output_directory: BUILD_OUTPUT_DIR,
+      output_name: MAC_APP_NAME,
+      clean: true,
+      xcargs: [
+        "-skipPackagePluginValidation",
+        "MARKETING_VERSION=#{version}",
+        "CURRENT_PROJECT_VERSION=#{build_number}",
+        "ENABLE_HARDENED_RUNTIME=YES",
+        "OTHER_CODE_SIGN_FLAGS=--timestamp"
+      ].join(" "),
+      export_options: ObserveFastlane.mac_export_options(
+        team_id: team_id,
+        provisioning_profiles: provisioning_profiles
+      )
+    )
+  ensure
+    # Restore deterministic XcodeGen output so manual signing edits never dirty
+    # app/App/ObserveApp.xcodeproj in git.
+    generate_xcode_project
+  end
+
+  verify_mac_codesign_signatures(app_path: MAC_APP_PATH)
+  create_mac_zip(app_path: MAC_APP_PATH, zip_path: MAC_ZIP_PATH)
+  UI.success("Built and signed #{MAC_APP_PATH} and packaged #{MAC_ZIP_PATH}")
 rescue ObserveFastlane::ConfigurationError => e
   UI.user_error!(e.message)
 end
@@ -248,6 +365,216 @@ platform :ios do
     sh("ruby", File.join(__dir__, "release_helpers_test.rb"))
 
     UI.success("Fastlane dry run passed for #{IOS_BUNDLE_IDS.join(', ')} (MARKETING_VERSION=#{version})")
+  rescue ObserveFastlane::ConfigurationError => e
+    UI.user_error!(e.message)
+  end
+end
+
+platform :mac do
+  desc "Sync or provision the Developer ID Application certificate and macOS profiles via match"
+  lane :match_developer_id do |options|
+    setup_ci if ENV["CI"]
+    setup_api_key
+    readonly = parse_bool(options[:readonly], default: !ENV["CI"].to_s.empty?)
+    force = parse_bool(options[:force], default: false)
+    match(
+      type: "developer_id",
+      platform: "macos",
+      app_identifier: MAC_BUNDLE_IDS,
+      readonly: readonly,
+      force: force
+    )
+  end
+
+  desc "Build and Developer ID sign ObserveMacApp.app (plus embedded ObserveWidgets.appex) without notarizing"
+  lane :build do |options|
+    setup_ci if ENV["CI"]
+    preflight_macos_sdk
+    setup_api_key
+
+    version = ObserveFastlane.resolve_marketing_version(
+      explicit: options[:version],
+      env: ENV,
+      project_yml_path: PROJECT_YML_PATH
+    )
+    build_number = ObserveFastlane.next_build_number(
+      explicit: options[:build_number],
+      env: ENV,
+      latest_testflight_build: 0
+    )
+    readonly = parse_bool(options[:readonly], default: true)
+
+    UI.message("Building Observe for macOS (#{MAC_BUNDLE_IDS.join(', ')}) v#{version} (#{build_number}) with Developer ID")
+
+    generate_xcode_project
+    match(
+      type: "developer_id",
+      platform: "macos",
+      app_identifier: MAC_BUNDLE_IDS,
+      readonly: readonly
+    )
+    archive_mac_app(version: version, build_number: build_number)
+  rescue ObserveFastlane::ConfigurationError => e
+    UI.user_error!(e.message)
+  end
+
+  desc "Notarize, staple, validate, and re-zip ObserveMacApp.app (supports dry_run:true)"
+  lane :notarize do |options|
+    dry_run = parse_bool(options[:dry_run], default: false)
+    app_path = File.expand_path(options[:app_path] || MAC_APP_PATH, IOS_DIR)
+    zip_path = File.expand_path(options[:zip_path] || MAC_ZIP_PATH, IOS_DIR)
+    output_zip = File.expand_path(options[:output_zip] || zip_path, IOS_DIR)
+    timeout = ObserveFastlane.validate_notary_timeout!(options[:timeout] || "30m")
+
+    if dry_run
+      if lane_context[:OBSERVE_API_KEY_PARAMS] || ObserveFastlane.api_key_env_configured?(env: ENV)
+        api_key_params = resolve_notarytool_api_key_params
+        key_id = api_key_params[:key_id]
+        issuer_id = api_key_params[:issuer_id]
+        key_label = api_key_params[:key_filepath] || "<ephemeral-p8-from-memory>"
+      else
+        key_id = "<APP_STORE_CONNECT_API_KEY_ID>"
+        issuer_id = "<APP_STORE_CONNECT_API_KEY_ISSUER_ID>"
+        key_label = "<APP_STORE_CONNECT_API_KEY_PATH>"
+        UI.message("Notarization dry run: no App Store Connect credentials exported; validating command construction with placeholders")
+      end
+
+      submit_cmd = ObserveFastlane.notarytool_submit_command(
+        archive_path: zip_path,
+        key_path: key_label,
+        key_id: key_id,
+        issuer_id: issuer_id,
+        timeout: timeout
+      )
+      log_cmd = ObserveFastlane.notarytool_log_command(
+        submission_id: "<SUBMISSION_ID>",
+        key_path: key_label,
+        key_id: key_id,
+        issuer_id: issuer_id
+      )
+
+      UI.message("Planned notarization commands (dry_run=true; Apple Notary service will not be contacted):")
+      UI.message("  1. #{Shellwords.join(submit_cmd)}")
+      UI.message("  2. (on failure) #{Shellwords.join(log_cmd)}")
+      UI.message("  3. #{Shellwords.join(['xcrun', 'stapler', 'staple', '-v', app_path])}")
+      UI.message("  4. #{Shellwords.join(['xcrun', 'stapler', 'validate', '-v', app_path])}")
+      UI.message("  5. #{Shellwords.join(['ditto', '-c', '-k', '--norsrc', '--keepParent', app_path, output_zip])}")
+      UI.success("macOS notarization dry run passed")
+      next
+    end
+
+    UI.user_error!("macOS app bundle not found at #{app_path}") unless Dir.exist?(app_path)
+    create_mac_zip(app_path: app_path, zip_path: zip_path) unless File.exist?(zip_path)
+
+    api_key_params = resolve_notarytool_api_key_params
+    ObserveFastlane.with_notarytool_credentials(api_key_params) do |creds|
+      submit_cmd = ObserveFastlane.notarytool_submit_command(
+        archive_path: zip_path,
+        key_path: creds[:key_path],
+        key_id: creds[:key_id],
+        issuer_id: creds[:issuer_id],
+        timeout: timeout
+      )
+      UI.message("Submitting #{zip_path} to Apple Notary service (timeout=#{timeout})...")
+      stdout, stderr, status = Open3.capture3(*submit_cmd)
+      UI.message(stderr) unless stderr.to_s.strip.empty?
+
+      result =
+        begin
+          ObserveFastlane.parse_notarytool_submit_result(stdout)
+        rescue ObserveFastlane::ConfigurationError
+          { id: "", status: "Unknown", message: stdout.to_s.strip }
+        end
+
+      if !status.success? || !ObserveFastlane.notarization_accepted?(result)
+        submission_id = result[:id].to_s.strip
+        unless submission_id.empty?
+          log_cmd = ObserveFastlane.notarytool_log_command(
+            submission_id: submission_id,
+            key_path: creds[:key_path],
+            key_id: creds[:key_id],
+            issuer_id: creds[:issuer_id]
+          )
+          log_out, log_err, _log_status = Open3.capture3(*log_cmd)
+          UI.error("Notarization log for submission #{submission_id}:\n#{log_out}") unless log_out.to_s.strip.empty?
+          UI.error(log_err) unless log_err.to_s.strip.empty?
+        end
+        UI.user_error!(
+          "Apple notarization failed (exit=#{status.exitstatus}, status=#{result[:status]}, id=#{submission_id}): #{result[:message]}"
+        )
+      end
+
+      UI.success("Apple notarization accepted (submission id=#{result[:id]})")
+    end
+
+    sh("xcrun", "stapler", "staple", "-v", app_path)
+    sh("xcrun", "stapler", "validate", "-v", app_path)
+    create_mac_zip(app_path: app_path, zip_path: output_zip)
+    UI.success("Stapled, validated, and packaged #{output_zip}")
+  rescue ObserveFastlane::ConfigurationError => e
+    UI.user_error!(e.message)
+  end
+
+  desc "Verify signed/notarized ObserveMacApp artifact via verify-mac-artifact.sh"
+  lane :verify_artifact do |options|
+    default_artifact = File.exist?(MAC_ZIP_PATH) ? MAC_ZIP_PATH : MAC_APP_PATH
+    artifact = File.expand_path(options[:artifact] || default_artifact, IOS_DIR)
+    require_notarized = parse_bool(options[:require_notarized], default: true)
+    require_developer_id = parse_bool(options[:require_developer_id], default: false)
+    smoke_launch = parse_bool(options[:smoke_launch], default: true)
+
+    cmd = [VERIFY_MAC_ARTIFACT_SCRIPT, "--artifact", artifact]
+    cmd << (require_notarized ? "--require-notarized" : "--allow-unnotarized")
+    cmd << "--require-developer-id" if require_developer_id
+    cmd << "--smoke-launch" if smoke_launch
+    sh(*cmd)
+  end
+
+  desc "Build, sign, notarize, staple, and verify ObserveMacApp (supports dry_run:true)"
+  lane :release do |options|
+    is_dry_run = parse_bool(options[:dry_run], default: false)
+    if is_dry_run
+      dry_run
+      version = ObserveFastlane.resolve_marketing_version(
+        explicit: options[:version],
+        env: ENV,
+        project_yml_path: PROJECT_YML_PATH
+      )
+      build_number = ObserveFastlane.next_build_number(
+        explicit: options[:build_number],
+        env: ENV,
+        latest_testflight_build: 0
+      )
+      UI.message("Planned macOS release: ObserveMacApp v#{version} (#{build_number}) -> build -> notarize -> verify_artifact")
+      notarize(dry_run: true, timeout: options[:timeout] || "30m")
+      next
+    end
+
+    build(
+      version: options[:version],
+      build_number: options[:build_number],
+      readonly: options[:readonly]
+    )
+    notarize(timeout: options[:timeout] || "30m")
+    verify_artifact(artifact: MAC_ZIP_PATH, require_notarized: true, smoke_launch: true)
+  rescue ObserveFastlane::ConfigurationError => e
+    UI.user_error!(e.message)
+  end
+
+  desc "Credential-free validation of macOS SDK floor, Mac project/entitlements, Fastlane tests, and notarization dry-run"
+  lane :dry_run do
+    preflight_macos_sdk
+    version = ObserveFastlane.resolve_marketing_version(env: ENV, project_yml_path: PROJECT_YML_PATH)
+    ObserveFastlane.validate_mac_project_config!(app_dir: APP_DIR)
+    UI.user_error!("Missing executable verification script at #{VERIFY_MAC_ARTIFACT_SCRIPT}") unless File.executable?(VERIFY_MAC_ARTIFACT_SCRIPT)
+
+    %w[Appfile Matchfile Fastfile release_helpers.rb release_helpers_test.rb].each do |filename|
+      sh("ruby", "-c", File.join(__dir__, filename))
+    end
+    sh("ruby", File.join(__dir__, "release_helpers_test.rb"))
+
+    notarize(dry_run: true)
+    UI.success("Fastlane macOS dry run passed for #{MAC_BUNDLE_IDS.join(', ')} (MARKETING_VERSION=#{version})")
   rescue ObserveFastlane::ConfigurationError => e
     UI.user_error!(e.message)
   end

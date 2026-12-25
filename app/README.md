@@ -501,8 +501,9 @@ Run from the repository root on macOS (Xcode 27+ / Swift 6+, Task, SwiftLint, Xc
 - `task app:build` — builds `ObserveApp`, then prepares all four SwiftPM test targets for one available iOS Simulator.
 - `task app:test` — runs all four Swift Testing suites on an available iOS Simulator (override with `IOS_DESTINATION='platform=iOS Simulator,name=...'`).
 - `task app:test:without-building` — runs suites already prepared by `task app:build`; CI uses this to avoid compiling the package graph twice.
-- `task app:mac:build` — builds `ObserveMacApp`, then prepares all four SwiftPM test targets natively for macOS (`platform=macOS`).
+- `task app:mac:build` — builds `ObserveMacApp` (plus embedded `ObserveWidgets.appex`), then prepares all four SwiftPM test targets natively for macOS (`platform=macOS`).
 - `task app:mac:test` — runs all four Swift Testing suites natively on macOS (`platform=macOS`).
+- `task app:mac:test:without-building` — runs macOS suites already prepared by `task app:mac:build`; `mac-checks` CI uses this to avoid compiling the package graph twice.
 - `task app:render-showcase` — renders all 7 dashboard widget showcase compositions in Dark and Light modes (14 PNGs covering all 28 widget types) into `app/docs/images/widgets/` using the production SwiftUI views on an iOS Simulator.
 - `task app:lint` — runs `swiftlint lint --strict --config .swiftlint.yml`.
 - `task app:format` — formats all Swift files in `app/` using `swift format`.
@@ -510,10 +511,15 @@ Run from the repository root on macOS (Xcode 27+ / Swift 6+, Task, SwiftLint, Xc
 - `task app:project` — regenerates `app/App/ObserveApp.xcodeproj` from `app/App/project.yml`.
 - `task app:fastlane:test` — syntax-checks Fastlane Ruby files and runs helper unit tests (no Apple credentials needed).
 - `task app:fastlane:dry-run` — runs `fastlane ios dry_run` to validate the iOS SDK floor, AppIcon asset, Ruby syntax, and helper tests without Apple credentials.
-- `task app:match:setup` — provisions or updates the App Store provisioning profile for `games.cafecito.platform.observe` in `cafecito-games/ios-certificates` (`readonly:false`) via Infisical.
-- `task app:match:readonly` — syncs the App Store certificate and provisioning profile read-only via Infisical.
-- `task app:match:refresh` — force-regenerates the App Store provisioning profile (`readonly:false force:true`) after an App ID capability change.
+- `task app:mac:fastlane:dry-run` — runs `fastlane mac dry_run` to validate the macOS SDK floor, Mac `project.yml`/entitlements alignment, Ruby syntax, helper tests, and notarization command construction without Apple credentials.
+- `task app:match:setup` — provisions or updates the App Store provisioning profiles for `games.cafecito.platform.observe` and `games.cafecito.platform.observe.widgets` in `cafecito-games/ios-certificates` (`readonly:false`) via Infisical.
+- `task app:match:readonly` — syncs the App Store certificate and provisioning profiles read-only via Infisical.
+- `task app:match:refresh` — force-regenerates the App Store provisioning profiles (`readonly:false force:true`) after an App ID capability change.
 - `task app:testflight` — builds a signed Release `.ipa` and uploads **Observe GuardTower** (`games.cafecito.platform.observe`) to **internal TestFlight** via Infisical.
+- `task app:mac:match:setup` / `task app:mac:match:readonly` — provisions or read-only syncs the Developer ID Application certificate and Direct macOS provisioning profiles for `games.cafecito.platform.observe.mac` and `games.cafecito.platform.observe.mac.widgets`.
+- `task app:mac:build:signed` — builds and Developer ID signs `ObserveMacApp.app` + embedded `ObserveWidgets.appex` via Fastlane and Infisical.
+- `task app:mac:notarize` — submits `ObserveMacApp.zip` to Apple `notarytool --wait`, staples and validates the ticket, and re-zips for distribution (supports `dry_run:true`).
+- `task app:mac:verify` — verifies a built `.app` or `.zip` via `app/scripts/verify-mac-artifact.sh` (`codesign --verify --deep --strict`, Hardened Runtime, entitlements, `stapler validate`, `spctl --assess`, and `--smoke-launch`).
 - `task app:fixtures` — **Linux or macOS (Go 1.26+, no Xcode required)**: starts a live `observe-server`, seeds known telemetry, and captures populated, deterministic cross-midnight (`logs_midnight*.json`), and empty JSON contract fixtures into `app/Sources/ObserveTestKit/Fixtures/`. To refresh only the deterministic UTC-midnight fixtures without touching existing populated fixtures, run `go run -trimpath ./internal/tools capture-ios-fixtures --only-midnight --out ../app/Sources/ObserveTestKit/Fixtures` from `server/`. Drift against the live server is checked by `go test ./internal/tools/...` (`task server:test:race`).
 
 All `xcodebuild` commands and Fastlane archive/IPA outputs write to `app/.build/` (`app/.build/DerivedData` and `app/.build/fastlane`, both gitignored) instead of `~/Library/Developer/Xcode/DerivedData`, keeping worktrees self-contained.
@@ -522,11 +528,11 @@ All `xcodebuild` commands and Fastlane archive/IPA outputs write to `app/.build/
 
 **Observe GuardTower** (`games.cafecito.platform.observe`) is distributed to **internal TestFlight testers only**. `app/fastlane/Fastfile` sets `distribute_external: false`, `notify_external_testers: false`, and `skip_waiting_for_build_processing: true`, and never attaches external beta groups.
 
-See [`docs/runbooks/ios-signing.md`](../docs/runbooks/ios-signing.md) for credential ownership, protected-environment setup, first-upload checks, signing canary triage, and certificate renewal.
+See [`docs/runbooks/ios-signing.md`](../docs/runbooks/ios-signing.md) for iOS signing/TestFlight setup and [`docs/runbooks/mac-signing.md`](../docs/runbooks/mac-signing.md) for macOS Developer ID signing, notarization, stapling, clean-machine verification, and Mac signing canary triage.
 
 ### Prerequisites
 
-- Xcode 27+ (matching `app/App/project.yml`; iPhoneOS SDK 26.0+ enforced by `ObserveFastlane::MIN_IOS_SDK_VERSION` in `app/fastlane/release_helpers.rb`)
+- Xcode 27+ (matching `app/App/project.yml`; iPhoneOS and macOS SDK 27.0+ enforced by `ObserveFastlane::MIN_IOS_SDK_VERSION` and `ObserveFastlane::MIN_MACOS_SDK_VERSION` in `app/fastlane/release_helpers.rb`)
 - Fastlane (`app/fastlane/.fastlane-version` pins the CI version), XcodeGen, and the Infisical CLI (`brew install infisical/get-cli/infisical`)
 - SSH access to `git@github.com:cafecito-games/ios-certificates.git` (or override via `MATCH_GIT_URL`)
 - Infisical credentials available via the Cafecito credential bridge (`~/.uzir/infisical-env.sh uzirctl`) or exported in the environment (`INFISICAL_PROJECT_ID` + `INFISICAL_CLIENT_ID`/`INFISICAL_CLIENT_SECRET` or `INFISICAL_TOKEN`)
@@ -568,10 +574,12 @@ VERSION=0.2.0 BUILD_NUMBER=42 task app:testflight
 
 ### GitHub Actions Release Pipeline
 
-- `.github/workflows/ios-testflight.yml` runs on `macos-26` via `workflow_dispatch` or `workflow_call`, pins Fastlane from `app/fastlane/.fastlane-version`, selects an Xcode satisfying `ObserveFastlane::MIN_IOS_SDK_VERSION`, builds/uploads to internal TestFlight, and retains `*.dSYM.zip` for 90 days.
-- Both iOS workflows use the protected `ios-release` environment. Authentication supports Infisical OIDC (`vars.INFISICAL_PROJECT_ID`, `vars.INFISICAL_IDENTITY_ID`, optional `vars.INFISICAL_HOST`), Infisical Universal Auth (`secrets.INFISICAL_CLIENT_ID`, `secrets.INFISICAL_CLIENT_SECRET`), or the environment secrets `APPSTORE_CONNECT_KEY_ID`, `APPSTORE_CONNECT_ISSUER_ID`, `APPSTORE_CONNECT_PRIVATE_KEY_BASE64`, `MATCH_PASSWORD`, and `MATCH_SSH_PRIVATE_KEY` (plus optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
+- `.github/workflows/pr-checks.yml` gates PRs touching `app/` with both `ios-checks` and `mac-checks` on `xcode-27`, using `.github/scripts/select-xcode.sh` for fail-closed SDK-floor selection.
+- `.github/workflows/ios-testflight.yml` runs on `xcode-27` via `workflow_dispatch` or `workflow_call`, pins Fastlane from `app/fastlane/.fastlane-version`, selects an Xcode satisfying `ObserveFastlane::MIN_IOS_SDK_VERSION`, builds/uploads to internal TestFlight, and retains `*.dSYM.zip` for 90 days.
+- `.github/workflows/mac-release.yml` runs on `xcode-27` via `workflow_dispatch` or `workflow_call` (with an optional `dry_run` input), builds, Developer ID signs, notarizes, and staples `ObserveMacApp-<version>.zip`, then verifies Gatekeeper (`spctl --assess`), stapling, strict code signatures, and a clean-machine launch in a separate credential-free `verify-clean-machine` job.
+- Both release workflows and the signing canary share the protected `ios-release` environment. Authentication supports Infisical OIDC (`vars.INFISICAL_PROJECT_ID`, `vars.INFISICAL_IDENTITY_ID`, optional `vars.INFISICAL_HOST`), Infisical Universal Auth (`secrets.INFISICAL_CLIENT_ID`, `secrets.INFISICAL_CLIENT_SECRET`), or the environment secrets `APPSTORE_CONNECT_KEY_ID`, `APPSTORE_CONNECT_ISSUER_ID`, `APPSTORE_CONNECT_PRIVATE_KEY_BASE64`, `MATCH_PASSWORD`, and `MATCH_SSH_PRIVATE_KEY` (plus optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
 - `.github/workflows/release.yml` calls `ios-testflight.yml` after `goreleaser` only when repository variable `IOS_TESTFLIGHT_ENABLED` is set to `true`, so Linux Go and Docker releases remain unaffected if iOS signing secrets are not yet configured.
-- `.github/workflows/ios-signing-canary.yml` runs monthly and on demand, performs a read-only signing sync and signed archive without uploading, and opens or updates an issue if signing fails.
+- `.github/workflows/ios-signing-canary.yml` runs monthly and on demand on `xcode-27`, running parallel iOS (`signing-canary`) and macOS (`mac-signing-canary`) read-only signing syncs and signed Release archives without uploading or notarizing, opening or updating an alert issue on failure.
 
 ### App Icon
 
