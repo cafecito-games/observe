@@ -433,7 +433,7 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
 
   def test_notarytool_command_builders_result_parser_and_ephemeral_key_file
     submit_cmd = ObserveFastlane.notarytool_submit_command(
-      archive_path: "/tmp/ObserveMacApp.zip",
+      archive_path: "/tmp/Observe.dmg",
       key_path: "/tmp/AuthKey.p8",
       key_id: "KEY1234567",
       issuer_id: "issuer-uuid-1234",
@@ -441,7 +441,7 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
     )
     assert_equal(
       [
-        "xcrun", "notarytool", "submit", "/tmp/ObserveMacApp.zip",
+        "xcrun", "notarytool", "submit", "/tmp/Observe.dmg",
         "--key", "/tmp/AuthKey.p8",
         "--key-id", "KEY1234567",
         "--issuer", "issuer-uuid-1234",
@@ -469,7 +469,7 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
 
     assert_raises(ObserveFastlane::ConfigurationError) do
       ObserveFastlane.notarytool_submit_command(
-        archive_path: "/tmp/ObserveMacApp.zip",
+        archive_path: "/tmp/Observe.dmg",
         key_path: "/tmp/AuthKey.p8",
         key_id: "KEY123",
         issuer_id: "issuer",
@@ -521,8 +521,46 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
         ObserveFastlane.validate_mac_project_config!(app_dir: dir)
       end
       assert_includes err.message, "missing AppIcon PNG"
+      assert_includes err.message, "missing DMGBackground PNG"
       assert_includes err.message, "missing target ObserveMacApp"
       assert_includes err.message, "missing target ObserveWidgets"
+    end
+  end
+
+  def test_package_mac_dmg_command_builds_signed_and_unsigned_invocations
+    unsigned_cmd = ObserveFastlane.package_mac_dmg_command(
+      script_path: "/repo/app/scripts/package-mac-dmg.py",
+      app_path: "/repo/app/.build/fastlane/Observe.app",
+      output_dmg: "/repo/app/.build/fastlane/Observe-0.19.0.dmg"
+    )
+    assert_equal(
+      [
+        "python3",
+        "/repo/app/scripts/package-mac-dmg.py",
+        "--app", "/repo/app/.build/fastlane/Observe.app",
+        "--output", "/repo/app/.build/fastlane/Observe-0.19.0.dmg",
+        "--volume-name", "Observe"
+      ],
+      unsigned_cmd
+    )
+
+    signed_cmd = ObserveFastlane.package_mac_dmg_command(
+      script_path: "/repo/app/scripts/package-mac-dmg.py",
+      app_path: "/repo/app/.build/fastlane/Observe.app",
+      output_dmg: "/repo/app/.build/fastlane/Observe-0.19.0.dmg",
+      sign_identity: "Developer ID Application"
+    )
+    assert_equal(
+      unsigned_cmd + ["--sign-identity", "Developer ID Application"],
+      signed_cmd
+    )
+
+    assert_raises(ObserveFastlane::ConfigurationError) do
+      ObserveFastlane.package_mac_dmg_command(
+        script_path: "",
+        app_path: "/tmp/Observe.app",
+        output_dmg: "/tmp/Observe.dmg"
+      )
     end
   end
 
@@ -605,6 +643,9 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
 
     assert_equal ObserveFastlane::IOS_APP_BUNDLE_ID, ios_app.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER")
     assert_equal ObserveFastlane::MAC_APP_BUNDLE_ID, mac_app.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER")
+    assert_equal ObserveFastlane::MAC_APP_NAME, mac_app["productName"]
+    assert_equal ObserveFastlane::MAC_APP_NAME, mac_app.dig("settings", "base", "PRODUCT_NAME")
+    assert_equal ObserveFastlane::MAC_PRODUCT_MODULE_NAME, mac_app.dig("settings", "base", "PRODUCT_MODULE_NAME")
     assert_equal ObserveFastlane::IOS_WIDGETS_BUNDLE_ID, widgets.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER")
     assert_equal(
       ObserveFastlane::MAC_WIDGETS_BUNDLE_ID,

@@ -14,8 +14,10 @@ For iOS App Store signing and TestFlight distribution, see
 ## Distribution model
 
 Observe for macOS is distributed directly outside the Mac App Store as a
-**Developer ID-signed, Apple-notarized, and stapled** `.app` bundle packaged in
-a `.zip` archive (`ObserveMacApp-<version>.zip`).
+**Developer ID-signed, Apple-notarized, and stapled** `Observe.app` bundle
+packaged in a drag-to-Applications `.dmg` installer (`Observe-<version>.dmg`,
+with an `Applications` symlink, custom Retina backdrop, and volume icon) as
+well as a stapled `.zip` archive (`Observe-<version>.zip`).
 
 Out of scope for this pipeline: Mac App Store submission, Sparkle or any
 self-update mechanism, and Homebrew cask distribution.
@@ -32,7 +34,7 @@ self-update mechanism, and Homebrew cask distribution.
 | Entitlements (widgets) | `app/App/Widgets/ObserveWidgetsMac.entitlements` (App Sandbox, App Group) |
 | Signing identity | `Developer ID Application` (Hardened Runtime + secure `--timestamp`) |
 | Xcode project | `app/App/ObserveApp.xcodeproj` generated from `app/App/project.yml` |
-| Scheme and targets | `ObserveMacApp` (embeds `ObserveWidgets` at `Contents/PlugIns/ObserveWidgets.appex`) |
+| Scheme and targets | `ObserveMacApp` (product `Observe.app`, embeds `ObserveWidgets` at `Contents/PlugIns/ObserveWidgets.appex`) |
 | Match repository | `git@github.com:cafecito-games/ios-certificates.git` |
 | Provisioning profiles | `match Direct games.cafecito.platform.observe.mac macos`, `match Direct games.cafecito.platform.observe.mac.widgets macos` |
 | Export method | `developer-id` (`signingStyle: manual`) |
@@ -118,36 +120,46 @@ Read-only Developer ID signing sync from a configured maintainer Mac:
 task app:mac:match:readonly
 ```
 
-Build and Developer ID sign `ObserveMacApp.app` + embedded
-`ObserveWidgets.appex` (verifies `codesign --verify --deep --strict` on both
-and packages `app/.build/fastlane/ObserveMacApp.zip`):
+Build and Developer ID sign `Observe.app` + embedded `ObserveWidgets.appex`
+(verifies `codesign --verify --deep --strict` on both and packages
+`app/.build/fastlane/Observe.zip`):
 
 ```sh
-VERSION=0.7.1 task app:mac:build:signed
+VERSION=0.19.0 task app:mac:build:signed
 ```
 
-Submit to Apple Notary service (`xcrun notarytool submit --wait`), staple the
-ticket onto `ObserveMacApp.app`, validate the staple, and re-zip the stapled
-bundle:
+Package `Observe.app` locally into a drag-to-Applications `.dmg` without
+notarizing:
+
+```sh
+task app:mac:dmg
+```
+
+Submit `Observe.zip` to Apple Notary service (`xcrun notarytool submit --wait`),
+staple and validate `Observe.app`, re-zip `Observe.zip`, package and Developer
+ID sign `Observe.dmg`, submit `Observe.dmg` to Apple Notary service, and staple
++ validate `Observe.dmg`:
 
 ```sh
 task app:mac:notarize
 ```
 
-Verify a built `.zip` or `.app` artifact (unpacks into a clean temp dir, checks
-bundle IDs, `codesign --verify --deep --strict`, Hardened Runtime, Developer ID
-authority, secure timestamp, entitlements, `xcrun stapler validate`,
-`spctl --assess --type execute -vv`, and clean-machine launch smoke test):
+Verify a built `.dmg`, `.zip`, or `.app` artifact (checks DMG signature/staple/
+Gatekeeper open policy and `Applications -> /Applications` symlink when given a
+`.dmg`, checks `Observe.app` bundle layout/name/IDs, `codesign --verify --deep
+--strict`, Hardened Runtime, Developer ID authority, secure timestamp,
+entitlements, `xcrun stapler validate`, `spctl --assess --type execute -vv`,
+and clean-machine launch smoke test):
 
 ```sh
-task app:mac:verify -- --artifact .build/fastlane/ObserveMacApp.zip --require-notarized --smoke-launch
+task app:mac:verify -- --artifact .build/fastlane/Observe.dmg --require-notarized --smoke-launch
 ```
 
 For local ad-hoc or non-notarized builds (verifies `codesign`, Hardened
 Runtime, entitlements, and smoke launch without requiring Apple notarization):
 
 ```sh
-task app:mac:verify -- --artifact /path/to/ObserveMacApp.app --allow-unnotarized --smoke-launch
+task app:mac:verify -- --artifact /path/to/Observe.app --allow-unnotarized --smoke-launch
 ```
 
 ## GitHub Actions release and clean-machine verification
@@ -158,17 +170,23 @@ or `workflow_call`:
 1. **`build-and-notarize`** (`environment: ios-release`): selects Xcode via
    `.github/scripts/select-xcode.sh --sdk macosx`, runs helper tests and
    `fastlane mac dry_run`, syncs Developer ID assets read-only, builds and
-   signs `ObserveMacApp.app` + `ObserveWidgets.appex`, submits to Apple
-   `notarytool --wait`, staples and validates the ticket, re-zips
-   `ObserveMacApp-<version>.zip`, and uploads the stapled zip and `*.dSYM.zip`
-   artifacts. Setting `dry_run: true` skips credentials/notarization and runs
-   preflight + notarization dry-run + unsigned macOS build verification.
+   signs `Observe.app` + `ObserveWidgets.appex`, notarizes and staples
+   `Observe.app`, packages `Observe-<version>.zip` and signed
+   `Observe-<version>.dmg`, notarizes and staples `Observe-<version>.dmg`, and
+   uploads the stapled `.dmg`, `.zip`, and `*.dSYM.zip` artifacts. Setting
+   `dry_run: true` skips credentials/notarization and runs preflight +
+   notarization dry-run + unsigned macOS build verification.
 2. **`verify-clean-machine`** (NO `environment`, NO secrets, NO keychain): runs
    on a fresh `xcode-27` runner that has never seen the Developer ID signing
-   identity, downloads the stapled zip, unpacks it cleanly, and runs
-   `app/scripts/verify-mac-artifact.sh --require-notarized --smoke-launch`
-   (`codesign --verify --deep --strict`, `xcrun stapler validate`,
-   `spctl --assess --type execute -vv`, and a clean-`HOME` launch smoke test).
+   identity, downloads the stapled artifacts, and runs
+   `app/scripts/verify-mac-artifact.sh --require-notarized --smoke-launch` on
+   `Observe-<version>.dmg` (verifying DMG signature/staple/Gatekeeper,
+   `Applications` symlink, `Observe.app` + `ObserveWidgets.appex` signatures,
+   and clean-`HOME` launch smoke test) plus `verify-mac-artifact.sh
+   --require-notarized` on `Observe-<version>.zip`.
+3. **`publish-release-assets`** (optional, enabled via `upload_to_release: true`):
+   attaches the verified `Observe-<version>.dmg` and `Observe-<version>.zip`
+   directly to GitHub Release `v<version>` via `gh release upload --clobber`.
 
 ## Debugging notarization failures
 
@@ -179,7 +197,7 @@ prints Apple's JSON diagnostics before failing. Common causes:
 - Missing Hardened Runtime (`flags=...runtime`) on the app or embedded
   `ObserveWidgets.appex`.
 - Missing secure timestamp (`--timestamp`).
-- Unsigned nested binaries or mismatched Team IDs between `ObserveMacApp.app`
+- Unsigned nested binaries or mismatched Team IDs between `Observe.app`
   and `ObserveWidgets.appex`.
 - Unresolved `$(TeamIdentifierPrefix)` / `$(AppIdentifierPrefix)` entitlements
   due to missing Direct distribution provisioning profiles.
@@ -199,7 +217,7 @@ The **Apple Signing Canary** (`.github/workflows/ios-signing-canary.yml`) runs
 monthly (`0 9 1 * *`) and on demand via `workflow_dispatch`. Its parallel
 `mac-signing-canary` job runs `fastlane mac match_developer_id readonly:true`,
 `fastlane mac build readonly:true`, and `verify-mac-artifact.sh
---require-developer-id --allow-unnotarized` (verifying both `ObserveMacApp.app`
+--require-developer-id --allow-unnotarized` (verifying both `Observe.app`
 and `ObserveWidgets.appex` Developer ID signatures without notarizing or
 uploading). On failure it opens or updates a `macOS signing canary failed`
 issue.

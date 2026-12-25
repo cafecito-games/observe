@@ -376,6 +376,10 @@ jobs:
         if: needs.changes.outputs.go == 'true'
         run: task test:apple-signing-env
 
+      - name: Test macOS DMG packaging helpers
+        if: needs.changes.outputs.go == 'true' || needs.changes.outputs.app == 'true'
+        run: task test:package-mac-dmg
+
       - uses: actions/cache/save@v6
         if: always() && needs.changes.outputs.go == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -723,6 +727,7 @@ jobs:
       - name: Fastlane unit tests & macOS dry-run
         run: |
           task test:apple-signing-env
+          task test:package-mac-dmg
           task app:fastlane:test
           task app:mac:fastlane:dry-run
 

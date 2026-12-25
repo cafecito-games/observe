@@ -2,22 +2,27 @@
 # Copyright (c) 2026 Cafecito Games LLC
 # SPDX-License-Identifier: MIT
 #
-# Verifies a built ObserveMacApp.app bundle or .zip archive:
-#   1. Unpacks .zip archives cleanly via ditto into an isolated temporary dir.
-#   2. Validates bundle identifiers and embedded ObserveWidgets.appex layout.
-#   3. Runs strict deep codesign verification on both ObserveWidgets.appex and
-#      ObserveMacApp.app.
-#   4. Confirms Hardened Runtime and required App Sandbox / App Group /
+# Verifies a built Observe.app bundle, .zip archive, or .dmg disk image:
+#   1. For .dmg images: validates codesign, stapled ticket, and Gatekeeper
+#      open assessment (when required), mounts read-only, verifies the
+#      Applications -> /Applications symlink, and copies Observe.app cleanly
+#      into an isolated staging directory.
+#   2. For .zip archives: unpacks cleanly via ditto into an isolated temp dir.
+#   3. Validates bundle name (Observe.app), executable (Observe), bundle
+#      identifiers, and embedded ObserveWidgets.appex layout.
+#   4. Runs strict deep codesign verification on both ObserveWidgets.appex and
+#      Observe.app.
+#   5. Confirms Hardened Runtime and required App Sandbox / App Group /
 #      Keychain entitlements on both targets (plus Developer ID Application
 #      authority and secure timestamp when required).
-#   5. Runs xcrun stapler validate and spctl --assess --type execute -vv when
+#   6. Runs xcrun stapler validate and spctl --assess --type execute -vv when
 #      --require-notarized is enabled (default).
-#   6. Optionally executes a bounded clean-machine launch smoke test
+#   7. Optionally executes a bounded clean-machine launch smoke test
 #      (--smoke-launch) in an isolated HOME environment.
 #
 # Usage:
 #   app/scripts/verify-mac-artifact.sh \
-#       [--artifact <path-to-.app-or-.zip>] \
+#       [--artifact <path-to-.dmg-.zip-or-.app>] \
 #       [--require-notarized | --allow-unnotarized] \
 #       [--require-developer-id] \
 #       [--smoke-launch] \
@@ -34,13 +39,15 @@ require_developer_id=0
 smoke_launch=0
 smoke_timeout=5
 
+expected_app_name="Observe"
+expected_app_bundle_name="${expected_app_name}.app"
 expected_app_bundle_id="games.cafecito.platform.observe.mac"
 expected_widgets_bundle_id="games.cafecito.platform.observe.mac.widgets"
 expected_app_group="group.games.cafecito.platform.observe"
 
 usage() {
     cat >&2 <<'EOF'
-Usage: verify-mac-artifact.sh [--artifact <path-to-.app-or-.zip>] [--require-notarized | --allow-unnotarized] [--require-developer-id] [--smoke-launch] [--smoke-timeout <seconds>]
+Usage: verify-mac-artifact.sh [--artifact <path-to-.dmg-.zip-or-.app>] [--require-notarized | --allow-unnotarized] [--require-developer-id] [--smoke-launch] [--smoke-timeout <seconds>]
 EOF
 }
 
@@ -88,14 +95,17 @@ if [[ ! "${smoke_timeout}" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 if [[ -z "${artifact_path}" ]]; then
-    if [[ -f "${app_root}/.build/fastlane/ObserveMacApp.zip" ]]; then
-        artifact_path="${app_root}/.build/fastlane/ObserveMacApp.zip"
-    elif [[ -d "${app_root}/.build/fastlane/ObserveMacApp.app" ]]; then
-        artifact_path="${app_root}/.build/fastlane/ObserveMacApp.app"
+    if [[ -f "${app_root}/.build/fastlane/${expected_app_name}.dmg" ]]; then
+        artifact_path="${app_root}/.build/fastlane/${expected_app_name}.dmg"
+    elif [[ -f "${app_root}/.build/fastlane/${expected_app_name}.zip" ]]; then
+        artifact_path="${app_root}/.build/fastlane/${expected_app_name}.zip"
+    elif [[ -d "${app_root}/.build/fastlane/${expected_app_bundle_name}" ]]; then
+        artifact_path="${app_root}/.build/fastlane/${expected_app_bundle_name}"
     else
-        printf 'ERROR: no --artifact provided and neither %s nor %s exists\n' \
-            "${app_root}/.build/fastlane/ObserveMacApp.zip" \
-            "${app_root}/.build/fastlane/ObserveMacApp.app" >&2
+        printf 'ERROR: no --artifact provided and none of %s, %s, or %s exist\n' \
+            "${app_root}/.build/fastlane/${expected_app_name}.dmg" \
+            "${app_root}/.build/fastlane/${expected_app_name}.zip" \
+            "${app_root}/.build/fastlane/${expected_app_bundle_name}" >&2
         exit 1
     fi
 fi
@@ -105,8 +115,19 @@ if [[ ! -e "${artifact_path}" ]]; then
     exit 1
 fi
 
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/observe-mac-verify.XXXXXX")"
+tmp_root="${TMPDIR:-/tmp}"
+tmp_root="${tmp_root%/}"
+work_dir="$(cd "$(mktemp -d "${tmp_root}/observe-mac-verify.XXXXXX")" && pwd -P)"
+dmg_mount=""
+dmg_mounted=0
 smoke_pid=""
+
+detach_dmg() {
+    if (( dmg_mounted == 1 )) && [[ -n "${dmg_mount}" ]]; then
+        hdiutil detach "${dmg_mount}" >/dev/null 2>&1 || diskutil eject force "${dmg_mount}" >/dev/null 2>&1 || true
+        dmg_mounted=0
+    fi
+}
 
 # shellcheck disable=SC2329
 cleanup() {
@@ -115,6 +136,7 @@ cleanup() {
         sleep 1
         kill -KILL "${smoke_pid}" 2>/dev/null || true
     fi
+    detach_dmg
     rm -rf "${work_dir}"
 }
 trap cleanup EXIT
@@ -122,13 +144,77 @@ trap cleanup EXIT
 app_path=""
 if [[ -d "${artifact_path}" ]]; then
     app_path="${artifact_path}"
+elif [[ "${artifact_path}" == *.dmg ]]; then
+    if (( require_notarized == 1 || require_developer_id == 1 )); then
+        echo "Verifying DMG signature on ${artifact_path}..."
+        codesign --verify --verbose=2 "${artifact_path}"
+        dmg_sign_info="$(codesign --display --verbose=4 "${artifact_path}" 2>&1)"
+        if ! printf '%s\n' "${dmg_sign_info}" | grep -Fq 'Authority=Developer ID Application:'; then
+            printf 'ERROR: %s is not signed with a Developer ID Application authority:\n%s\n' \
+                "${artifact_path}" "${dmg_sign_info}" >&2
+            exit 1
+        fi
+        if ! printf '%s\n' "${dmg_sign_info}" | grep -Eq '^(Signed Time|Timestamp)='; then
+            printf 'ERROR: %s is missing a secure signing timestamp:\n%s\n' \
+                "${artifact_path}" "${dmg_sign_info}" >&2
+            exit 1
+        fi
+        echo "PASS: DMG Developer ID signature and timestamp verified"
+    fi
+
+    if (( require_notarized == 1 )); then
+        echo "Validating stapled notarization ticket on DMG..."
+        xcrun stapler validate -v "${artifact_path}"
+        echo "PASS: DMG xcrun stapler validate succeeded"
+
+        echo "Assessing Gatekeeper open policy on DMG (spctl)..."
+        dmg_spctl_output="$(spctl --assess --type open --context context:primary-signature -vv "${artifact_path}" 2>&1)"
+        printf '%s\n' "${dmg_spctl_output}"
+        if ! printf '%s\n' "${dmg_spctl_output}" | grep -Fq 'accepted'; then
+            printf 'ERROR: Gatekeeper spctl assessment did not report accepted for DMG %s\n' "${artifact_path}" >&2
+            exit 1
+        fi
+        echo "PASS: Gatekeeper spctl --assess accepted DMG ${artifact_path}"
+    fi
+
+    dmg_mount="${work_dir}/dmg-mount"
+    mkdir -p "${dmg_mount}"
+    echo "Mounting ${artifact_path} read-only at ${dmg_mount}..."
+    hdiutil attach -nobrowse -readonly -noverify -noautoopen -mountpoint "${dmg_mount}" "${artifact_path}" >/dev/null
+    dmg_mounted=1
+
+    applications_link="${dmg_mount}/Applications"
+    if [[ ! -L "${applications_link}" ]]; then
+        printf 'ERROR: DMG %s is missing the Applications symlink at %s\n' "${artifact_path}" "${applications_link}" >&2
+        exit 1
+    fi
+    applications_target="$(readlink "${applications_link}")"
+    if [[ "${applications_target}" != "/Applications" ]]; then
+        printf 'ERROR: DMG Applications symlink points to %q, expected %q\n' "${applications_target}" "/Applications" >&2
+        exit 1
+    fi
+    echo "PASS: DMG contains Applications -> /Applications symlink"
+
+    mounted_app="${dmg_mount}/${expected_app_bundle_name}"
+    if [[ ! -d "${mounted_app}" ]]; then
+        printf 'ERROR: DMG %s did not contain %s at volume root\n' "${artifact_path}" "${expected_app_bundle_name}" >&2
+        exit 1
+    fi
+
+    # Stage a copy outside the read-only DMG just like dragging to /Applications
+    # and detach immediately so subsequent checks and cleanup never race with the volume.
+    staged_dir="${work_dir}/staged"
+    mkdir -p "${staged_dir}"
+    ditto "${mounted_app}" "${staged_dir}/${expected_app_bundle_name}"
+    detach_dmg
+    app_path="${staged_dir}/${expected_app_bundle_name}"
 else
     unpacked_dir="${work_dir}/unpacked"
     mkdir -p "${unpacked_dir}"
     echo "Unpacking ${artifact_path} into ${unpacked_dir}..."
     ditto -x -k "${artifact_path}" "${unpacked_dir}"
-    if [[ -d "${unpacked_dir}/ObserveMacApp.app" ]]; then
-        app_path="${unpacked_dir}/ObserveMacApp.app"
+    if [[ -d "${unpacked_dir}/${expected_app_bundle_name}" ]]; then
+        app_path="${unpacked_dir}/${expected_app_bundle_name}"
     else
         app_path="$(find "${unpacked_dir}" -maxdepth 2 -type d -name '*.app' | LC_ALL=C sort | head -n 1 || true)"
     fi
@@ -138,7 +224,36 @@ else
     fi
 fi
 
-app_executable="${app_path}/Contents/MacOS/ObserveMacApp"
+actual_bundle_name="$(basename "${app_path}")"
+if [[ "${actual_bundle_name}" != "${expected_app_bundle_name}" ]]; then
+    printf 'ERROR: unexpected macOS app bundle name: got %q, expected %q\n' \
+        "${actual_bundle_name}" "${expected_app_bundle_name}" >&2
+    exit 1
+fi
+
+app_executable_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app_path}/Contents/Info.plist" 2>/dev/null || true)"
+app_bundle_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "${app_path}/Contents/Info.plist" 2>/dev/null || true)"
+app_display_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "${app_path}/Contents/Info.plist" 2>/dev/null || true)"
+
+if [[ "${app_executable_name}" != "${expected_app_name}" ]]; then
+    printf 'ERROR: unexpected CFBundleExecutable: got %q, expected %q\n' \
+        "${app_executable_name}" "${expected_app_name}" >&2
+    exit 1
+fi
+
+if [[ "${app_bundle_name}" != "${expected_app_name}" ]]; then
+    printf 'ERROR: unexpected CFBundleName: got %q, expected %q\n' \
+        "${app_bundle_name}" "${expected_app_name}" >&2
+    exit 1
+fi
+
+if [[ "${app_display_name}" != "${expected_app_name}" ]]; then
+    printf 'ERROR: unexpected CFBundleDisplayName: got %q, expected %q\n' \
+        "${app_display_name}" "${expected_app_name}" >&2
+    exit 1
+fi
+
+app_executable="${app_path}/Contents/MacOS/${expected_app_name}"
 widgets_appex="${app_path}/Contents/PlugIns/ObserveWidgets.appex"
 
 if [[ ! -x "${app_executable}" ]]; then
@@ -155,7 +270,7 @@ app_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${app_p
 widgets_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${widgets_appex}/Contents/Info.plist" 2>/dev/null || true)"
 
 if [[ "${app_bundle_id}" != "${expected_app_bundle_id}" ]]; then
-    printf 'ERROR: unexpected ObserveMacApp CFBundleIdentifier: got %q, expected %q\n' \
+    printf 'ERROR: unexpected Observe CFBundleIdentifier: got %q, expected %q\n' \
         "${app_bundle_id}" "${expected_app_bundle_id}" >&2
     exit 1
 fi
@@ -166,12 +281,12 @@ if [[ "${widgets_bundle_id}" != "${expected_widgets_bundle_id}" ]]; then
     exit 1
 fi
 
-echo "PASS: Bundle layout and identifiers (${app_bundle_id}, ${widgets_bundle_id})"
+echo "PASS: Bundle layout, display name (${app_display_name}), and identifiers (${app_bundle_id}, ${widgets_bundle_id})"
 
 echo "Verifying strict deep code signatures..."
 codesign --verify --deep --strict --verbose=2 "${widgets_appex}"
 codesign --verify --deep --strict --verbose=2 "${app_path}"
-echo "PASS: Strict deep codesign verification succeeded for ObserveWidgets.appex and ObserveMacApp.app"
+echo "PASS: Strict deep codesign verification succeeded for ObserveWidgets.appex and ${expected_app_bundle_name}"
 
 inspect_signature_and_entitlements() {
     local target_path="$1"
@@ -229,12 +344,12 @@ inspect_signature_and_entitlements() {
 }
 
 inspect_signature_and_entitlements "${widgets_appex}" "ObserveWidgets.appex" 0
-inspect_signature_and_entitlements "${app_path}" "ObserveMacApp.app" 1
+inspect_signature_and_entitlements "${app_path}" "${expected_app_bundle_name}" 1
 
 if (( require_notarized == 1 )); then
-    echo "Validating stapled notarization ticket..."
+    echo "Validating stapled notarization ticket on ${expected_app_bundle_name}..."
     xcrun stapler validate -v "${app_path}"
-    echo "PASS: xcrun stapler validate succeeded"
+    echo "PASS: xcrun stapler validate succeeded for ${expected_app_bundle_name}"
 
     echo "Assessing Gatekeeper execution policy (spctl)..."
     spctl_output="$(spctl --assess --type execute -vv "${app_path}" 2>&1)"
@@ -271,7 +386,7 @@ if (( smoke_launch == 1 )); then
             exit_status="$?"
             set -e
             smoke_pid=""
-            printf 'ERROR: ObserveMacApp exited unexpectedly after %ds (exit=%d)\n' "${elapsed}" "${exit_status}" >&2
+            printf 'ERROR: %s exited unexpectedly after %ds (exit=%d)\n' "${expected_app_name}" "${elapsed}" "${exit_status}" >&2
             if [[ -s "${launch_log}" ]]; then
                 printf '--- launch output ---\n' >&2
                 cat "${launch_log}" >&2
@@ -297,5 +412,3 @@ if (( smoke_launch == 1 )); then
 
     echo "PASS: Clean-machine launch smoke test ran cleanly for ${smoke_timeout}s and terminated"
 fi
-
-echo "SUCCESS: Verified macOS artifact ${artifact_path}"
