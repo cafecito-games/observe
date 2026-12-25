@@ -119,12 +119,10 @@ public struct ObserveGitHubSettingsPane: View {
 
         if !status.isAvailableForFiling {
             Section("GitHub App") {
-                Text(
-                    "Run \(Text("observe github setup").font(.system(.callout, design: .monospaced))) "
-                        + "on your Observe server to enable GitHub issue filing."
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                Text(Self.unconfiguredServerMessage)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
         } else {
             connectionDetailsSection(store: store, status: status)
@@ -224,5 +222,15 @@ public struct ObserveGitHubSettingsPane: View {
             return
         }
         store = coordinator.makeGitHubStore(for: serverID)?.store
+    }
+
+    internal static var unconfiguredServerMessage: AttributedString {
+        var command = AttributedString("observe github setup")
+        command.font = .system(.callout, design: .monospaced)
+
+        var message = AttributedString("Run ")
+        message.append(command)
+        message.append(AttributedString(" on your Observe server to enable GitHub issue filing."))
+        return message
     }
 }
