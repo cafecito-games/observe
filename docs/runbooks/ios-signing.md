@@ -6,6 +6,9 @@ SPDX-License-Identifier: MIT
 This runbook covers code signing and internal TestFlight publishing for
 **Observe GuardTower** (`games.cafecito.platform.observe`).
 
+For macOS Developer ID signing, notarization, stapling, and clean-machine
+verification, see [`docs/runbooks/mac-signing.md`](mac-signing.md).
+
 ## Release model
 
 Observe iOS releases use the root server version (`vX.Y.Z`). The Release
@@ -30,7 +33,7 @@ must receive their version from the root Release workflow or an explicit
 | Match repository | `git@github.com:cafecito-games/ios-certificates.git` |
 | Provisioning profiles | `match AppStore games.cafecito.platform.observe`, `match AppStore games.cafecito.platform.observe.widgets` |
 | Distribution | Internal TestFlight only |
-| Required iPhoneOS SDK | `ObserveFastlane::MIN_IOS_SDK_VERSION` |
+| Required iPhoneOS SDK | `ObserveFastlane::MIN_IOS_SDK_VERSION` (`27.0+`, hosted `xcode-27`) |
 
 The `ObserveApp` App Store profile must include Push Notifications (`aps-environment`) and App Groups (`group.games.cafecito.platform.observe`); the `ObserveWidgets` App Store profile must include App Groups (`group.games.cafecito.platform.observe`).
 
@@ -118,10 +121,12 @@ using it directly.
 
 ## Signing canary
 
-The **iOS Signing Canary** runs monthly and can also be dispatched manually. It
-performs a read-only match sync and builds a signed Release IPA without
-uploading it. On failure it opens or updates an `iOS signing canary failed`
-issue.
+The **Apple Signing Canary** (`.github/workflows/ios-signing-canary.yml`) runs
+monthly and can also be dispatched manually. Its `signing-canary` job performs
+a read-only match sync and builds a signed Release IPA without uploading it
+(alongside the parallel `mac-signing-canary` job documented in
+[`docs/runbooks/mac-signing.md`](mac-signing.md)). On failure it opens or
+updates an `iOS signing canary failed` issue.
 
 When the canary fails:
 

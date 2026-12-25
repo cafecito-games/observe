@@ -42,7 +42,7 @@ jobs:
     # Apple signing material lives in this protected environment. Repository
     # and private-only organization secrets are not exposed to this public repo.
     environment: ios-release
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     permissions:
       contents: read
@@ -86,39 +86,7 @@ jobs:
       # Select an Xcode toolchain that satisfies the App Store SDK floor from
       # ObserveFastlane::MIN_IOS_SDK_VERSION (single source of truth).
       - name: Select Xcode for App Store SDK floor
-        run: |
-          set -euo pipefail
-
-          floor="$(ruby -r ./app/fastlane/release_helpers -e \
-            'print ObserveFastlane::MIN_IOS_SDK_VERSION')"
-          echo "Required iPhoneOS SDK floor: ${floor}"
-
-          selected=""
-          selected_sdk=""
-          while read -r developer_dir; do
-            sdk="$(DEVELOPER_DIR="${developer_dir}" \
-              xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
-            [[ -n "${sdk}" ]] || continue
-            if ruby -r ./app/fastlane/release_helpers -e \
-              'exit ObserveFastlane.parse_ios_sdk_version(ARGV[0]) >= ObserveFastlane::MIN_IOS_SDK_VERSION' \
-              "${sdk}" 2>/dev/null; then
-              selected="${developer_dir}"
-              selected_sdk="${sdk}"
-              break
-            fi
-          done < <(find /Applications -maxdepth 1 -name 'Xcode*.app' \
-            -exec printf '%s/Contents/Developer\n' {} \; | sort -Vr)
-
-          if [[ -z "${selected}" ]]; then
-            echo "::error::No Xcode on this runner provides iPhoneOS SDK ${floor} or later."
-            find /Applications -maxdepth 1 -name 'Xcode*.app' -print
-            exit 1
-          fi
-
-          echo "Selecting ${selected} (iPhoneOS SDK ${selected_sdk})"
-          sudo xcode-select -s "${selected}"
-          xcodebuild -version
-          echo "DEVELOPER_DIR=${selected}" >> "${GITHUB_ENV}"
+        run: .github/scripts/select-xcode.sh --sdk iphoneos --apply --github-env "$GITHUB_ENV"
 
       - name: Ensure XcodeGen is installed
         run: |

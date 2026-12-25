@@ -6,3 +6,4 @@ report.xml
 *.cer
 *.p12
 *.mobileprovision
+*.provisionprofile

@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       go: ${{ steps.filter.outputs.go }}
-      ios: ${{ steps.filter.outputs.ios }}
+      app: ${{ steps.filter.outputs.app }}
       contracts: ${{ steps.filter.outputs.contracts }}
       sdk_integration: ${{ steps.filter.outputs.sdk_integration }}
       scout_integration: ${{ steps.filter.outputs.scout_integration }}
@@ -66,7 +66,7 @@ jobs:
           emit_all_true() {
             {
               echo "go=true"
-              echo "ios=true"
+              echo "app=true"
               echo "contracts=true"
               echo "sdk_integration=true"
               echo "scout_integration=true"
@@ -91,7 +91,7 @@ jobs:
           fi
 
           go_changed="false"
-          ios_changed="false"
+          app_changed="false"
           contracts_changed="false"
           sdk_integration_changed="false"
           scout_integration_changed="false"
@@ -105,8 +105,8 @@ jobs:
                 ;;
             esac
             case "$file" in
-              app/*|api/*|Taskfile.yml|.github/workflows/pr-checks.yml|.github/scripts/run-contract-check.sh)
-                ios_changed="true"
+              app/*|api/*|Taskfile.yml|.github/workflows/pr-checks.yml|.github/scripts/run-contract-check.sh|.github/scripts/select-xcode.sh|.github/scripts/check-observekit-imports.sh)
+                app_changed="true"
                 ;;
             esac
             case "$file" in
@@ -138,7 +138,7 @@ jobs:
 
           {
             echo "go=${go_changed}"
-            echo "ios=${ios_changed}"
+            echo "app=${app_changed}"
             echo "contracts=${contracts_changed}"
             echo "sdk_integration=${sdk_integration_changed}"
             echo "scout_integration=${scout_integration_changed}"
@@ -368,6 +368,10 @@ jobs:
           task check:observekit-imports
           task test:observekit-imports
 
+      - name: Test Xcode selection & SDK floor guard
+        if: needs.changes.outputs.go == 'true'
+        run: task test:select-xcode
+
       - uses: actions/cache/save@v6
         if: always() && needs.changes.outputs.go == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
@@ -595,7 +599,7 @@ jobs:
   ios-checks:
     name: iOS Build, Lint & Test
     needs: [changes]
-    if: needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -605,6 +609,9 @@ jobs:
         with:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Select Xcode for iOS SDK floor
+        run: .github/scripts/select-xcode.sh --sdk iphoneos --apply --github-env "$GITHUB_ENV"
 
       - name: Ensure SwiftLint is installed
         run: |
@@ -642,6 +649,88 @@ jobs:
           --kind swift-test
           --repro "task app:test"
           -- task app:test:without-building
+
+      - uses: actions/cache/save@v6
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.app-spm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: app/.build/DerivedData/SourcePackages
+          key: app-spm-${{ runner.os }}-${{ hashFiles('app/Package.swift', 'app/Package.resolved') }}
+
+  mac-checks:
+    name: macOS Build & Test
+    needs: [changes]
+    if: needs.changes.outputs.app == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: go-task/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Select Xcode for macOS SDK floor
+        run: .github/scripts/select-xcode.sh --sdk macosx --apply --github-env "$GITHUB_ENV"
+
+      - name: Ensure Fastlane is installed
+        run: |
+          set -euo pipefail
+          if command -v fastlane >/dev/null 2>&1; then
+            fastlane --version | head -n 5
+            exit 0
+          fi
+
+          ruby_bin=""
+          while read -r candidate; do
+            if [[ -x "${candidate}/gem" ]]; then
+              ruby_bin="${candidate}"
+              break
+            fi
+          done < <(
+            printf '%s\n' /opt/homebrew/opt/ruby/bin
+            printf '%s\n' /opt/homebrew/opt/ruby@*/bin | sort -Vr
+          )
+
+          if [[ -z "${ruby_bin}" ]]; then
+            echo "::error::No Homebrew Ruby found under /opt/homebrew/opt/ruby*/bin."
+            exit 1
+          fi
+
+          export PATH="${ruby_bin}:${PATH}"
+          gem install fastlane \
+            --version "$(tr -d '[:space:]' < app/fastlane/.fastlane-version)" \
+            --no-document --user-install
+
+          gem_bin="$(ruby -e 'require "rubygems"; print Gem.user_dir')/bin"
+          {
+            echo "${gem_bin}"
+            echo "${ruby_bin}"
+          } >> "${GITHUB_PATH}"
+
+      - uses: actions/cache/restore@v6
+        id: app-spm-cache
+        with:
+          path: app/.build/DerivedData/SourcePackages
+          key: app-spm-${{ runner.os }}-${{ hashFiles('app/Package.swift', 'app/Package.resolved') }}
+          restore-keys: app-spm-${{ runner.os }}-
+
+      - name: Fastlane unit tests & macOS dry-run
+        run: |
+          task app:fastlane:test
+          task app:mac:fastlane:dry-run
+
+      - name: Build macOS targets
+        run: task app:mac:build
+
+      - name: Run macOS Swift Testing suites
+        run: >-
+          .github/scripts/run-contract-check.sh
+          --name "macOS Swift contract & unit tests"
+          --kind swift-test
+          --repro "task app:mac:test"
+          -- task app:mac:test:without-building
 
       - uses: actions/cache/save@v6
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.app-spm-cache.outputs.cache-hit != 'true'

@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Cafecito Games LLC
 # SPDX-License-Identifier: MIT
 
+require "base64"
 require "tmpdir"
 require_relative "release_helpers"
 
@@ -69,33 +70,71 @@ end
 
 class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
   BUNDLE_ID = "games.cafecito.platform.observe"
+  MAC_BUNDLE_ID = "games.cafecito.platform.observe.mac"
+
+  def test_sdk_floors_match_xcode_27
+    assert_equal Gem::Version.new("27.0"), ObserveFastlane::MIN_IOS_SDK_VERSION
+    assert_equal Gem::Version.new("27.0"), ObserveFastlane::MIN_MACOS_SDK_VERSION
+    assert_equal Gem::Version.new("27.0"), ObserveFastlane.min_sdk_version("iphoneos")
+    assert_equal Gem::Version.new("27.0"), ObserveFastlane.min_sdk_version("macosx")
+    assert_raises(ArgumentError) { ObserveFastlane.min_sdk_version("watchos") }
+  end
 
   def test_accepts_minimum_and_newer_ios_sdks
-    assert_equal Gem::Version.new("26.0"), ObserveFastlane.validate_ios_sdk!(
-      sdk_version: "26.0\n",
-      xcode_path: "/Applications/Xcode_26.app/Contents/Developer"
+    assert_equal Gem::Version.new("27.0"), ObserveFastlane.validate_ios_sdk!(
+      sdk_version: "27.0\n",
+      xcode_path: "/Applications/Xcode_27.0.app/Contents/Developer"
     )
-    assert_equal Gem::Version.new("27.1"), ObserveFastlane.validate_ios_sdk!(
-      sdk_version: "27.1",
-      xcode_path: "/Applications/Xcode_27.app/Contents/Developer"
+    assert_equal Gem::Version.new("27.2"), ObserveFastlane.validate_ios_sdk!(
+      sdk_version: "27.2",
+      xcode_path: "/Applications/Xcode_27.2.app/Contents/Developer"
     )
   end
 
   def test_rejects_outdated_or_malformed_ios_sdk
     err = assert_raises(ObserveFastlane::UnsupportedIOSSDKError) do
       ObserveFastlane.validate_ios_sdk!(
-        sdk_version: "18.5",
-        xcode_path: "/Applications/Xcode_16.app/Contents/Developer"
+        sdk_version: "26.2",
+        xcode_path: "/Applications/Xcode_26.app/Contents/Developer"
       )
     end
-    assert_includes err.message, "18.5"
-    assert_includes err.message, "/Applications/Xcode_16.app/Contents/Developer"
+    assert_includes err.message, "26.2"
+    assert_includes err.message, "27.0"
+    assert_includes err.message, "/Applications/Xcode_26.app/Contents/Developer"
 
     assert_raises(ArgumentError) do
       ObserveFastlane.validate_ios_sdk!(sdk_version: "", xcode_path: "/Applications/Xcode.app/Contents/Developer")
     end
     assert_raises(ArgumentError) do
       ObserveFastlane.validate_ios_sdk!(sdk_version: "not-a-sdk", xcode_path: "/Applications/Xcode.app/Contents/Developer")
+    end
+  end
+
+  def test_accepts_minimum_and_newer_macos_sdks_and_rejects_outdated
+    assert_equal Gem::Version.new("27.0"), ObserveFastlane.validate_macos_sdk!(
+      sdk_version: "27.0\n",
+      xcode_path: "/Applications/Xcode_27.0.app/Contents/Developer"
+    )
+    assert_equal Gem::Version.new("27.3"), ObserveFastlane.validate_macos_sdk!(
+      sdk_version: "27.3",
+      xcode_path: "/Applications/Xcode.app/Contents/Developer"
+    )
+
+    err = assert_raises(ObserveFastlane::UnsupportedMacOSSDKError) do
+      ObserveFastlane.validate_macos_sdk!(
+        sdk_version: "26.4",
+        xcode_path: "/Applications/Xcode_26.app/Contents/Developer"
+      )
+    end
+    assert_includes err.message, "26.4"
+    assert_includes err.message, "27.0"
+    assert_includes err.message, "/Applications/Xcode_26.app/Contents/Developer"
+
+    assert_raises(ArgumentError) do
+      ObserveFastlane.validate_macos_sdk!(sdk_version: "", xcode_path: "/Applications/Xcode.app/Contents/Developer")
+    end
+    assert_raises(ArgumentError) do
+      ObserveFastlane.validate_macos_sdk!(sdk_version: "bad", xcode_path: "/Applications/Xcode.app/Contents/Developer")
     end
   end
 
@@ -300,6 +339,9 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
       assert_raises(ObserveFastlane::ConfigurationError) do
         ObserveFastlane.resolve_api_key_params(env: {}, ios_dir: dir)
       end
+
+      refute ObserveFastlane.api_key_env_configured?(env: {})
+      assert_equal true, ObserveFastlane.api_key_env_configured?(env: { "APP_STORE_CONNECT_API_KEY_ID" => "X" })
     end
   end
 
@@ -324,6 +366,164 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
       bundle_id: BUNDLE_ID,
       env: { "sigh_#{BUNDLE_ID}_appstore_profile-name" => "Custom Match Profile" }
     )
+  end
+
+  def test_resolve_mac_team_id_profiles_signing_targets_and_export_options
+    assert_equal "TEAM123456", ObserveFastlane.resolve_mac_team_id(
+      bundle_id: MAC_BUNDLE_ID,
+      env: { "APPLE_TEAM_ID" => "TEAM123456" }
+    )
+    assert_equal "MACTEAM999", ObserveFastlane.resolve_mac_team_id(
+      bundle_id: MAC_BUNDLE_ID,
+      env: { "sigh_#{MAC_BUNDLE_ID}_developer_id_macos_team-id" => "MACTEAM999" }
+    )
+    assert_raises(ObserveFastlane::ConfigurationError) do
+      ObserveFastlane.resolve_mac_team_id(bundle_id: MAC_BUNDLE_ID, env: {})
+    end
+
+    assert_equal(
+      {
+        "games.cafecito.platform.observe.mac" => "match Direct games.cafecito.platform.observe.mac macos",
+        "games.cafecito.platform.observe.mac.widgets" => "match Direct games.cafecito.platform.observe.mac.widgets macos"
+      },
+      ObserveFastlane.resolve_mac_provisioning_profiles(env: {})
+    )
+
+    custom_env = {
+      "sigh_games.cafecito.platform.observe.mac_developer_id_macos_profile-name" => "Mac App Direct Profile",
+      "sigh_games.cafecito.platform.observe.mac.widgets_developer_id_macos_profile-name" => "Mac Widgets Direct Profile"
+    }
+    profiles = ObserveFastlane.resolve_mac_provisioning_profiles(env: custom_env)
+    assert_equal(
+      {
+        "games.cafecito.platform.observe.mac" => "Mac App Direct Profile",
+        "games.cafecito.platform.observe.mac.widgets" => "Mac Widgets Direct Profile"
+      },
+      profiles
+    )
+
+    assert_equal(
+      [
+        {
+          target: "ObserveMacApp",
+          bundle_id: "games.cafecito.platform.observe.mac",
+          profile_name: "Mac App Direct Profile"
+        },
+        {
+          target: "ObserveWidgets",
+          bundle_id: "games.cafecito.platform.observe.mac.widgets",
+          profile_name: "Mac Widgets Direct Profile"
+        }
+      ],
+      ObserveFastlane.resolve_mac_signing_targets(env: custom_env)
+    )
+
+    export_opts = ObserveFastlane.mac_export_options(team_id: "TEAM123456", provisioning_profiles: profiles)
+    assert_equal(
+      {
+        method: "developer-id",
+        signingStyle: "manual",
+        signingCertificate: "Developer ID Application",
+        teamID: "TEAM123456",
+        provisioningProfiles: profiles
+      },
+      export_opts
+    )
+  end
+
+  def test_notarytool_command_builders_result_parser_and_ephemeral_key_file
+    submit_cmd = ObserveFastlane.notarytool_submit_command(
+      archive_path: "/tmp/ObserveMacApp.zip",
+      key_path: "/tmp/AuthKey.p8",
+      key_id: "KEY1234567",
+      issuer_id: "issuer-uuid-1234",
+      timeout: "45m"
+    )
+    assert_equal(
+      [
+        "xcrun", "notarytool", "submit", "/tmp/ObserveMacApp.zip",
+        "--key", "/tmp/AuthKey.p8",
+        "--key-id", "KEY1234567",
+        "--issuer", "issuer-uuid-1234",
+        "--wait", "--timeout", "45m",
+        "--output-format", "json"
+      ],
+      submit_cmd
+    )
+
+    log_cmd = ObserveFastlane.notarytool_log_command(
+      submission_id: "sub-uuid-999",
+      key_path: "/tmp/AuthKey.p8",
+      key_id: "KEY1234567",
+      issuer_id: "issuer-uuid-1234"
+    )
+    assert_equal(
+      [
+        "xcrun", "notarytool", "log", "sub-uuid-999",
+        "--key", "/tmp/AuthKey.p8",
+        "--key-id", "KEY1234567",
+        "--issuer", "issuer-uuid-1234"
+      ],
+      log_cmd
+    )
+
+    assert_raises(ObserveFastlane::ConfigurationError) do
+      ObserveFastlane.notarytool_submit_command(
+        archive_path: "/tmp/ObserveMacApp.zip",
+        key_path: "/tmp/AuthKey.p8",
+        key_id: "KEY123",
+        issuer_id: "issuer",
+        timeout: "0m"
+      )
+    end
+
+    accepted = ObserveFastlane.parse_notarytool_submit_result(
+      '{"id":"sub-1","status":"Accepted","message":"Successfully received submission info"}'
+    )
+    assert_equal({ id: "sub-1", status: "Accepted", message: "Successfully received submission info" }, accepted)
+    assert_equal true, ObserveFastlane.notarization_accepted?(accepted)
+
+    rejected = ObserveFastlane.parse_notarytool_submit_result(
+      '{"id":"sub-2","status":"Invalid","message":"Processing complete"}'
+    )
+    refute ObserveFastlane.notarization_accepted?(rejected)
+    assert_equal "sub-2", rejected[:id]
+
+    assert_raises(ObserveFastlane::ConfigurationError) do
+      ObserveFastlane.parse_notarytool_submit_result("not-json")
+    end
+
+    pem = "-----BEGIN PRIVATE KEY-----\nnotary-test\n-----END PRIVATE KEY-----\n"
+    encoded = Base64.strict_encode64(pem)
+    ephemeral_path = nil
+    ObserveFastlane.with_notarytool_credentials(
+      key_id: "KEY1234567",
+      issuer_id: "issuer-uuid-1234",
+      key_content: encoded,
+      is_key_content_base64: true
+    ) do |creds|
+      ephemeral_path = creds[:key_path]
+      assert_equal "KEY1234567", creds[:key_id]
+      assert_equal "issuer-uuid-1234", creds[:issuer_id]
+      assert_equal pem, File.read(ephemeral_path)
+      assert_equal 0o600, File.stat(ephemeral_path).mode & 0o777
+    end
+    refute File.exist?(ephemeral_path), "ephemeral notary key must be cleaned up after block returns"
+  end
+
+  def test_validate_mac_project_config_accepts_repo_and_rejects_drift
+    app_dir = File.expand_path("../App", __dir__)
+    assert_equal true, ObserveFastlane.validate_mac_project_config!(app_dir: app_dir)
+
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "project.yml"), YAML.dump({ "targets" => {} }))
+      err = assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.validate_mac_project_config!(app_dir: dir)
+      end
+      assert_includes err.message, "missing AppIcon PNG"
+      assert_includes err.message, "missing target ObserveMacApp"
+      assert_includes err.message, "missing target ObserveWidgets"
+    end
   end
 
   def test_upload_to_testflight_options_enforces_internal_only_distribution
