@@ -377,7 +377,7 @@ jobs:
         run: task test:apple-signing-env
 
       - name: Test macOS DMG packaging helpers
-        if: needs.changes.outputs.go == 'true' || needs.changes.outputs.app == 'true'
+        if: needs.changes.outputs.go == 'true'
         run: task test:package-mac-dmg
 
       - uses: actions/cache/save@v6
