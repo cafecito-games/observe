@@ -171,72 +171,124 @@ public struct DashboardWidgetCardShell<Content: View>: View {
         .accessibilityValue(accessibilityValueText ?? "")
         .accessibilityHint(accessibilityHintText ?? "")
     }
+}
 
+extension DashboardWidgetCardShell {
+    @ViewBuilder
     private var headerRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: ObserveSpacing.sm) {
-            VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
-                Text(title)
-                    .font(presentationMode == .glance ? DashboardGlanceTokens.cardTitle : ObserveTypography.cardTitle)
-                    .foregroundStyle(titleColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    #if os(macOS)
-                        .help(title)
-                    #endif
-
-                if presentationMode == .viewer, let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(ObserveTypography.codeCompact)
-                        .foregroundStyle(ObserveColors.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        if let headerStatus {
+            ViewThatFits(in: .horizontal) {
+                horizontalHeaderWithBadge(headerStatus)
+                stackedHeaderWithBadge(headerStatus)
             }
-
-            Spacer(minLength: ObserveSpacing.xs)
-
-            if let headerStatus {
-                statusBadge(headerStatus)
-                    .layoutPriority(1)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: ObserveSpacing.sm) {
+                titleBlock
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                trailingHeaderAccessory
             }
-
-            #if os(macOS)
-                if presentationMode == .viewer && !menuActions.isEmpty {
-                    Menu {
-                        ForEach(menuActions) { item in
-                            Button {
-                                item.action()
-                            } label: {
-                                Label(item.title, systemImage: item.systemImage)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(ObserveTypography.captionSemibold)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .opacity(effectiveHovered ? 1 : 0)
-                    .allowsHitTesting(effectiveHovered)
-                    .help("Widget Actions")
-                    .accessibilityLabel("Widget actions for \(title)")
-                } else if presentationMode == .viewer && onTap != nil {
-                    Image(systemName: "chevron.right")
-                        .font(ObserveTypography.captionSemibold)
-                        .foregroundStyle(ObserveColors.textTertiary)
-                        .accessibilityHidden(true)
-                }
-            #else
-                if presentationMode == .viewer && onTap != nil {
-                    Image(systemName: "chevron.right")
-                        .font(ObserveTypography.captionSemibold)
-                        .foregroundStyle(ObserveColors.textTertiary)
-                        .accessibilityHidden(true)
-                }
-            #endif
         }
+    }
+
+    private func horizontalHeaderWithBadge(_ headerStatus: DashboardWidgetHeaderStatus) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: ObserveSpacing.sm) {
+            titleBlock
+                .frame(
+                    minWidth: DashboardLayoutTokens.cardHeaderTitleMinWidth,
+                    idealWidth: DashboardLayoutTokens.cardHeaderTitleMinWidth,
+                    maxWidth: .infinity,
+                    alignment: .leading
+                )
+
+            statusBadge(headerStatus)
+                .fixedSize()
+                .layoutPriority(1)
+
+            trailingHeaderAccessory
+        }
+    }
+
+    private func stackedHeaderWithBadge(_ headerStatus: DashboardWidgetHeaderStatus) -> some View {
+        VStack(alignment: .leading, spacing: ObserveSpacing.xs) {
+            HStack(alignment: .center, spacing: ObserveSpacing.xs) {
+                statusBadge(headerStatus)
+                    .fixedSize()
+
+                Spacer(minLength: 0)
+
+                trailingHeaderAccessory
+            }
+
+            titleBlock
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: ObserveSpacing.xxs) {
+            Text(title)
+                .font(presentationMode == .glance ? DashboardGlanceTokens.cardTitle : ObserveTypography.cardTitle)
+                .foregroundStyle(titleColor)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .allowsTightening(false)
+                .fixedSize(horizontal: false, vertical: true)
+                #if os(macOS)
+                    .help(title)
+                #endif
+
+            if presentationMode == .viewer, let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(ObserveTypography.codeCompact)
+                    .foregroundStyle(ObserveColors.textTertiary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .allowsTightening(false)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var trailingHeaderAccessory: some View {
+        #if os(macOS)
+            if presentationMode == .viewer && !menuActions.isEmpty {
+                Menu {
+                    ForEach(menuActions) { item in
+                        Button {
+                            item.action()
+                        } label: {
+                            Label(item.title, systemImage: item.systemImage)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(ObserveTypography.captionSemibold)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .opacity(effectiveHovered ? 1 : 0)
+                .allowsHitTesting(effectiveHovered)
+                .help("Widget Actions")
+                .accessibilityLabel("Widget actions for \(title)")
+            } else if presentationMode == .viewer && onTap != nil {
+                Image(systemName: "chevron.right")
+                    .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.textTertiary)
+                    .accessibilityHidden(true)
+            }
+        #else
+            if presentationMode == .viewer && onTap != nil {
+                Image(systemName: "chevron.right")
+                    .font(ObserveTypography.captionSemibold)
+                    .foregroundStyle(ObserveColors.textTertiary)
+                    .accessibilityHidden(true)
+            }
+        #endif
     }
 
     @ViewBuilder

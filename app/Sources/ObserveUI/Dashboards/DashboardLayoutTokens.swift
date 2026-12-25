@@ -82,6 +82,14 @@ public enum DashboardLayoutTokens: Sendable {
     /// Minimum row height for stacked `alert_status` rows on iOS/iPadOS.
     public static let alertStatusStackedRowMinHeightIOS: CGFloat = 36
 
+    /// Minimum width reserved for a widget card title beside a header status badge before
+    /// ``DashboardWidgetCardShell`` falls back to stacking the badge above a full-width title.
+    public static let cardHeaderTitleMinWidth: CGFloat = 96
+
+    /// Minimum content width required for stacked `alert_status` rows to display a single-line
+    /// label beside the icon and count before dropping to icon + count only.
+    public static let alertStatusStackedLabelMinWidth: CGFloat = 96
+
     #if os(macOS)
         /// Active platform threshold for `alert_status` regular labelled tiles.
         public static let alertStatusRegularMinWidth: CGFloat = alertStatusRegularMinWidthMacOS
