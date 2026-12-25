@@ -100,9 +100,9 @@ jobs:
         with:
           url: ${{ vars.BOVEDA_URL }}
           identity-id: ${{ vars.BOVEDA_IDENTITY_ID }}
-          project: ${{ vars.BOVEDA_PROJECT || 'uzirctl' }}
+          project: ${{ vars.BOVEDA_PROJECT || 'cafecito' }}
           environment: ${{ vars.BOVEDA_ENV || 'prod' }}
-          path: ${{ vars.BOVEDA_PATH || '/client/ios' }}
+          path: ${{ vars.BOVEDA_PATH || '/signing/apple' }}
           recursive: "false"
           secrets: |
             appstore_connect_key_id
@@ -168,7 +168,7 @@ jobs:
 
           ### Suggested Triage
           1. Check whether the Apple Distribution certificate or App Store provisioning profile in \`cafecito-games/ios-certificates\` has expired or been invalidated.
-          2. Verify the App Store Connect API key and \`cafecito-games/ios-certificates\` deploy key in Boveda (\`/client/ios\`) or GitHub Actions secrets.
+          2. Verify the App Store Connect API key and \`cafecito-games/ios-certificates\` deploy key in Boveda (\`cafecito/prod/signing/apple\`) or GitHub Actions secrets.
           3. Confirm the \`xcode-27\` runner Xcode satisfies \`ObserveFastlane::MIN_IOS_SDK_VERSION\`.
           4. Follow the remediation steps in [docs/runbooks/ios-signing.md](${runbook_url}) and re-run the **Apple Signing Canary** workflow via \`workflow_dispatch\` before closing this issue.
           EOF
@@ -278,9 +278,9 @@ jobs:
         with:
           url: ${{ vars.BOVEDA_URL }}
           identity-id: ${{ vars.BOVEDA_IDENTITY_ID }}
-          project: ${{ vars.BOVEDA_PROJECT || 'uzirctl' }}
+          project: ${{ vars.BOVEDA_PROJECT || 'cafecito' }}
           environment: ${{ vars.BOVEDA_ENV || 'prod' }}
-          path: ${{ vars.BOVEDA_PATH || '/client/ios' }}
+          path: ${{ vars.BOVEDA_PATH || '/signing/apple' }}
           recursive: "false"
           secrets: |
             appstore_connect_key_id
@@ -353,7 +353,7 @@ jobs:
 
           ### Suggested Triage
           1. Check whether the Developer ID Application certificate or Direct distribution provisioning profiles in \`cafecito-games/ios-certificates\` have expired or been invalidated.
-          2. Verify the App Store Connect API key and \`cafecito-games/ios-certificates\` deploy key in Boveda (\`/client/ios\`) or GitHub Actions secrets.
+          2. Verify the App Store Connect API key and \`cafecito-games/ios-certificates\` deploy key in Boveda (\`cafecito/prod/signing/apple\`) or GitHub Actions secrets.
           3. Confirm the \`xcode-27\` runner Xcode satisfies \`ObserveFastlane::MIN_MACOS_SDK_VERSION\`.
           4. Follow the remediation steps in [docs/runbooks/mac-signing.md](${runbook_url}) and re-run the **Apple Signing Canary** workflow via \`workflow_dispatch\` before closing this issue.
           EOF

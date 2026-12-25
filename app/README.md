@@ -538,9 +538,9 @@ See [`docs/runbooks/ios-signing.md`](../docs/runbooks/ios-signing.md) for iOS si
 
 ### Boveda Secret Layout
 
-`app/scripts/with-ios-secrets.sh` fetches only the required secrets via `boveda secret get --out-file --mode 0600` from project `uzirctl` (override via `OBSERVE_BOVEDA_PROJECT`, e.g. when migrating to a shared `cafecito` project), environment `prod` (`OBSERVE_BOVEDA_ENV`), path `/client/ios` (`OBSERVE_BOVEDA_PATH`), and optional `OBSERVE_BOVEDA_PROFILE`:
+`app/scripts/with-ios-secrets.sh` fetches only the required secrets via `boveda secret get --out-file --mode 0600` from project `cafecito` (`OBSERVE_BOVEDA_PROJECT`), environment `prod` (`OBSERVE_BOVEDA_ENV`), path `/signing/apple` (`OBSERVE_BOVEDA_PATH`), and optional `OBSERVE_BOVEDA_PROFILE`:
 
-| Boveda key (`/client/ios`) | Fastlane / CI env var | Notes |
+| Boveda key (`cafecito/prod/signing/apple`) | Fastlane / CI env var | Notes |
 | --- | --- | --- |
 | `appstore_connect_key_id` | `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect Team API Key ID |
 | `appstore_connect_issuer_id` | `APP_STORE_CONNECT_API_KEY_ISSUER_ID` | App Store Connect Issuer UUID |
@@ -576,7 +576,7 @@ VERSION=0.2.0 BUILD_NUMBER=42 task app:testflight
 - `.github/workflows/pr-checks.yml` gates PRs touching `app/` with both `ios-checks` and `mac-checks` on `xcode-27`, using `.github/scripts/select-xcode.sh` for fail-closed SDK-floor selection.
 - `.github/workflows/ios-testflight.yml` runs on `xcode-27` via `workflow_dispatch` or `workflow_call`, pins Fastlane from `app/fastlane/.fastlane-version`, selects an Xcode satisfying `ObserveFastlane::MIN_IOS_SDK_VERSION`, builds/uploads to internal TestFlight, and retains `*.dSYM.zip` for 90 days.
 - `.github/workflows/mac-release.yml` runs on `xcode-27` via `workflow_dispatch` or `workflow_call` (with an optional `dry_run` input), builds, Developer ID signs, notarizes, and staples `ObserveMacApp-<version>.zip`, then verifies Gatekeeper (`spctl --assess`), stapling, strict code signatures, and a clean-machine launch in a separate credential-free `verify-clean-machine` job.
-- Both release workflows and the signing canary share the protected `ios-release` environment. Authentication uses Boveda OIDC (`cafecito-games/boveda/action` with `vars.BOVEDA_URL`, `vars.BOVEDA_IDENTITY_ID`, and optional `vars.BOVEDA_PROJECT` defaulting to `uzirctl`, `vars.BOVEDA_ENV` defaulting to `prod`, `vars.BOVEDA_PATH` defaulting to `/client/ios`), falling back to direct environment secrets `APPSTORE_CONNECT_KEY_ID`, `APPSTORE_CONNECT_ISSUER_ID`, `APPSTORE_CONNECT_PRIVATE_KEY_BASE64`, `MATCH_PASSWORD`, and `MATCH_SSH_PRIVATE_KEY` (plus optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
+- Both release workflows and the signing canary share the protected `ios-release` environment. Authentication uses Boveda OIDC (`cafecito-games/boveda/action` with `vars.BOVEDA_URL`, `vars.BOVEDA_IDENTITY_ID`, and optional `vars.BOVEDA_PROJECT` defaulting to `cafecito`, `vars.BOVEDA_ENV` defaulting to `prod`, `vars.BOVEDA_PATH` defaulting to `/signing/apple`), falling back to direct environment secrets `APPSTORE_CONNECT_KEY_ID`, `APPSTORE_CONNECT_ISSUER_ID`, `APPSTORE_CONNECT_PRIVATE_KEY_BASE64`, `MATCH_PASSWORD`, and `MATCH_SSH_PRIVATE_KEY` (plus optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
 - `.github/workflows/release.yml` calls `ios-testflight.yml` after `goreleaser` only when repository variable `IOS_TESTFLIGHT_ENABLED` is set to `true`, so Linux Go and Docker releases remain unaffected if iOS signing secrets are not yet configured.
 - `.github/workflows/ios-signing-canary.yml` runs monthly and on demand on `xcode-27`, running parallel iOS (`signing-canary`) and macOS (`mac-signing-canary`) read-only signing syncs and signed Release archives without uploading or notarizing, opening or updating an alert issue on failure.
 

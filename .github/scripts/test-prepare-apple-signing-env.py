@@ -219,7 +219,7 @@ pathlib.Path({str(capture_json)!r}).write_text(json.dumps(payload), encoding="ut
                 "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
                 "OBSERVE_BOVEDA_PROJECT": "cafecito",
                 "OBSERVE_BOVEDA_ENV": "prod",
-                "OBSERVE_BOVEDA_PATH": "/client/ios",
+                "OBSERVE_BOVEDA_PATH": "/signing/apple",
                 "OBSERVE_BOVEDA_PROFILE": "operator-test",
             }
             subprocess.run(
@@ -243,7 +243,7 @@ pathlib.Path({str(capture_json)!r}).write_text(json.dumps(payload), encoding="ut
 
             calls = invocation_log.read_text(encoding="utf-8")
             self.assertIn("--profile operator-test", calls)
-            self.assertIn("--project cafecito --env prod --path /client/ios", calls)
+            self.assertIn("--project cafecito --env prod --path /signing/apple", calls)
             self.assertIn("secret get match_password", calls)
 
     def test_notarize_skips_match_password_and_dry_run_skips_boveda(self) -> None:
