@@ -623,4 +623,10 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
     assert_equal ["ObserveUI"], widget_products
     assert_equal "26.0", mac_app.fetch("deploymentTarget")
   end
+
+  def test_fastfile_never_stores_api_key_params_in_lane_context
+    fastfile = File.read(File.expand_path("Fastfile", __dir__))
+    refute fastfile.include?("lane_context[:OBSERVE_API_KEY_PARAMS]"),
+           "Fastfile must not store API key parameters in lane_context (printed verbatim on Fastlane failures)"
+  end
 end

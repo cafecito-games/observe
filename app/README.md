@@ -512,12 +512,12 @@ Run from the repository root on macOS (Xcode 27+ / Swift 6+, Task, SwiftLint, Xc
 - `task app:fastlane:test` — syntax-checks Fastlane Ruby files and runs helper unit tests (no Apple credentials needed).
 - `task app:fastlane:dry-run` — runs `fastlane ios dry_run` to validate the iOS SDK floor, AppIcon asset, Ruby syntax, and helper tests without Apple credentials.
 - `task app:mac:fastlane:dry-run` — runs `fastlane mac dry_run` to validate the macOS SDK floor, Mac `project.yml`/entitlements alignment, Ruby syntax, helper tests, and notarization command construction without Apple credentials.
-- `task app:match:setup` — provisions or updates the App Store provisioning profiles for `games.cafecito.platform.observe` and `games.cafecito.platform.observe.widgets` in `cafecito-games/ios-certificates` (`readonly:false`) via Infisical.
-- `task app:match:readonly` — syncs the App Store certificate and provisioning profiles read-only via Infisical.
+- `task app:match:setup` — provisions or updates the App Store provisioning profiles for `games.cafecito.platform.observe` and `games.cafecito.platform.observe.widgets` in `cafecito-games/ios-certificates` (`readonly:false`) via Boveda.
+- `task app:match:readonly` — syncs the App Store certificate and provisioning profiles read-only via Boveda.
 - `task app:match:refresh` — force-regenerates the App Store provisioning profiles (`readonly:false force:true`) after an App ID capability change.
-- `task app:testflight` — builds a signed Release `.ipa` and uploads **Observe GuardTower** (`games.cafecito.platform.observe`) to **internal TestFlight** via Infisical.
+- `task app:testflight` — builds a signed Release `.ipa` and uploads **Observe GuardTower** (`games.cafecito.platform.observe`) to **internal TestFlight** via Boveda.
 - `task app:mac:match:setup` / `task app:mac:match:readonly` — provisions or read-only syncs the Developer ID Application certificate and Direct macOS provisioning profiles for `games.cafecito.platform.observe.mac` and `games.cafecito.platform.observe.mac.widgets`.
-- `task app:mac:build:signed` — builds and Developer ID signs `ObserveMacApp.app` + embedded `ObserveWidgets.appex` via Fastlane and Infisical.
+- `task app:mac:build:signed` — builds and Developer ID signs `ObserveMacApp.app` + embedded `ObserveWidgets.appex` via Fastlane and Boveda.
 - `task app:mac:notarize` — submits `ObserveMacApp.zip` to Apple `notarytool --wait`, staples and validates the ticket, and re-zips for distribution (supports `dry_run:true`).
 - `task app:mac:verify` — verifies a built `.app` or `.zip` via `app/scripts/verify-mac-artifact.sh` (`codesign --verify --deep --strict`, Hardened Runtime, entitlements, `stapler validate`, `spctl --assess`, and `--smoke-launch`).
 - `task app:fixtures` — **Linux or macOS (Go 1.26+, no Xcode required)**: starts a live `observe-server`, seeds known telemetry, and captures populated, deterministic cross-midnight (`logs_midnight*.json`), and empty JSON contract fixtures into `app/Sources/ObserveTestKit/Fixtures/`. To refresh only the deterministic UTC-midnight fixtures without touching existing populated fixtures, run `go run -trimpath ./internal/tools capture-ios-fixtures --only-midnight --out ../app/Sources/ObserveTestKit/Fixtures` from `server/`. Drift against the live server is checked by `go test ./internal/tools/...` (`task server:test:race`).
@@ -533,19 +533,18 @@ See [`docs/runbooks/ios-signing.md`](../docs/runbooks/ios-signing.md) for iOS si
 ### Prerequisites
 
 - Xcode 27+ (matching `app/App/project.yml`; iPhoneOS and macOS SDK 27.0+ enforced by `ObserveFastlane::MIN_IOS_SDK_VERSION` and `ObserveFastlane::MIN_MACOS_SDK_VERSION` in `app/fastlane/release_helpers.rb`)
-- Fastlane (`app/fastlane/.fastlane-version` pins the CI version), XcodeGen, and the Infisical CLI (`brew install infisical/get-cli/infisical`)
+- Fastlane (`app/fastlane/.fastlane-version` pins the CI version), XcodeGen, and the Boveda CLI (`boveda`) enrolled against `https://vault.uzir.net` (or exported Fastlane env vars)
 - SSH access to `git@github.com:cafecito-games/ios-certificates.git` (or override via `MATCH_GIT_URL`)
-- Infisical credentials available via the Cafecito credential bridge (`~/.uzir/infisical-env.sh uzirctl`) or exported in the environment (`INFISICAL_PROJECT_ID` + `INFISICAL_CLIENT_ID`/`INFISICAL_CLIENT_SECRET` or `INFISICAL_TOKEN`)
 
-### Infisical Secret Layout
+### Boveda Secret Layout
 
-`app/scripts/with-ios-secrets.sh` loads secrets via `infisical run` from environment `prod`, path `/client/ios` (overridable via `OBSERVE_INFISICAL_PROJECT_ID`, `OBSERVE_INFISICAL_ENV`, and `OBSERVE_INFISICAL_PATH`):
+`app/scripts/with-ios-secrets.sh` fetches only the required secrets via `boveda secret get --out-file --mode 0600` from project `uzirctl` (override via `OBSERVE_BOVEDA_PROJECT`, e.g. when migrating to a shared `cafecito` project), environment `prod` (`OBSERVE_BOVEDA_ENV`), path `/client/ios` (`OBSERVE_BOVEDA_PATH`), and optional `OBSERVE_BOVEDA_PROFILE`:
 
-| Infisical key (`/client/ios`) | Fastlane / CI env var | Notes |
+| Boveda key (`/client/ios`) | Fastlane / CI env var | Notes |
 | --- | --- | --- |
 | `appstore_connect_key_id` | `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect Team API Key ID |
 | `appstore_connect_issuer_id` | `APP_STORE_CONNECT_API_KEY_ISSUER_ID` | App Store Connect Issuer UUID |
-| `appstore_connect_private_key_base64` | `APP_STORE_CONNECT_API_KEY_CONTENT` / `APP_STORE_CONNECT_API_KEY_P8` | Base64-encoded `.p8` key (kept in memory locally; mode-0600 temp file in CI) |
+| `appstore_connect_private_key_base64` | `APP_STORE_CONNECT_API_KEY_PATH` | Decoded to a mode-0600 temp `.p8` file and removed on exit |
 | `match_password` | `MATCH_PASSWORD` | Passphrase decrypting `cafecito-games/ios-certificates` |
 | `match_ssh_private_key_base64` | `MATCH_SSH_PRIVATE_KEY` | Base64-encoded read-only deploy key for CI access to `ios-certificates` |
 
@@ -577,7 +576,7 @@ VERSION=0.2.0 BUILD_NUMBER=42 task app:testflight
 - `.github/workflows/pr-checks.yml` gates PRs touching `app/` with both `ios-checks` and `mac-checks` on `xcode-27`, using `.github/scripts/select-xcode.sh` for fail-closed SDK-floor selection.
 - `.github/workflows/ios-testflight.yml` runs on `xcode-27` via `workflow_dispatch` or `workflow_call`, pins Fastlane from `app/fastlane/.fastlane-version`, selects an Xcode satisfying `ObserveFastlane::MIN_IOS_SDK_VERSION`, builds/uploads to internal TestFlight, and retains `*.dSYM.zip` for 90 days.
 - `.github/workflows/mac-release.yml` runs on `xcode-27` via `workflow_dispatch` or `workflow_call` (with an optional `dry_run` input), builds, Developer ID signs, notarizes, and staples `ObserveMacApp-<version>.zip`, then verifies Gatekeeper (`spctl --assess`), stapling, strict code signatures, and a clean-machine launch in a separate credential-free `verify-clean-machine` job.
-- Both release workflows and the signing canary share the protected `ios-release` environment. Authentication supports Infisical OIDC (`vars.INFISICAL_PROJECT_ID`, `vars.INFISICAL_IDENTITY_ID`, optional `vars.INFISICAL_HOST`), Infisical Universal Auth (`secrets.INFISICAL_CLIENT_ID`, `secrets.INFISICAL_CLIENT_SECRET`), or the environment secrets `APPSTORE_CONNECT_KEY_ID`, `APPSTORE_CONNECT_ISSUER_ID`, `APPSTORE_CONNECT_PRIVATE_KEY_BASE64`, `MATCH_PASSWORD`, and `MATCH_SSH_PRIVATE_KEY` (plus optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
+- Both release workflows and the signing canary share the protected `ios-release` environment. Authentication uses Boveda OIDC (`cafecito-games/boveda/action` with `vars.BOVEDA_URL`, `vars.BOVEDA_IDENTITY_ID`, and optional `vars.BOVEDA_PROJECT` defaulting to `uzirctl`, `vars.BOVEDA_ENV` defaulting to `prod`, `vars.BOVEDA_PATH` defaulting to `/client/ios`), falling back to direct environment secrets `APPSTORE_CONNECT_KEY_ID`, `APPSTORE_CONNECT_ISSUER_ID`, `APPSTORE_CONNECT_PRIVATE_KEY_BASE64`, `MATCH_PASSWORD`, and `MATCH_SSH_PRIVATE_KEY` (plus optional `APPLE_TEAM_ID` / `MATCH_KEYCHAIN_PASSWORD`).
 - `.github/workflows/release.yml` calls `ios-testflight.yml` after `goreleaser` only when repository variable `IOS_TESTFLIGHT_ENABLED` is set to `true`, so Linux Go and Docker releases remain unaffected if iOS signing secrets are not yet configured.
 - `.github/workflows/ios-signing-canary.yml` runs monthly and on demand on `xcode-27`, running parallel iOS (`signing-canary`) and macOS (`mac-signing-canary`) read-only signing syncs and signed Release archives without uploading or notarizing, opening or updating an alert issue on failure.
 

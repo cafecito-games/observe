@@ -232,6 +232,11 @@ tasks:
     cmds:
       - bash .github/scripts/test-select-xcode.sh
 
+  test:apple-signing-env:
+    desc: Run unit tests for Apple signing Boveda credential helpers
+    cmds:
+      - python3 .github/scripts/test-prepare-apple-signing-env.py
+
   test:release-scripts:
     desc: Run disposable-remote fixture tests for module release scripts
     cmds:
@@ -309,6 +314,7 @@ tasks:
       - task: check:observekit-imports
       - task: test:observekit-imports
       - task: test:select-xcode
+      - task: test:apple-signing-env
       - task: test:release-scripts
       - task: vulncheck
       - task: test:race
@@ -1284,28 +1290,28 @@ tasks:
       - fastlane mac dry_run
 
   app:mac:match:setup:
-    desc: Provision or update the Developer ID certificate and macOS profiles in cafecito-games/ios-certificates via Infisical
+    desc: Provision or update the Developer ID certificate and macOS profiles in cafecito-games/ios-certificates via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane mac match_developer_id readonly:false {{.CLI_ARGS}}
 
   app:mac:match:readonly:
-    desc: Sync the existing Developer ID certificate and macOS profiles read-only via Infisical
+    desc: Sync the existing Developer ID certificate and macOS profiles read-only via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane mac match_developer_id readonly:true {{.CLI_ARGS}}
 
   app:mac:build:signed:
-    desc: Build and Developer ID sign ObserveMacApp.app (with embedded ObserveWidgets.appex) via Infisical
+    desc: Build and Developer ID sign ObserveMacApp.app (with embedded ObserveWidgets.appex) via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane mac build {{.CLI_ARGS}}
 
   app:mac:notarize:
-    desc: Notarize, staple, validate, and re-zip ObserveMacApp.app via Apple notarytool and Infisical (supports dry_run:true)
+    desc: Notarize, staple, validate, and re-zip ObserveMacApp.app via Apple notarytool and Boveda (supports dry_run:true)
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
@@ -1319,28 +1325,28 @@ tasks:
       - ./scripts/verify-mac-artifact.sh {{.CLI_ARGS}}
 
   app:match:setup:
-    desc: Provision or update the App Store certificate and provisioning profile in cafecito-games/ios-certificates via Infisical
+    desc: Provision or update the App Store certificate and provisioning profile in cafecito-games/ios-certificates via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane ios match_appstore readonly:false {{.CLI_ARGS}}
 
   app:match:readonly:
-    desc: Sync the existing App Store certificate and provisioning profile read-only via Infisical
+    desc: Sync the existing App Store certificate and provisioning profile read-only via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane ios match_appstore readonly:true {{.CLI_ARGS}}
 
   app:match:refresh:
-    desc: Force-regenerate the App Store provisioning profile after an App ID capability change via Infisical
+    desc: Force-regenerate the App Store provisioning profile after an App ID capability change via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane ios refresh_profile
 
   app:testflight:
-    desc: Build a signed Release IPA and upload Observe GuardTower to internal TestFlight via Infisical
+    desc: Build a signed Release IPA and upload Observe GuardTower to internal TestFlight via Boveda
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:

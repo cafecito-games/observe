@@ -175,7 +175,7 @@ jobs:
     name: Publish iOS TestFlight
     needs: goreleaser
     # Opt-in via repository variable so Linux Go/Docker releases stay unaffected
-    # until Apple/Infisical signing credentials are configured on this repository.
+    # until Apple/Boveda signing credentials are configured on this repository.
     if: vars.IOS_TESTFLIGHT_ENABLED == 'true'
     uses: ./.github/workflows/ios-testflight.yml
     with:

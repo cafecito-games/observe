@@ -192,16 +192,35 @@ jobs:
             ONLY_ACTIVE_ARCH=YES \
             COMPILER_INDEX_STORE_ENABLE=NO
 
+      - name: Read Apple signing credentials from Boveda
+        id: boveda
+        if: steps.version.outputs.dry_run != 'true' && vars.BOVEDA_URL != '' && vars.BOVEDA_IDENTITY_ID != ''
+        uses: cafecito-games/boveda/action@00a108af2ed40b045f5be86f10ab10ca9acd4a1e # v0.5.0
+        with:
+          url: ${{ vars.BOVEDA_URL }}
+          identity-id: ${{ vars.BOVEDA_IDENTITY_ID }}
+          project: ${{ vars.BOVEDA_PROJECT || 'uzirctl' }}
+          environment: ${{ vars.BOVEDA_ENV || 'prod' }}
+          path: ${{ vars.BOVEDA_PATH || '/client/ios' }}
+          recursive: "false"
+          secrets: |
+            appstore_connect_key_id
+            appstore_connect_issuer_id
+            appstore_connect_private_key_base64
+            match_password
+            match_ssh_private_key_base64
+          export-env: "false"
+          write-files: |
+            appstore_connect_key_id: boveda/asc_key_id
+            appstore_connect_issuer_id: boveda/asc_issuer_id
+            appstore_connect_private_key_base64: boveda/asc_api_key.p8.raw
+            match_password: boveda/match_password
+            match_ssh_private_key_base64: boveda/match_deploy_key.raw
+
       - name: Prepare Apple signing credentials
         if: steps.version.outputs.dry_run != 'true'
         env:
-          INFISICAL_HOST: ${{ vars.INFISICAL_HOST }}
-          INFISICAL_PROJECT_ID: ${{ vars.INFISICAL_PROJECT_ID }}
-          INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID }}
-          INFISICAL_ENV: ${{ vars.INFISICAL_ENV || 'prod' }}
-          INFISICAL_PATH: ${{ vars.INFISICAL_PATH || '/client/ios' }}
-          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-          INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+          BOVEDA_WRITTEN_FILES: ${{ steps.boveda.outputs.written-files }}
           DIRECT_ASC_KEY_ID: ${{ secrets.APPSTORE_CONNECT_KEY_ID }}
           DIRECT_ASC_ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_ISSUER_ID }}
           DIRECT_ASC_KEY_P8: ${{ secrets.APPSTORE_CONNECT_PRIVATE_KEY_BASE64 }}
@@ -209,200 +228,7 @@ jobs:
           DIRECT_MATCH_SSH_PRIVATE_KEY: ${{ secrets.MATCH_SSH_PRIVATE_KEY }}
           DIRECT_MATCH_KEYCHAIN_PASSWORD: ${{ secrets.MATCH_KEYCHAIN_PASSWORD }}
           DIRECT_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          import base64
-          import json
-          import os
-          import pathlib
-          import secrets as pysecrets
-          import shlex
-          import subprocess
-          import urllib.parse
-          import urllib.request
-
-          def mask_value(value: str) -> None:
-              for line in value.splitlines():
-                  if line:
-                      print(f"::add-mask::{line}", flush=True)
-
-          def write_github_env(fh, name: str, value: str) -> None:
-              if "\n" in value or "\r" in value:
-                  raise SystemExit(f"Environment variable {name} must be a single line")
-              fh.write(f"{name}={value}\n")
-
-          def http_json(url: str, method: str = "GET", headers: dict | None = None, payload: dict | None = None) -> dict:
-              data = None
-              req_headers = {"Accept": "application/json"}
-              if headers:
-                  req_headers.update(headers)
-              if payload is not None:
-                  data = json.dumps(payload).encode("utf-8")
-                  req_headers["Content-Type"] = "application/json"
-              req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  return json.loads(resp.read().decode("utf-8"))
-
-          def decode_maybe_base64(value: str) -> str:
-              stripped = value.strip()
-              if stripped.startswith("-----BEGIN "):
-                  return stripped + "\n"
-              decoded = base64.b64decode(stripped).decode("utf-8")
-              return decoded if decoded.endswith("\n") else decoded + "\n"
-
-          def load_from_infisical() -> dict[str, str]:
-              host = (os.environ.get("INFISICAL_HOST") or "https://app.infisical.com").rstrip("/")
-              project_id = os.environ["INFISICAL_PROJECT_ID"].strip()
-              identity_id = os.environ.get("INFISICAL_IDENTITY_ID", "").strip()
-              client_id = os.environ.get("INFISICAL_CLIENT_ID", "").strip()
-              client_secret = os.environ.get("INFISICAL_CLIENT_SECRET", "").strip()
-              env_name = os.environ.get("INFISICAL_ENV", "prod").strip() or "prod"
-              secret_path = os.environ.get("INFISICAL_PATH", "/client/ios").strip() or "/client/ios"
-
-              if identity_id:
-                  req_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", "").strip()
-                  req_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "").strip()
-                  if not req_url or not req_token:
-                      raise SystemExit("Infisical OIDC requires ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-                  sep = "&" if "?" in req_url else "?"
-                  oidc_url = f"{req_url}{sep}audience=https%3A%2F%2Fgithub.com%2Fcafecito-games"
-                  oidc_jwt = http_json(oidc_url, headers={"Authorization": f"bearer {req_token}"}).get("value", "")
-                  if not oidc_jwt:
-                      raise SystemExit("GitHub OIDC endpoint returned an empty JWT")
-                  mask_value(oidc_jwt)
-                  auth = http_json(
-                      f"{host}/api/v1/auth/oidc-auth/login",
-                      method="POST",
-                      payload={"identityId": identity_id, "jwt": oidc_jwt},
-                  )
-              elif client_id and client_secret:
-                  auth = http_json(
-                      f"{host}/api/v1/auth/universal-auth/login",
-                      method="POST",
-                      payload={"clientId": client_id, "clientSecret": client_secret},
-                  )
-              else:
-                  raise SystemExit(
-                      "INFISICAL_PROJECT_ID is set, but neither INFISICAL_IDENTITY_ID (OIDC) "
-                      "nor INFISICAL_CLIENT_ID/INFISICAL_CLIENT_SECRET (Universal Auth) is configured"
-                  )
-
-              token = auth.get("accessToken", "")
-              if not token:
-                  raise SystemExit("Infisical authentication did not return an accessToken")
-              mask_value(token)
-
-              query = urllib.parse.urlencode(
-                  {
-                      "projectId": project_id,
-                      "environment": env_name,
-                      "secretPath": secret_path,
-                  }
-              )
-              body = http_json(
-                  f"{host}/api/v4/secrets?{query}",
-                  headers={"Authorization": f"Bearer {token}"},
-              )
-              result: dict[str, str] = {}
-              for item in body.get("secrets", []):
-                  key = item.get("secretKey", "")
-                  val = item.get("secretValue", "")
-                  if key and val:
-                      mask_value(val)
-                      result[key] = val
-              return result
-
-          if os.environ.get("INFISICAL_PROJECT_ID", "").strip():
-              infisical_secrets = load_from_infisical()
-              asc_key_id = os.environ.get("DIRECT_ASC_KEY_ID", "").strip() or infisical_secrets.get("appstore_connect_key_id", "").strip()
-              asc_issuer_id = os.environ.get("DIRECT_ASC_ISSUER_ID", "").strip() or infisical_secrets.get("appstore_connect_issuer_id", "").strip()
-              asc_key_raw = os.environ.get("DIRECT_ASC_KEY_P8", "").strip() or infisical_secrets.get("appstore_connect_private_key_base64", "").strip()
-              match_password = os.environ.get("DIRECT_MATCH_PASSWORD", "").strip() or infisical_secrets.get("match_password", "").strip()
-              match_ssh_raw = os.environ.get("DIRECT_MATCH_SSH_PRIVATE_KEY", "").strip() or infisical_secrets.get("match_ssh_private_key_base64", "").strip()
-              apple_team_id = os.environ.get("DIRECT_APPLE_TEAM_ID", "").strip() or infisical_secrets.get("apple_team_id", "").strip()
-          else:
-              asc_key_id = os.environ.get("DIRECT_ASC_KEY_ID", "").strip()
-              asc_issuer_id = os.environ.get("DIRECT_ASC_ISSUER_ID", "").strip()
-              asc_key_raw = os.environ.get("DIRECT_ASC_KEY_P8", "").strip()
-              match_password = os.environ.get("DIRECT_MATCH_PASSWORD", "").strip()
-              match_ssh_raw = os.environ.get("DIRECT_MATCH_SSH_PRIVATE_KEY", "").strip()
-              apple_team_id = os.environ.get("DIRECT_APPLE_TEAM_ID", "").strip()
-
-          missing = [
-              name
-              for name, value in [
-                  ("APPSTORE_CONNECT_KEY_ID", asc_key_id),
-                  ("APPSTORE_CONNECT_ISSUER_ID", asc_issuer_id),
-                  ("APPSTORE_CONNECT_PRIVATE_KEY_BASE64", asc_key_raw),
-                  ("MATCH_PASSWORD", match_password),
-                  ("MATCH_SSH_PRIVATE_KEY", match_ssh_raw),
-              ]
-              if not value
-          ]
-          if missing:
-              raise SystemExit(
-                  "Missing required Apple signing credentials: "
-                  + ", ".join(missing)
-                  + ". Add them as secrets of the ios-release environment; this "
-                  "repository is public, so organization secrets scoped to "
-                  "private repositories are never exposed to it."
-              )
-
-          asc_key_pem = decode_maybe_base64(asc_key_raw)
-          match_ssh_pem = decode_maybe_base64(match_ssh_raw)
-          keychain_password = (
-              os.environ.get("DIRECT_MATCH_KEYCHAIN_PASSWORD", "").strip()
-              or pysecrets.token_urlsafe(32)
-          )
-
-          for secret_value in (
-              asc_key_id,
-              asc_issuer_id,
-              asc_key_pem,
-              match_password,
-              match_ssh_pem,
-              keychain_password,
-          ):
-              mask_value(secret_value)
-
-          runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"])
-          p8_path = runner_temp / "asc_api_key.p8"
-          ssh_key_path = runner_temp / "match_deploy_key"
-
-          for path, content in ((p8_path, asc_key_pem), (ssh_key_path, match_ssh_pem)):
-              fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-              with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                  fh.write(content)
-
-          ssh_dir = pathlib.Path.home() / ".ssh"
-          ssh_dir.mkdir(mode=0o700, exist_ok=True)
-          known_hosts = ssh_dir / "known_hosts"
-          scan = subprocess.run(
-              ["ssh-keyscan", "-t", "ed25519,rsa", "github.com"],
-              check=True,
-              capture_output=True,
-              text=True,
-          )
-          with open(known_hosts, "a", encoding="utf-8") as fh:
-              fh.write(scan.stdout)
-
-          github_env = pathlib.Path(os.environ["GITHUB_ENV"])
-          with open(github_env, "a", encoding="utf-8") as fh:
-              write_github_env(fh, "APP_STORE_CONNECT_API_KEY_ID", asc_key_id)
-              write_github_env(fh, "APP_STORE_CONNECT_API_KEY_ISSUER_ID", asc_issuer_id)
-              write_github_env(fh, "APP_STORE_CONNECT_API_KEY_PATH", str(p8_path))
-              write_github_env(fh, "MATCH_PASSWORD", match_password)
-              write_github_env(fh, "MATCH_KEYCHAIN_PASSWORD", keychain_password)
-              write_github_env(
-                  fh,
-                  "GIT_SSH_COMMAND",
-                  f"ssh -i {shlex.quote(str(ssh_key_path))} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes",
-              )
-              if apple_team_id:
-                  write_github_env(fh, "APPLE_TEAM_ID", apple_team_id)
-          PY
+        run: python3 .github/scripts/prepare-apple-signing-env.py
 
       - name: Build, Developer ID sign, notarize, and staple ObserveMacApp
         if: steps.version.outputs.dry_run != 'true'
