@@ -252,18 +252,10 @@ import Testing
                 cornerHeight: 8 * ctx.scaleY,
                 transform: nil
             )
-            let pillColor: NSColor
-            if ctx.isFocused {
-                pillColor =
-                    ctx.isDark
-                    ? NSColor(srgbRed: 0.357, green: 0.549, blue: 1.0, alpha: 0.36)
-                    : NSColor(srgbRed: 0.133, green: 0.341, blue: 0.839, alpha: 0.90)
-            } else {
-                pillColor =
-                    ctx.isDark
-                    ? NSColor(white: 1.0, alpha: 0.11)
-                    : NSColor(white: 0.0, alpha: 0.08)
-            }
+            let pillColor: NSColor =
+                ctx.isFocused
+                ? .selectedContentBackgroundColor
+                : .unemphasizedSelectedContentBackgroundColor
             ctx.cgContext.addPath(pillPath)
             ctx.cgContext.setFillColor(pillColor.cgColor)
             ctx.cgContext.fillPath()

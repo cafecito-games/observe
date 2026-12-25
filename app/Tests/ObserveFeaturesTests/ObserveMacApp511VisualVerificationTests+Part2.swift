@@ -224,9 +224,9 @@ import Testing
             guard let firstSection = editContext.session.draft.sections.first else { return targetEntry }
             guard let firstWidget = firstSection.rows.first?.widgets.first else { return targetEntry }
             try editContext.session.select(.widget(firstWidget.id))
-            editContext.canvasController.setSectionStoredCollapsed(sectionID: firstSection.id, collapsed: true)
+            try editContext.session.setRefresh("10s")
             editContext.previewController.scheduleBoardCanvasSync(for: editContext.session)
-            try await Task.sleep(for: .milliseconds(650))
+            try await Task.sleep(for: .milliseconds(750))
             await editContext.previewController.previewStore.waitForActiveRefresh()
             return targetEntry
         }

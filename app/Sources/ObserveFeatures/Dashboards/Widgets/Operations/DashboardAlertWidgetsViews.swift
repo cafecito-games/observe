@@ -266,6 +266,7 @@ public struct DashboardAlertListWidgetView: View {
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: ObserveRadius.md, style: .continuous))
+        .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
     }
 
