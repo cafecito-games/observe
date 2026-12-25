@@ -195,6 +195,7 @@ public struct DashboardWidgetCardShell<Content: View>: View {
 
             if let headerStatus {
                 statusBadge(headerStatus)
+                    .layoutPriority(1)
             }
 
             #if os(macOS)

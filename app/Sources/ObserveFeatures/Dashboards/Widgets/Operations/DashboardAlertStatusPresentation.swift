@@ -52,6 +52,17 @@ internal enum DashboardAlertFormatting: Sendable {
         }
     }
 
+    static func statusTooltipLabel(for status: AlertStatus) -> String {
+        switch status {
+        case .firing:
+            return "Firing"
+        case .pending:
+            return "Pending"
+        case .ok:
+            return "OK"
+        }
+    }
+
     static func statusIconName(for status: AlertStatus) -> String {
         switch status {
         case .firing:
@@ -144,6 +155,37 @@ public struct DashboardAlertStatusPresentation: Sendable, Hashable {
 
     public var isEmpty: Bool {
         counts.total == 0
+    }
+
+    /// Deterministic firing, pending, and healthy status buckets shared across regular, compact,
+    /// and stacked layouts so spoken VoiceOver labels stay identical in every mode.
+    public var statusBuckets: [DashboardAlertStatusBucket] {
+        [
+            DashboardAlertStatusBucket(
+                id: "firing",
+                uppercaseLabel: "FIRING",
+                titleCaseLabel: "Firing",
+                systemImage: "exclamationmark.triangle.fill",
+                count: counts.firing,
+                accentSeverity: counts.firing > 0 ? .critical : .neutral
+            ),
+            DashboardAlertStatusBucket(
+                id: "pending",
+                uppercaseLabel: "PENDING",
+                titleCaseLabel: "Pending",
+                systemImage: "clock.fill",
+                count: counts.pending,
+                accentSeverity: counts.pending > 0 ? .warning : .neutral
+            ),
+            DashboardAlertStatusBucket(
+                id: "healthy",
+                uppercaseLabel: "HEALTHY",
+                titleCaseLabel: "Healthy",
+                systemImage: "checkmark.circle.fill",
+                count: counts.healthy,
+                accentSeverity: counts.healthy > 0 ? .healthy : .neutral
+            ),
+        ]
     }
 
     /// Builds a deterministic `alert_status` presentation from the shared board ``AlertsSnapshot``
