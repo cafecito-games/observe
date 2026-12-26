@@ -50,6 +50,10 @@ MAC_DMG_PATH = File.join(BUILD_OUTPUT_DIR, "#{MAC_APP_NAME}.dmg")
 PACKAGE_MAC_DMG_SCRIPT = File.join(IOS_DIR, "scripts", "package-mac-dmg.py")
 PACKAGE_MAC_DMG_TEST_SCRIPT = File.join(IOS_DIR, "scripts", "test-package-mac-dmg.py")
 VERIFY_MAC_ARTIFACT_SCRIPT = File.join(IOS_DIR, "scripts", "verify-mac-artifact.sh")
+GENERATE_MAC_APPCAST_SCRIPT = File.join(IOS_DIR, "scripts", "generate-mac-appcast.py")
+VERIFY_MAC_APPCAST_SCRIPT = File.join(IOS_DIR, "scripts", "verify-mac-appcast.py")
+MAC_APPCAST_TEST_SCRIPT = File.join(IOS_DIR, "scripts", "test-generate-mac-appcast.py")
+MAC_APPCAST_PATH = File.join(BUILD_OUTPUT_DIR, ObserveFastlane::MAC_APPCAST_FILENAME)
 
 def setup_api_key
   params = ObserveFastlane.resolve_api_key_params(env: ENV, ios_dir: IOS_DIR)
@@ -203,6 +207,21 @@ def verify_mac_codesign_signatures(app_path:)
 
   sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", widgets_appex)
   sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", app_path)
+
+  # Sparkle's helpers are signed individually by the Developer ID export, so
+  # each one is verified on its own rather than trusting the outer bundle.
+  sparkle_framework = File.join(app_path, "Contents", "Frameworks", "Sparkle.framework")
+  sparkle_current = File.join(sparkle_framework, "Versions", "Current")
+  [
+    File.join(sparkle_current, "XPCServices", "Installer.xpc"),
+    File.join(sparkle_current, "XPCServices", "Downloader.xpc"),
+    File.join(sparkle_current, "Autoupdate"),
+    File.join(sparkle_current, "Updater.app"),
+    sparkle_framework
+  ].each do |component|
+    UI.user_error!("Embedded Sparkle component not found at #{component}") unless File.exist?(component)
+    sh("codesign", "--verify", "--strict", "--verbose=2", component)
+  end
 end
 
 def archive_ipa(version:, build_number:)
@@ -263,7 +282,7 @@ rescue ObserveFastlane::ConfigurationError => e
   UI.user_error!(e.message)
 end
 
-def archive_mac_app(version:, build_number:)
+def archive_mac_app(version:, feed_url: nil)
   team_id = ObserveFastlane.resolve_mac_team_id(bundle_id: MAC_BUNDLE_ID, env: ENV)
   signing_targets = ObserveFastlane.resolve_mac_signing_targets(env: ENV)
   provisioning_profiles = ObserveFastlane.resolve_mac_provisioning_profiles(
@@ -302,13 +321,7 @@ def archive_mac_app(version:, build_number:)
       output_directory: BUILD_OUTPUT_DIR,
       output_name: MAC_APP_NAME,
       clean: true,
-      xcargs: [
-        "-skipPackagePluginValidation",
-        "MARKETING_VERSION=#{version}",
-        "CURRENT_PROJECT_VERSION=#{build_number}",
-        "ENABLE_HARDENED_RUNTIME=YES",
-        "OTHER_CODE_SIGN_FLAGS=--timestamp"
-      ].join(" "),
+      xcargs: ObserveFastlane.mac_build_xcargs(version: version, feed_url: feed_url).join(" "),
       export_options: ObserveFastlane.mac_export_options(
         team_id: team_id,
         provisioning_profiles: provisioning_profiles
@@ -459,14 +472,12 @@ platform :mac do
       env: ENV,
       project_yml_path: PROJECT_YML_PATH
     )
-    build_number = ObserveFastlane.next_build_number(
-      explicit: options[:build_number],
-      env: ENV,
-      latest_testflight_build: 0
-    )
     readonly = parse_bool(options[:readonly], default: true)
+    feed_url = options[:feed_url].to_s.strip
+    feed_url = nil if feed_url.empty?
 
-    UI.message("Building Observe for macOS (#{MAC_BUNDLE_IDS.join(', ')}) v#{version} (#{build_number}) with Developer ID")
+    UI.message("Building Observe for macOS (#{MAC_BUNDLE_IDS.join(', ')}) v#{version} with Developer ID")
+    UI.important("Overriding the Sparkle feed URL with #{feed_url}; this build must not be released") if feed_url
 
     generate_xcode_project
     match(
@@ -475,7 +486,7 @@ platform :mac do
       app_identifier: MAC_BUNDLE_IDS,
       readonly: readonly
     )
-    archive_mac_app(version: version, build_number: build_number)
+    archive_mac_app(version: version, feed_url: feed_url)
   rescue ObserveFastlane::ConfigurationError => e
     UI.user_error!(e.message)
   end
@@ -600,12 +611,109 @@ platform :mac do
     require_notarized = parse_bool(options[:require_notarized], default: true)
     require_developer_id = parse_bool(options[:require_developer_id], default: false)
     smoke_launch = parse_bool(options[:smoke_launch], default: true)
+    expected_feed_url = options[:expected_feed_url].to_s.strip
 
     cmd = [VERIFY_MAC_ARTIFACT_SCRIPT, "--artifact", artifact]
+    cmd.push("--expected-feed-url", ObserveFastlane.validate_sparkle_feed_url!(expected_feed_url)) unless expected_feed_url.empty?
     cmd << (require_notarized ? "--require-notarized" : "--allow-unnotarized")
     cmd << "--require-developer-id" if require_developer_id
     cmd << "--smoke-launch" if smoke_launch
     sh(*cmd)
+  rescue ObserveFastlane::ConfigurationError => e
+    UI.user_error!(e.message)
+  end
+
+  desc "EdDSA-sign the stapled Observe-<version>.zip and generate its Sparkle appcast.xml (supports dry_run:true)"
+  lane :appcast do |options|
+    dry_run = parse_bool(options[:dry_run], default: false)
+    version = ObserveFastlane.resolve_marketing_version(
+      explicit: options[:version],
+      env: ENV,
+      project_yml_path: PROJECT_YML_PATH
+    )
+    default_zip_path = File.join(BUILD_OUTPUT_DIR, ObserveFastlane.mac_release_zip_filename(version))
+    zip_path = File.expand_path(options[:zip_path] || default_zip_path, IOS_DIR)
+    output_path = File.expand_path(options[:output] || MAC_APPCAST_PATH, IOS_DIR)
+
+    if dry_run
+      sign_cmd = ObserveFastlane.sparkle_sign_command(
+        sign_update_path: "<sign_update>",
+        key_path: "<#{ObserveFastlane::SPARKLE_PRIVATE_KEY_ENV}>",
+        archive_path: zip_path
+      )
+      generate_cmd = ObserveFastlane.generate_mac_appcast_command(
+        script_path: GENERATE_MAC_APPCAST_SCRIPT,
+        archive_path: zip_path,
+        signature: "<signature>",
+        version: version,
+        output_path: output_path
+      )
+      verify_cmd = ObserveFastlane.verify_mac_appcast_command(
+        script_path: VERIFY_MAC_APPCAST_SCRIPT,
+        appcast_path: output_path,
+        archive_path: zip_path,
+        version: version
+      )
+      UI.message("Planned appcast commands (dry_run=true; no key is read and nothing is signed):")
+      UI.message("  1. #{Shellwords.join(sign_cmd)}")
+      UI.message("  2. #{Shellwords.join(generate_cmd)}")
+      UI.message("  3. #{Shellwords.join(verify_cmd)}")
+      UI.success("macOS appcast dry run passed")
+      next
+    end
+
+    UI.user_error!("Update archive not found at #{zip_path}; run the notarize lane with output_zip:#{zip_path} first") unless File.file?(zip_path)
+    key_path = ObserveFastlane.resolve_sparkle_private_key_path(env: ENV)
+    sign_update_path = ObserveFastlane.resolve_sparkle_sign_update_path(derived_data_path: DERIVED_DATA_PATH, env: ENV)
+
+    # Open3 keeps the key path and signature out of Fastlane's command echo.
+    sign_cmd = ObserveFastlane.sparkle_sign_command(
+      sign_update_path: sign_update_path,
+      key_path: key_path,
+      archive_path: zip_path
+    )
+    stdout, stderr, status = Open3.capture3(*sign_cmd)
+    UI.user_error!("sign_update failed for #{zip_path} (exit=#{status.exitstatus}): #{stderr.to_s.strip}") unless status.success?
+    signature = ObserveFastlane.parse_sparkle_signature(stdout)
+
+    verify_signature_cmd = ObserveFastlane.sparkle_verify_command(
+      sign_update_path: sign_update_path,
+      key_path: key_path,
+      archive_path: zip_path,
+      signature: signature
+    )
+    _verify_out, verify_err, verify_status = Open3.capture3(*verify_signature_cmd)
+    UI.user_error!("sign_update could not verify its own signature for #{zip_path}: #{verify_err.to_s.strip}") unless verify_status.success?
+
+    FileUtils.rm_f(output_path)
+    sh(
+      *ObserveFastlane.generate_mac_appcast_command(
+        script_path: GENERATE_MAC_APPCAST_SCRIPT,
+        archive_path: zip_path,
+        signature: signature,
+        version: version,
+        output_path: output_path
+      )
+    )
+    # The independent verifier checks the signature against the SUPublicEDKey
+    # inside the archive, which catches a private key that does not match the
+    # public key shipped in the app.
+    begin
+      sh(
+        *ObserveFastlane.verify_mac_appcast_command(
+          script_path: VERIFY_MAC_APPCAST_SCRIPT,
+          appcast_path: output_path,
+          archive_path: zip_path,
+          version: version
+        )
+      )
+    rescue StandardError
+      FileUtils.rm_f(output_path)
+      raise
+    end
+    UI.success("Signed #{zip_path} and wrote #{output_path}")
+  rescue ObserveFastlane::ConfigurationError => e
+    UI.user_error!(e.message)
   end
 
   desc "Build, sign, notarize, staple, package .dmg/.zip, and verify Observe (supports dry_run:true)"
@@ -618,19 +726,14 @@ platform :mac do
         env: ENV,
         project_yml_path: PROJECT_YML_PATH
       )
-      build_number = ObserveFastlane.next_build_number(
-        explicit: options[:build_number],
-        env: ENV,
-        latest_testflight_build: 0
-      )
-      UI.message("Planned macOS release: Observe v#{version} (#{build_number}) -> build -> notarize (.zip + .dmg) -> verify_artifact")
+      UI.message("Planned macOS release: Observe v#{version} -> build -> notarize (.zip + .dmg) -> verify_artifact")
       notarize(dry_run: true, timeout: options[:timeout] || "30m")
+      appcast(dry_run: true, version: version)
       next
     end
 
     build(
       version: options[:version],
-      build_number: options[:build_number],
       readonly: options[:readonly]
     )
     notarize(timeout: options[:timeout] || "30m")
@@ -639,7 +742,7 @@ platform :mac do
     UI.user_error!(e.message)
   end
 
-  desc "Credential-free validation of macOS SDK floor, Mac project/entitlements, DMG packager tests, Fastlane tests, and notarization dry-run"
+  desc "Credential-free validation of macOS SDK floor, Mac project/entitlements/Sparkle config, DMG packager and appcast tests, Fastlane tests, and notarization and appcast dry-runs"
   lane :dry_run do
     preflight_macos_sdk
     version = ObserveFastlane.resolve_marketing_version(env: ENV, project_yml_path: PROJECT_YML_PATH)
@@ -652,8 +755,10 @@ platform :mac do
     end
     sh("ruby", File.join(__dir__, "release_helpers_test.rb"))
     sh("python3", PACKAGE_MAC_DMG_TEST_SCRIPT)
+    sh("python3", MAC_APPCAST_TEST_SCRIPT)
 
     notarize(dry_run: true)
+    appcast(dry_run: true, version: version)
     UI.success("Fastlane macOS dry run passed for #{MAC_BUNDLE_IDS.join(', ')} (MARKETING_VERSION=#{version})")
   rescue ObserveFastlane::ConfigurationError => e
     UI.user_error!(e.message)

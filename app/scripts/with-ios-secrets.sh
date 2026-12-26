@@ -12,7 +12,11 @@
 #   2. If the required Fastlane env vars are already exported (App Store
 #      Connect API key vars, plus MATCH_PASSWORD unless running a standalone
 #      notarize command), runs the command directly.
-#   3. Otherwise fetches only the required secrets from Boveda into a private
+#   3. For the standalone appcast command, only the Sparkle EdDSA private key
+#      is needed: it is fetched to a mode-0600 file exported as
+#      SPARKLE_EDDSA_PRIVATE_KEY_PATH unless that variable is already set, and
+#      no App Store Connect or match credential is loaded.
+#   4. Otherwise fetches only the required secrets from Boveda into a private
 #      mode-0700 temporary directory using `boveda secret get --out-file
 #      --mode 0600` (default project=cafecito, env=prod, path=/signing/apple;
 #      override via OBSERVE_BOVEDA_PROJECT, OBSERVE_BOVEDA_ENV,
@@ -36,11 +40,18 @@ if [[ -n "${APP_STORE_CONNECT_API_KEY_ID:-}" \
 fi
 
 needs_match_password=1
+needs_asc_key=1
+needs_sparkle_key=0
 is_dry_run=0
 for arg in "$@"; do
     case "${arg}" in
         notarize)
             needs_match_password=0
+            ;;
+        appcast)
+            needs_match_password=0
+            needs_asc_key=0
+            needs_sparkle_key=1
             ;;
         dry_run:true|dry_run:1|dry_run:yes)
             is_dry_run=1
@@ -52,7 +63,11 @@ if (( is_dry_run == 1 )); then
     exec "$@"
 fi
 
-if (( has_asc_key == 1 )) && [[ "${needs_match_password}" -eq 0 || -n "${MATCH_PASSWORD:-}" ]]; then
+if (( needs_sparkle_key == 1 )) && [[ -n "${SPARKLE_EDDSA_PRIVATE_KEY_PATH:-}" ]]; then
+    exec "$@"
+fi
+
+if (( needs_asc_key == 1 && has_asc_key == 1 )) && [[ "${needs_match_password}" -eq 0 || -n "${MATCH_PASSWORD:-}" ]]; then
     exec "$@"
 fi
 
@@ -89,19 +104,24 @@ fetch_secret_file() {
         --mode 0600 >/dev/null
 }
 
-if [[ -z "${APP_STORE_CONNECT_API_KEY_ID:-}" ]]; then
+if (( needs_sparkle_key == 1 )); then
+    fetch_secret_file "sparkle_eddsa_private_key" "${temp_directory}/sparkle_eddsa_private_key"
+    export SPARKLE_EDDSA_PRIVATE_KEY_PATH="${temp_directory}/sparkle_eddsa_private_key"
+fi
+
+if (( needs_asc_key == 1 )) && [[ -z "${APP_STORE_CONNECT_API_KEY_ID:-}" ]]; then
     fetch_secret_file "appstore_connect_key_id" "${temp_directory}/asc_key_id"
     APP_STORE_CONNECT_API_KEY_ID="$(tr -d '\r\n' < "${temp_directory}/asc_key_id")"
     export APP_STORE_CONNECT_API_KEY_ID
 fi
 
-if [[ -z "${APP_STORE_CONNECT_API_KEY_ISSUER_ID:-}" ]]; then
+if (( needs_asc_key == 1 )) && [[ -z "${APP_STORE_CONNECT_API_KEY_ISSUER_ID:-}" ]]; then
     fetch_secret_file "appstore_connect_issuer_id" "${temp_directory}/asc_issuer_id"
     APP_STORE_CONNECT_API_KEY_ISSUER_ID="$(tr -d '\r\n' < "${temp_directory}/asc_issuer_id")"
     export APP_STORE_CONNECT_API_KEY_ISSUER_ID
 fi
 
-if [[ -z "${APP_STORE_CONNECT_API_KEY_PATH:-}" && -z "${APP_STORE_CONNECT_API_KEY_CONTENT:-}" ]]; then
+if (( needs_asc_key == 1 )) && [[ -z "${APP_STORE_CONNECT_API_KEY_PATH:-}" && -z "${APP_STORE_CONNECT_API_KEY_CONTENT:-}" ]]; then
     fetch_secret_file "appstore_connect_private_key_base64" "${temp_directory}/asc_key.raw"
     python3 - "${temp_directory}/asc_key.raw" "${temp_directory}/asc_api_key.p8" <<'PY'
 import base64

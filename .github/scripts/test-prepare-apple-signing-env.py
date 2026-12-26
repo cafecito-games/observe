@@ -160,6 +160,101 @@ class PrepareAppleSigningEnvTest(unittest.TestCase):
             self.assertIn("Missing required Apple signing credentials", result.stderr)
             self.assertIn("BOVEDA_URL", result.stderr)
 
+    def run_prepare(self, temp_root: pathlib.Path, extra_env: dict[str, str], *arguments: str):
+        runner_temp = temp_root / "runner-temp"
+        runner_temp.mkdir(parents=True, exist_ok=True)
+        github_env = temp_root / "github.env"
+        github_env.write_text("", encoding="utf-8")
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_ENV": str(github_env),
+            "DIRECT_ASC_KEY_ID": "DIRECTKEY1",
+            "DIRECT_ASC_ISSUER_ID": "direct-issuer",
+            "DIRECT_ASC_KEY_P8": SAMPLE_P8_PEM.strip(),
+            "DIRECT_MATCH_PASSWORD": "direct-match-password",
+            "DIRECT_MATCH_SSH_PRIVATE_KEY": SAMPLE_SSH_PEM.strip(),
+        }
+        env.update(extra_env)
+        result = subprocess.run(
+            [sys.executable, str(PREPARE_SCRIPT), "--skip-ssh-keyscan", *arguments],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result, runner_temp, parse_env_file(github_env)
+
+    def test_sparkle_key_prefers_boveda_and_falls_back_to_direct_secret(self) -> None:
+        boveda_key = base64.b64encode(bytes(range(32))).decode("ascii")
+        direct_key = base64.b64encode(bytes(range(32, 64))).decode("ascii")
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temp_root = pathlib.Path(temporary_directory)
+            boveda_file = temp_root / "sparkle.key"
+            boveda_file.write_text(boveda_key + "\n", encoding="utf-8")
+            result, runner_temp, exported = self.run_prepare(
+                temp_root,
+                {
+                    "BOVEDA_WRITTEN_FILES": json.dumps({"sparkle_eddsa_private_key": str(boveda_file)}),
+                    "DIRECT_SPARKLE_EDDSA_PRIVATE_KEY": direct_key,
+                },
+                "--require-sparkle-key",
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            key_path = pathlib.Path(exported["SPARKLE_EDDSA_PRIVATE_KEY_PATH"])
+            self.assertEqual(runner_temp / "sparkle_eddsa_private_key", key_path)
+            self.assertEqual(boveda_key, key_path.read_text(encoding="utf-8"))
+            self.assertEqual(0o600, stat.S_IMODE(key_path.stat().st_mode))
+            self.assertIn(f"::add-mask::{boveda_key}", result.stdout)
+            self.assertNotIn(boveda_key, result.stderr)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            result, _runner_temp, exported = self.run_prepare(
+                pathlib.Path(temporary_directory),
+                {"DIRECT_SPARKLE_EDDSA_PRIVATE_KEY": direct_key},
+                "--require-sparkle-key",
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(
+                direct_key,
+                pathlib.Path(exported["SPARKLE_EDDSA_PRIVATE_KEY_PATH"]).read_text(encoding="utf-8"),
+            )
+
+    def test_sparkle_key_fails_closed_when_required_and_is_ignored_otherwise(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            result, runner_temp, exported = self.run_prepare(
+                pathlib.Path(temporary_directory), {}, "--require-sparkle-key"
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("SPARKLE_EDDSA_PRIVATE_KEY", result.stderr)
+            self.assertNotIn("SPARKLE_EDDSA_PRIVATE_KEY_PATH", exported)
+            self.assertFalse((runner_temp / "sparkle_eddsa_private_key").exists())
+
+        for malformed in ("not base64!", base64.b64encode(b"too short").decode("ascii")):
+            with self.subTest(malformed=malformed), tempfile.TemporaryDirectory() as temporary_directory:
+                result, runner_temp, exported = self.run_prepare(
+                    pathlib.Path(temporary_directory),
+                    {"DIRECT_SPARKLE_EDDSA_PRIVATE_KEY": malformed},
+                    "--require-sparkle-key",
+                )
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("SPARKLE_EDDSA_PRIVATE_KEY", result.stderr)
+                self.assertNotIn(malformed, result.stderr)
+                self.assertNotIn("SPARKLE_EDDSA_PRIVATE_KEY_PATH", exported)
+                self.assertFalse((runner_temp / "sparkle_eddsa_private_key").exists())
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            unused_key = base64.b64encode(bytes(32)).decode("ascii")
+            result, runner_temp, exported = self.run_prepare(
+                pathlib.Path(temporary_directory),
+                {"DIRECT_SPARKLE_EDDSA_PRIVATE_KEY": unused_key},
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertNotIn("SPARKLE_EDDSA_PRIVATE_KEY_PATH", exported)
+            self.assertFalse((runner_temp / "sparkle_eddsa_private_key").exists())
+
+
 
 class WithAppleSecretsShellWrapperTest(unittest.TestCase):
     def test_fetches_scoped_boveda_secrets_and_cleans_up_temp_p8(self) -> None:
@@ -290,6 +385,82 @@ pathlib.Path(out_file).write_text(values[name], encoding="utf-8")
             calls = invocation_log.read_text(encoding="utf-8")
             self.assertIn("secret get appstore_connect_key_id", calls)
             self.assertNotIn("match_password", calls)
+
+    def test_appcast_fetches_only_the_sparkle_key_and_cleans_it_up(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temp_root = pathlib.Path(temporary_directory)
+            fake_bin = temp_root / "bin"
+            fake_bin.mkdir()
+            invocation_log = temp_root / "boveda.log"
+            capture_path = temp_root / "capture.json"
+
+            stub_boveda = fake_bin / "boveda"
+            stub_boveda.write_text(
+                f"""#!/usr/bin/env python3
+import os, pathlib, sys
+args = sys.argv[1:]
+with open({str(invocation_log)!r}, "a", encoding="utf-8") as fh:
+    fh.write(" ".join(args) + "\\n")
+name = args[2]
+out_file = args[args.index("--out-file") + 1]
+values = {{"sparkle_eddsa_private_key": "c3BhcmtsZS1rZXktZnJvbS1ib3ZlZGE="}}
+descriptor = os.open(out_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(descriptor, "w", encoding="utf-8") as fh:
+    fh.write(values[name])
+""",
+                encoding="utf-8",
+            )
+            stub_boveda.chmod(0o755)
+
+            capture_script = temp_root / "capture.py"
+            capture_script.write_text(
+                f"""import json, os, pathlib, stat
+key_path = pathlib.Path(os.environ["SPARKLE_EDDSA_PRIVATE_KEY_PATH"])
+pathlib.Path({str(capture_path)!r}).write_text(json.dumps({{
+    "key_path": str(key_path),
+    "key_content": key_path.read_text(encoding="utf-8"),
+    "key_mode": stat.S_IMODE(key_path.stat().st_mode),
+    "has_asc_key": "APP_STORE_CONNECT_API_KEY_ID" in os.environ,
+    "has_match_password": "MATCH_PASSWORD" in os.environ,
+}}), encoding="utf-8")
+""",
+                encoding="utf-8",
+            )
+
+            env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+            subprocess.run(
+                ["bash", str(WITH_SECRETS_SCRIPT), sys.executable, str(capture_script), "mac", "appcast"],
+                env=env,
+                check=True,
+            )
+
+            captured = json.loads(capture_path.read_text(encoding="utf-8"))
+            self.assertEqual("c3BhcmtsZS1rZXktZnJvbS1ib3ZlZGE=", captured["key_content"])
+            self.assertEqual(0o600, captured["key_mode"])
+            self.assertFalse(captured["has_asc_key"])
+            self.assertFalse(captured["has_match_password"])
+            self.assertFalse(pathlib.Path(captured["key_path"]).exists(), "fetched Sparkle key must be removed on exit")
+
+            calls = invocation_log.read_text(encoding="utf-8")
+            self.assertEqual(1, len(calls.splitlines()))
+            self.assertIn("secret get sparkle_eddsa_private_key", calls)
+
+            invocation_log.unlink()
+            preset_env = dict(env)
+            preset_env["SPARKLE_EDDSA_PRIVATE_KEY_PATH"] = str(temp_root / "preset.key")
+            subprocess.run(
+                ["bash", str(WITH_SECRETS_SCRIPT), "true", "mac", "appcast"],
+                env=preset_env,
+                check=True,
+            )
+            self.assertFalse(invocation_log.exists(), "an exported key path must not invoke boveda")
+
+            subprocess.run(
+                ["bash", str(WITH_SECRETS_SCRIPT), "true", "mac", "appcast", "dry_run:true"],
+                env=env,
+                check=True,
+            )
+            self.assertFalse(invocation_log.exists(), "dry_run:true must not invoke boveda")
 
 
 if __name__ == "__main__":

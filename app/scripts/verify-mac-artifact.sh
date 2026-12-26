@@ -15,9 +15,14 @@
 #   5. Confirms Hardened Runtime and required App Sandbox / App Group /
 #      Keychain entitlements on both targets (plus Developer ID Application
 #      authority and secure timestamp when required).
-#   6. Runs xcrun stapler validate and spctl --assess --type execute -vv when
+#   6. Validates the embedded Sparkle updater: framework and helper layout,
+#      per-component signatures (never --deep signed, so each is checked on
+#      its own), the SUFeedURL / SUPublicEDKey / installer-launcher Info.plist
+#      keys, the sandbox mach-lookup entitlement, and that CFBundleVersion
+#      equals CFBundleShortVersionString in both the app and the widgets.
+#   7. Runs xcrun stapler validate and spctl --assess --type execute -vv when
 #      --require-notarized is enabled (default).
-#   7. Optionally executes a bounded clean-machine launch smoke test
+#   8. Optionally executes a bounded clean-machine launch smoke test
 #      (--smoke-launch) in an isolated HOME environment.
 #
 # Usage:
@@ -25,6 +30,7 @@
 #       [--artifact <path-to-.dmg-.zip-or-.app>] \
 #       [--require-notarized | --allow-unnotarized] \
 #       [--require-developer-id] \
+#       [--expected-feed-url <https-url>] \
 #       [--smoke-launch] \
 #       [--smoke-timeout <seconds>]
 
@@ -44,10 +50,11 @@ expected_app_bundle_name="${expected_app_name}.app"
 expected_app_bundle_id="games.cafecito.platform.observe.mac"
 expected_widgets_bundle_id="games.cafecito.platform.observe.mac.widgets"
 expected_app_group="group.games.cafecito.platform.observe"
+expected_feed_url="https://github.com/cafecito-games/observe/releases/latest/download/appcast.xml"
 
 usage() {
     cat >&2 <<'EOF'
-Usage: verify-mac-artifact.sh [--artifact <path-to-.dmg-.zip-or-.app>] [--require-notarized | --allow-unnotarized] [--require-developer-id] [--smoke-launch] [--smoke-timeout <seconds>]
+Usage: verify-mac-artifact.sh [--artifact <path-to-.dmg-.zip-or-.app>] [--require-notarized | --allow-unnotarized] [--require-developer-id] [--expected-feed-url <https-url>] [--smoke-launch] [--smoke-timeout <seconds>]
 EOF
 }
 
@@ -68,6 +75,10 @@ while [[ $# -gt 0 ]]; do
         --require-developer-id)
             require_developer_id=1
             shift
+            ;;
+        --expected-feed-url)
+            expected_feed_url="${2:-}"
+            shift 2
             ;;
         --smoke-launch)
             smoke_launch=1
@@ -91,6 +102,11 @@ done
 
 if [[ ! "${smoke_timeout}" =~ ^[1-9][0-9]*$ ]]; then
     printf 'ERROR: invalid --smoke-timeout %q (expected positive integer seconds)\n' "${smoke_timeout}" >&2
+    exit 2
+fi
+
+if [[ "${expected_feed_url}" != https://* ]]; then
+    printf 'ERROR: invalid --expected-feed-url %q (expected an https URL)\n' "${expected_feed_url}" >&2
     exit 2
 fi
 
@@ -345,6 +361,120 @@ inspect_signature_and_entitlements() {
 
 inspect_signature_and_entitlements "${widgets_appex}" "ObserveWidgets.appex" 0
 inspect_signature_and_entitlements "${app_path}" "${expected_app_bundle_name}" 1
+
+read_plist_value() {
+    /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true
+}
+
+app_info_plist="${app_path}/Contents/Info.plist"
+widgets_info_plist="${widgets_appex}/Contents/Info.plist"
+
+app_short_version="$(read_plist_value "${app_info_plist}" CFBundleShortVersionString)"
+app_build_version="$(read_plist_value "${app_info_plist}" CFBundleVersion)"
+widgets_short_version="$(read_plist_value "${widgets_info_plist}" CFBundleShortVersionString)"
+widgets_build_version="$(read_plist_value "${widgets_info_plist}" CFBundleVersion)"
+
+if [[ ! "${app_short_version}" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+    printf 'ERROR: unexpected CFBundleShortVersionString %q (expected numeric X.Y or X.Y.Z)\n' "${app_short_version}" >&2
+    exit 1
+fi
+
+# Sparkle orders updates by CFBundleVersion, so it must track the release version.
+if [[ "${app_build_version}" != "${app_short_version}" ]]; then
+    printf 'ERROR: %s CFBundleVersion %q differs from CFBundleShortVersionString %q\n' \
+        "${expected_app_bundle_name}" "${app_build_version}" "${app_short_version}" >&2
+    exit 1
+fi
+
+if [[ "${widgets_short_version}" != "${app_short_version}" || "${widgets_build_version}" != "${app_build_version}" ]]; then
+    printf 'ERROR: ObserveWidgets.appex version %q (%q) differs from %s version %q (%q)\n' \
+        "${widgets_short_version}" "${widgets_build_version}" \
+        "${expected_app_bundle_name}" "${app_short_version}" "${app_build_version}" >&2
+    exit 1
+fi
+
+echo "PASS: CFBundleVersion matches CFBundleShortVersionString (${app_short_version}) in ${expected_app_bundle_name} and ObserveWidgets.appex"
+
+app_feed_url="$(read_plist_value "${app_info_plist}" SUFeedURL)"
+app_public_key="$(read_plist_value "${app_info_plist}" SUPublicEDKey)"
+app_installer_launcher="$(read_plist_value "${app_info_plist}" SUEnableInstallerLauncherService)"
+
+if [[ "${app_feed_url}" != "${expected_feed_url}" ]]; then
+    printf 'ERROR: unexpected SUFeedURL: got %q, expected %q\n' "${app_feed_url}" "${expected_feed_url}" >&2
+    exit 1
+fi
+
+# An Ed25519 public key is 32 bytes, which is 44 base64 characters with one pad.
+if [[ ! "${app_public_key}" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+    printf 'ERROR: SUPublicEDKey is missing or not a base64 Ed25519 public key: %q\n' "${app_public_key}" >&2
+    exit 1
+fi
+
+if [[ "${app_installer_launcher}" != "true" ]]; then
+    printf 'ERROR: SUEnableInstallerLauncherService must be true for a sandboxed app (got %q)\n' "${app_installer_launcher}" >&2
+    exit 1
+fi
+
+echo "PASS: Sparkle Info.plist keys (SUFeedURL, SUPublicEDKey, SUEnableInstallerLauncherService)"
+
+app_entitlements="$(codesign --display --entitlements - --xml "${app_path}" 2>/dev/null || true)"
+if ! printf '%s\n' "${app_entitlements}" | grep -Fq '<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>'; then
+    printf 'ERROR: %s entitlements missing the Sparkle mach-lookup exception\n' "${expected_app_bundle_name}" >&2
+    exit 1
+fi
+for mach_service_suffix in spks spki; do
+    if ! printf '%s\n' "${app_entitlements}" | grep -Fq "<string>${expected_app_bundle_id}-${mach_service_suffix}</string>"; then
+        printf 'ERROR: %s entitlements missing Sparkle mach service %s-%s\n' \
+            "${expected_app_bundle_name}" "${expected_app_bundle_id}" "${mach_service_suffix}" >&2
+        exit 1
+    fi
+done
+
+echo "PASS: Sparkle sandbox mach-lookup entitlement"
+
+sparkle_framework="${app_path}/Contents/Frameworks/Sparkle.framework"
+if [[ ! -d "${sparkle_framework}" ]]; then
+    printf 'ERROR: embedded Sparkle.framework not found at: %s\n' "${sparkle_framework}" >&2
+    exit 1
+fi
+sparkle_current="${sparkle_framework}/Versions/Current"
+
+inspect_sparkle_component() {
+    local target_path="$1"
+    local label="$2"
+
+    if [[ ! -e "${target_path}" ]]; then
+        printf 'ERROR: Sparkle component %s not found at: %s\n' "${label}" "${target_path}" >&2
+        exit 1
+    fi
+
+    codesign --verify --strict --verbose=2 "${target_path}"
+
+    if (( require_notarized == 1 || require_developer_id == 1 )); then
+        local sign_info
+        sign_info="$(codesign --display --verbose=4 "${target_path}" 2>&1)"
+        if ! printf '%s\n' "${sign_info}" | grep -Eq 'flags=[^[:space:]]*\([^)]*runtime[^)]*\)'; then
+            printf 'ERROR: Sparkle component %s is missing Hardened Runtime:\n%s\n' "${label}" "${sign_info}" >&2
+            exit 1
+        fi
+        if ! printf '%s\n' "${sign_info}" | grep -Fq 'Authority=Developer ID Application:'; then
+            printf 'ERROR: Sparkle component %s is not signed with a Developer ID Application authority:\n%s\n' "${label}" "${sign_info}" >&2
+            exit 1
+        fi
+        if ! printf '%s\n' "${sign_info}" | grep -Eq '^(Signed Time|Timestamp)='; then
+            printf 'ERROR: Sparkle component %s is missing a secure signing timestamp:\n%s\n' "${label}" "${sign_info}" >&2
+            exit 1
+        fi
+    fi
+}
+
+inspect_sparkle_component "${sparkle_current}/XPCServices/Installer.xpc" "Installer.xpc"
+inspect_sparkle_component "${sparkle_current}/XPCServices/Downloader.xpc" "Downloader.xpc"
+inspect_sparkle_component "${sparkle_current}/Autoupdate" "Autoupdate"
+inspect_sparkle_component "${sparkle_current}/Updater.app" "Updater.app"
+inspect_sparkle_component "${sparkle_framework}" "Sparkle.framework"
+
+echo "PASS: Sparkle.framework, Installer.xpc, Downloader.xpc, Autoupdate, and Updater.app signatures"
 
 if (( require_notarized == 1 )); then
     echo "Validating stapled notarization ticket on ${expected_app_bundle_name}..."

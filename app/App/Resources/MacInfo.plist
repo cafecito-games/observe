@@ -33,5 +33,15 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>$(OBSERVE_SPARKLE_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>HINBTd8yNw08Vq7ogxk7ARRuS9NyAp6xUjDRwnwhHxI=</string>
 </dict>
 </plist>

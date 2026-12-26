@@ -83,6 +83,9 @@ public final class ObserveMacAppCoordinator {
     public internal(set) var profilesRevision: UUID = UUID()
     /// Optional server version label displayed in the About panel credits line.
     public var connectedServerVersionOverride: String?
+    /// Software updater behind the Check for Updates… menu item and the Settings update toggles.
+    /// The macOS app target replaces the inert default at launch.
+    public var softwareUpdater: any ObserveSoftwareUpdating = ObserveInertSoftwareUpdater()
     /// Active edit lock map: `(serverID, boardID)` → owning window UUID.
     public internal(set) var activeEditLocks: [EditLockKey: UUID] = [:]
 

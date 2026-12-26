@@ -18,11 +18,14 @@ import SwiftUI
 
         public var body: some View {
             TabView(selection: $coordinator.selectedSettingsTab) {
-                ObserveGeneralSettingsPane(preferencesStore: coordinator.preferencesStore)
-                    .tabItem {
-                        Label("General", systemImage: "gearshape")
-                    }
-                    .tag(ObserveSettingsTab.general)
+                ObserveGeneralSettingsPane(
+                    preferencesStore: coordinator.preferencesStore,
+                    softwareUpdater: coordinator.softwareUpdater
+                )
+                .tabItem {
+                    Label("General", systemImage: "gearshape")
+                }
+                .tag(ObserveSettingsTab.general)
 
                 ObserveServersSettingsPane(coordinator: coordinator)
                     .tabItem {

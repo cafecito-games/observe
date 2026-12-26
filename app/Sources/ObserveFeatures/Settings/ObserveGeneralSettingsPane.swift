@@ -10,6 +10,7 @@ import SwiftUI
 @MainActor
 public struct ObserveGeneralSettingsPane: View {
     private let preferencesStore: ObserveShellPreferencesStore
+    private let softwareUpdater: any ObserveSoftwareUpdating
     private let versionString: String
 
     @State private var defaultTimeRange: TimeRange
@@ -18,9 +19,11 @@ public struct ObserveGeneralSettingsPane: View {
 
     public init(
         preferencesStore: ObserveShellPreferencesStore = ObserveShellPreferencesStore(),
+        softwareUpdater: any ObserveSoftwareUpdating = ObserveInertSoftwareUpdater(),
         versionString: String? = nil
     ) {
         self.preferencesStore = preferencesStore
+        self.softwareUpdater = softwareUpdater
         self.versionString = versionString ?? Self.resolveAppVersionString()
         self._defaultTimeRange = State(initialValue: preferencesStore.loadLastTimeRange())
         self._defaultOpenTab = State(initialValue: preferencesStore.loadLastSelectedTab())
@@ -59,6 +62,8 @@ public struct ObserveGeneralSettingsPane: View {
                     }
             }
 
+            updatesSection
+
             Section {
                 EmptyView()
             } footer: {
@@ -73,14 +78,45 @@ public struct ObserveGeneralSettingsPane: View {
         .frame(width: 600)
     }
 
+    @ViewBuilder
+    private var updatesSection: some View {
+        let controls = ObserveSoftwareUpdateControls(updater: softwareUpdater)
+        Section("Updates") {
+            Toggle(
+                "Automatically check for updates",
+                isOn: Binding(
+                    get: { controls.automaticallyChecksForUpdates },
+                    set: { controls.automaticallyChecksForUpdates = $0 }
+                )
+            )
+            .disabled(!controls.isAutomaticCheckToggleEnabled)
+
+            Toggle(
+                "Automatically download and install updates",
+                isOn: Binding(
+                    get: { controls.automaticallyDownloadsUpdates },
+                    set: { controls.automaticallyDownloadsUpdates = $0 }
+                )
+            )
+            .disabled(!controls.isAutomaticDownloadToggleEnabled)
+        }
+    }
+
     private static func resolveAppVersionString() -> String {
         let bundle = Bundle.main
         guard bundle.bundleIdentifier?.hasPrefix("games.cafecito.") == true else {
-            return "Observe 0.1.0 (1)"
+            return formatVersionString(shortVersion: "0.1.0", buildNumber: "1")
         }
         let info = bundle.infoDictionary
         let shortVersion = info?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let buildNumber = info?["CFBundleVersion"] as? String ?? "1"
+        return formatVersionString(shortVersion: shortVersion, buildNumber: buildNumber)
+    }
+
+    /// macOS builds use the marketing version as the build number, so the build is shown only when
+    /// it adds information.
+    static func formatVersionString(shortVersion: String, buildNumber: String) -> String {
+        guard buildNumber != shortVersion else { return "Observe \(shortVersion)" }
         return "Observe \(shortVersion) (\(buildNumber))"
     }
 }

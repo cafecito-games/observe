@@ -50,6 +50,7 @@ final class ObserveMacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotifi
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        installSoftwareUpdater()
 
         let launchKey = NSApplication.launchUserNotificationUserInfoKey
         if let response = notification.userInfo?[launchKey] as? UNNotificationResponse {
@@ -64,6 +65,15 @@ final class ObserveMacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotifi
             await Task.yield()
             ObserveMainMenuAudit.stripConflictingSystemFindItems(in: NSApp?.mainMenu)
         }
+    }
+
+    /// Debug builds are unsigned, so the updater could neither verify nor install anything and
+    /// stays inert. Release builds start Sparkle when the bundle carries a feed and a public key.
+    private func installSoftwareUpdater() {
+        #if !DEBUG
+            guard ObserveSparkleSoftwareUpdater.isConfigured(in: .main) else { return }
+            coordinator.softwareUpdater = ObserveSparkleSoftwareUpdater()
+        #endif
     }
 
     func application(
