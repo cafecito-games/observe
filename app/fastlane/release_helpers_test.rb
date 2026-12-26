@@ -527,6 +527,213 @@ class ObserveFastlaneReleaseHelpersTest < TEST_BASE_CLASS
     end
   end
 
+  def with_mutated_mac_project
+    source_dir = File.expand_path("../App", __dir__)
+    Dir.mktmpdir do |dir|
+      FileUtils.cp_r(File.join(source_dir, "Resources"), dir)
+      FileUtils.mkdir_p(File.join(dir, "Mac"))
+      FileUtils.mkdir_p(File.join(dir, "Widgets"))
+      FileUtils.cp(File.join(source_dir, "Mac", "ObserveMacApp.entitlements"), File.join(dir, "Mac"))
+      FileUtils.cp(File.join(source_dir, "Widgets", "ObserveWidgetsMac.entitlements"), File.join(dir, "Widgets"))
+      spec = YAML.safe_load(File.read(File.join(source_dir, "project.yml")))
+      yield spec, dir
+      File.write(File.join(dir, "project.yml"), YAML.dump(spec))
+      return assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.validate_mac_project_config!(app_dir: dir)
+      end
+    end
+  end
+
+  def test_validate_mac_project_config_rejects_sparkle_drift
+    mac = ->(spec) { spec.fetch("targets").fetch("ObserveMacApp") }
+    properties = ->(spec) { mac.call(spec).fetch("info").fetch("properties") }
+
+    err = with_mutated_mac_project { |spec, _dir| properties.call(spec).delete("SUFeedURL") }
+    assert_includes err.message, "SUFeedURL must be $(OBSERVE_SPARKLE_FEED_URL)"
+
+    err = with_mutated_mac_project do |spec, _dir|
+      mac.call(spec).fetch("settings").fetch("base")["OBSERVE_SPARKLE_FEED_URL"] = "https://example.com/appcast.xml"
+    end
+    assert_includes err.message, "OBSERVE_SPARKLE_FEED_URL is \"https://example.com/appcast.xml\""
+
+    err = with_mutated_mac_project { |spec, _dir| properties.call(spec)["SUPublicEDKey"] = "" }
+    assert_includes err.message, "SUPublicEDKey must be a base64 Ed25519 public key"
+
+    err = with_mutated_mac_project { |spec, _dir| properties.call(spec).delete("SUEnableInstallerLauncherService") }
+    assert_includes err.message, "SUEnableInstallerLauncherService must be true"
+
+    err = with_mutated_mac_project { |spec, _dir| properties.call(spec)["SUAutomaticallyUpdate"] = true }
+    assert_includes err.message, "SUAutomaticallyUpdate must be false"
+
+    err = with_mutated_mac_project { |spec, _dir| properties.call(spec)["SUEnableDownloaderService"] = true }
+    assert_includes err.message, "must not set SUEnableDownloaderService"
+
+    err = with_mutated_mac_project do |_spec, dir|
+      path = File.join(dir, "Mac", "ObserveMacApp.entitlements")
+      File.write(path, File.read(path).sub("$(PRODUCT_BUNDLE_IDENTIFIER)-spki", "removed"))
+    end
+    assert_includes err.message, "must allow Sparkle mach service $(PRODUCT_BUNDLE_IDENTIFIER)-spki"
+
+    err = with_mutated_mac_project do |_spec, dir|
+      path = File.join(dir, "Mac", "ObserveMacApp.entitlements")
+      File.write(path, File.read(path).sub("com.apple.security.temporary-exception.mach-lookup.global-name", "removed"))
+    end
+    assert_includes err.message, "must declare com.apple.security.temporary-exception.mach-lookup.global-name"
+
+    err = with_mutated_mac_project { |spec, _dir| spec.fetch("packages").fetch("Sparkle").delete("exactVersion") }
+    assert_includes err.message, "package Sparkle must be pinned with exactVersion"
+
+    err = with_mutated_mac_project do |spec, _dir|
+      mac.call(spec).fetch("dependencies").reject! { |dep| dep["package"] == "Sparkle" }
+    end
+    assert_includes err.message, "ObserveMacApp must depend on package Sparkle"
+
+    err = with_mutated_mac_project do |spec, _dir|
+      spec.fetch("targets").fetch("ObserveApp").fetch("dependencies") << { "package" => "Sparkle" }
+    end
+    assert_includes err.message, "ObserveApp must not depend on package Sparkle"
+
+    err = with_mutated_mac_project do |spec, _dir|
+      mac.call(spec).fetch("settings").fetch("base")["CURRENT_PROJECT_VERSION"] = "1"
+    end
+    assert_includes err.message, "ObserveMacApp CURRENT_PROJECT_VERSION must be $(MARKETING_VERSION)"
+
+    err = with_mutated_mac_project do |spec, _dir|
+      spec.fetch("targets").fetch("ObserveWidgets").fetch("settings").fetch("base").delete("CURRENT_PROJECT_VERSION[sdk=macosx*]")
+    end
+    assert_includes err.message, "ObserveWidgets CURRENT_PROJECT_VERSION[sdk=macosx*] must be $(MARKETING_VERSION)"
+  end
+
+  def test_mac_build_xcargs_never_pass_an_independent_build_number
+    xcargs = ObserveFastlane.mac_build_xcargs(version: "0.20.0")
+    assert_includes xcargs, "MARKETING_VERSION=0.20.0"
+    assert_equal [], xcargs.grep(/CURRENT_PROJECT_VERSION/)
+    assert_equal [], xcargs.grep(/OBSERVE_SPARKLE_FEED_URL/)
+    refute xcargs.join(" ").include?("--deep")
+
+    override = ObserveFastlane.mac_build_xcargs(
+      version: "0.20.0",
+      feed_url: "https://github.com/cafecito-games/observe/releases/download/mac-update-rehearsal/appcast.xml"
+    )
+    assert_includes(
+      override,
+      "OBSERVE_SPARKLE_FEED_URL=https://github.com/cafecito-games/observe/releases/download/mac-update-rehearsal/appcast.xml"
+    )
+
+    assert_raises(ObserveFastlane::ConfigurationError) { ObserveFastlane.mac_build_xcargs(version: "0.20.0-rc1") }
+    [
+      "http://example.com/appcast.xml",
+      "https://example.com/appcast.xml?channel=beta",
+      "https://example.com/app cast.xml",
+      "https://example.com/appcast.xml;rm"
+    ].each do |feed_url|
+      assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.mac_build_xcargs(version: "0.20.0", feed_url: feed_url)
+      end
+    end
+  end
+
+  def test_sparkle_feed_url_matches_verify_script_and_project
+    verify_script = File.read(File.expand_path("../scripts/verify-mac-artifact.sh", __dir__))
+    assert_includes verify_script, %(expected_feed_url="#{ObserveFastlane::SPARKLE_FEED_URL}")
+    ObserveFastlane::SPARKLE_MACH_LOOKUP_NAMES.each do |mach_name|
+      suffix = mach_name.split("-").last
+      assert_equal true, verify_script.match?(/for mach_service_suffix in [a-z ]*\b#{suffix}\b/)
+    end
+
+    spec = YAML.safe_load(File.read(File.expand_path("../App/project.yml", __dir__)))
+    mac_app = spec.fetch("targets").fetch("ObserveMacApp")
+    assert_equal ObserveFastlane::SPARKLE_FEED_URL, mac_app.dig("settings", "base", "OBSERVE_SPARKLE_FEED_URL")
+    assert_equal "Observe-0.20.0.zip", ObserveFastlane.mac_release_zip_filename("0.20.0")
+  end
+
+  def test_sparkle_private_key_resolution_fails_closed
+    Dir.mktmpdir do |dir|
+      missing = assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_sparkle_private_key_path(env: {})
+      end
+      assert_includes missing.message, "missing SPARKLE_EDDSA_PRIVATE_KEY_PATH"
+
+      absent = File.join(dir, "absent.key")
+      assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_sparkle_private_key_path(env: { "SPARKLE_EDDSA_PRIVATE_KEY_PATH" => absent })
+      end
+
+      empty = File.join(dir, "empty.key")
+      File.write(empty, "")
+      File.chmod(0o600, empty)
+      err = assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_sparkle_private_key_path(env: { "SPARKLE_EDDSA_PRIVATE_KEY_PATH" => empty })
+      end
+      assert_includes err.message, "is empty"
+
+      exposed = File.join(dir, "exposed.key")
+      File.write(exposed, "key")
+      File.chmod(0o644, exposed)
+      err = assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_sparkle_private_key_path(env: { "SPARKLE_EDDSA_PRIVATE_KEY_PATH" => exposed })
+      end
+      assert_includes err.message, "must not be readable by group or others"
+
+      File.chmod(0o600, exposed)
+      assert_equal exposed, ObserveFastlane.resolve_sparkle_private_key_path(env: { "SPARKLE_EDDSA_PRIVATE_KEY_PATH" => exposed })
+    end
+  end
+
+  def test_sparkle_sign_update_resolution_and_commands
+    Dir.mktmpdir do |dir|
+      err = assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_sparkle_sign_update_path(derived_data_path: dir, env: {})
+      end
+      assert_includes err.message, "Sparkle sign_update not found"
+
+      bin_dir = File.join(dir, "SourcePackages", "artifacts", "sparkle", "Sparkle", "bin")
+      FileUtils.mkdir_p(bin_dir)
+      tool = File.join(bin_dir, "sign_update")
+      File.write(tool, "#!/bin/sh\n")
+      File.chmod(0o755, tool)
+      assert_equal tool, ObserveFastlane.resolve_sparkle_sign_update_path(derived_data_path: dir, env: {})
+
+      other_bin = File.join(dir, "other")
+      FileUtils.mkdir_p(other_bin)
+      assert_raises(ObserveFastlane::ConfigurationError) do
+        ObserveFastlane.resolve_sparkle_sign_update_path(derived_data_path: dir, env: { "SPARKLE_BIN_DIR" => other_bin })
+      end
+    end
+
+    assert_equal(
+      ["/bin/sign_update", "--ed-key-file", "/tmp/key", "-p", "/out/Observe-0.20.0.zip"],
+      ObserveFastlane.sparkle_sign_command(sign_update_path: "/bin/sign_update", key_path: "/tmp/key", archive_path: "/out/Observe-0.20.0.zip")
+    )
+    assert_equal(
+      ["/bin/sign_update", "--ed-key-file", "/tmp/key", "--verify", "/out/Observe-0.20.0.zip", "sig"],
+      ObserveFastlane.sparkle_verify_command(sign_update_path: "/bin/sign_update", key_path: "/tmp/key", archive_path: "/out/Observe-0.20.0.zip", signature: "sig")
+    )
+
+    signature = "#{'A' * 86}=="
+    assert_equal signature, ObserveFastlane.parse_sparkle_signature("#{signature}\n")
+    ["", "not a signature", "#{'A' * 40}=="].each do |output|
+      assert_raises(ObserveFastlane::ConfigurationError) { ObserveFastlane.parse_sparkle_signature(output) }
+    end
+
+    assert_equal(
+      ["python3", "/s/generate-mac-appcast.py", "--archive", "/out/Observe-0.20.0.zip", "--signature", signature,
+       "--expected-version", "0.20.0", "--output", "/out/appcast.xml"],
+      ObserveFastlane.generate_mac_appcast_command(
+        script_path: "/s/generate-mac-appcast.py", archive_path: "/out/Observe-0.20.0.zip",
+        signature: signature, version: "0.20.0", output_path: "/out/appcast.xml"
+      )
+    )
+    assert_equal(
+      ["python3", "/s/verify-mac-appcast.py", "--appcast", "/out/appcast.xml", "--archive", "/out/Observe-0.20.0.zip",
+       "--expected-version", "0.20.0"],
+      ObserveFastlane.verify_mac_appcast_command(
+        script_path: "/s/verify-mac-appcast.py", appcast_path: "/out/appcast.xml",
+        archive_path: "/out/Observe-0.20.0.zip", version: "0.20.0"
+      )
+    )
+  end
+
   def test_package_mac_dmg_command_builds_signed_and_unsigned_invocations
     unsigned_cmd = ObserveFastlane.package_mac_dmg_command(
       script_path: "/repo/app/scripts/package-mac-dmg.py",

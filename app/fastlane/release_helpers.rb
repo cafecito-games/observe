@@ -40,6 +40,20 @@ module ObserveFastlane
   MAC_KEYCHAIN_ACCESS_GROUP = "$(AppIdentifierPrefix)#{MAC_APP_BUNDLE_ID}"
   DEVELOPER_ID_SIGN_IDENTITY = "Developer ID Application"
 
+  # Sparkle update feed and sandbox configuration for the macOS app. The feed
+  # URL is baked into every shipped build, so project.yml and
+  # app/scripts/verify-mac-artifact.sh are checked against these values.
+  SPARKLE_PACKAGE_NAME = "Sparkle"
+  SPARKLE_FEED_URL = "https://github.com/cafecito-games/observe/releases/latest/download/appcast.xml"
+  SPARKLE_FEED_URL_BUILD_SETTING = "OBSERVE_SPARKLE_FEED_URL"
+  SPARKLE_MACH_LOOKUP_ENTITLEMENT = "com.apple.security.temporary-exception.mach-lookup.global-name"
+  SPARKLE_MACH_LOOKUP_NAMES = %w[$(PRODUCT_BUNDLE_IDENTIFIER)-spks $(PRODUCT_BUNDLE_IDENTIFIER)-spki].freeze
+  SPARKLE_PUBLIC_KEY_PATTERN = %r{\A[A-Za-z0-9+/]{43}=\z}.freeze
+  SPARKLE_PRIVATE_KEY_ENV = "SPARKLE_EDDSA_PRIVATE_KEY_PATH"
+  SPARKLE_BIN_DIR_ENV = "SPARKLE_BIN_DIR"
+  SPARKLE_SIGNATURE_PATTERN = %r{\A[A-Za-z0-9+/]{86}==\z}.freeze
+  MAC_APPCAST_FILENAME = "appcast.xml"
+
   MARKETING_VERSION_PATTERN = /\A\d+(?:\.\d+){1,2}\z/.freeze
   BUILD_NUMBER_PATTERN = /\A[1-9]\d*\z/.freeze
   NOTARY_TIMEOUT_PATTERN = /\A[1-9]\d*[smh]?\z/.freeze
@@ -313,6 +327,105 @@ module ObserveFastlane
     }
   end
 
+  # Sparkle orders updates by CFBundleVersion. project.yml derives the macOS
+  # build number from MARKETING_VERSION, so a mac build passes only the
+  # marketing version and never an independent build number.
+  def mac_build_xcargs(version:, feed_url: nil)
+    unless MARKETING_VERSION_PATTERN.match?(version.to_s)
+      raise ConfigurationError, "invalid marketing version #{version.inspect}: expected numeric X.Y or X.Y.Z"
+    end
+
+    xcargs = [
+      "-skipPackagePluginValidation",
+      "MARKETING_VERSION=#{version}",
+      "ENABLE_HARDENED_RUNTIME=YES",
+      "OTHER_CODE_SIGN_FLAGS=--timestamp"
+    ]
+    override = feed_url.to_s.strip
+    xcargs << "#{SPARKLE_FEED_URL_BUILD_SETTING}=#{validate_sparkle_feed_url!(override)}" unless override.empty?
+    xcargs
+  end
+
+  def validate_sparkle_feed_url!(feed_url)
+    value = feed_url.to_s.strip
+    unless value.match?(%r{\Ahttps://[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9._~/%-]*\z})
+      raise ConfigurationError, "invalid Sparkle feed URL #{feed_url.inspect}: expected an https URL without query or fragment"
+    end
+
+    value
+  end
+
+  def mac_release_zip_filename(version)
+    "#{MAC_APP_NAME}-#{version}.zip"
+  end
+
+  # Resolves the EdDSA private key file used to sign the update archive.
+  # Fails closed: a missing, empty, or group/world-readable key never signs.
+  def resolve_sparkle_private_key_path(env: ENV)
+    path = env[SPARKLE_PRIVATE_KEY_ENV].to_s.strip
+    if path.empty?
+      raise ConfigurationError,
+            "missing #{SPARKLE_PRIVATE_KEY_ENV}: export the path of the Sparkle EdDSA private key file " \
+            "(Boveda secret sparkle_eddsa_private_key)"
+    end
+    raise ConfigurationError, "Sparkle EdDSA private key file not found: #{path}" unless File.file?(path)
+    raise ConfigurationError, "Sparkle EdDSA private key file is empty: #{path}" if File.zero?(path)
+    unless (File.stat(path).mode & 0o077).zero?
+      raise ConfigurationError, "Sparkle EdDSA private key file #{path} must not be readable by group or others"
+    end
+
+    path
+  end
+
+  def resolve_sparkle_sign_update_path(derived_data_path:, env: ENV)
+    bin_dir = env[SPARKLE_BIN_DIR_ENV].to_s.strip
+    bin_dir = File.join(derived_data_path, "SourcePackages", "artifacts", "sparkle", "Sparkle", "bin") if bin_dir.empty?
+    path = File.join(bin_dir, "sign_update")
+    unless File.executable?(path)
+      raise ConfigurationError,
+            "Sparkle sign_update not found at #{path}: build the macOS app first so SwiftPM resolves Sparkle, " \
+            "or set #{SPARKLE_BIN_DIR_ENV}"
+    end
+
+    path
+  end
+
+  def sparkle_sign_command(sign_update_path:, key_path:, archive_path:)
+    [sign_update_path, "--ed-key-file", key_path, "-p", archive_path]
+  end
+
+  def sparkle_verify_command(sign_update_path:, key_path:, archive_path:, signature:)
+    [sign_update_path, "--ed-key-file", key_path, "--verify", archive_path, signature]
+  end
+
+  def parse_sparkle_signature(output)
+    signature = output.to_s.strip
+    unless SPARKLE_SIGNATURE_PATTERN.match?(signature)
+      raise ConfigurationError, "sign_update did not print a base64 Ed25519 signature"
+    end
+
+    signature
+  end
+
+  def generate_mac_appcast_command(script_path:, archive_path:, signature:, version:, output_path:)
+    [
+      "python3", script_path,
+      "--archive", archive_path,
+      "--signature", signature,
+      "--expected-version", version,
+      "--output", output_path
+    ]
+  end
+
+  def verify_mac_appcast_command(script_path:, appcast_path:, archive_path:, version:)
+    [
+      "python3", script_path,
+      "--appcast", appcast_path,
+      "--archive", archive_path,
+      "--expected-version", version
+    ]
+  end
+
   def validate_notary_timeout!(timeout)
     value = timeout.to_s.strip
     unless NOTARY_TIMEOUT_PATTERN.match?(value)
@@ -526,6 +639,8 @@ module ObserveFastlane
         errors << "#{MAC_APP_TARGET} must embed #{WIDGETS_TARGET}"
       end
 
+      errors.concat(sparkle_project_config_errors(spec: spec, mac_app: mac_app, widgets: widgets))
+
       mac_entitlements_rel = mac_app.dig("settings", "base", "CODE_SIGN_ENTITLEMENTS").to_s
       mac_entitlements_path = File.join(app_dir, mac_entitlements_rel)
       if mac_entitlements_rel.empty? || !File.exist?(mac_entitlements_path)
@@ -536,6 +651,10 @@ module ObserveFastlane
         errors << "#{mac_entitlements_rel} must enable com.apple.security.network.client" unless entitlements_xml.include?("<key>com.apple.security.network.client</key>")
         errors << "#{mac_entitlements_rel} must declare App Group #{MAC_APP_GROUP_ID}" unless entitlements_xml.include?("<string>#{MAC_APP_GROUP_ID}</string>")
         errors << "#{mac_entitlements_rel} must declare Keychain Access Group #{MAC_KEYCHAIN_ACCESS_GROUP}" unless entitlements_xml.include?("<string>#{MAC_KEYCHAIN_ACCESS_GROUP}</string>")
+        errors << "#{mac_entitlements_rel} must declare #{SPARKLE_MACH_LOOKUP_ENTITLEMENT}" unless entitlements_xml.include?("<key>#{SPARKLE_MACH_LOOKUP_ENTITLEMENT}</key>")
+        SPARKLE_MACH_LOOKUP_NAMES.each do |mach_name|
+          errors << "#{mac_entitlements_rel} must allow Sparkle mach service #{mach_name}" unless entitlements_xml.include?("<string>#{mach_name}</string>")
+        end
       end
     end
 
@@ -568,6 +687,67 @@ module ObserveFastlane
     end
 
     true
+  end
+
+  # Checks the Sparkle wiring in project.yml: the pinned package, the mac-only
+  # dependency, the Info.plist keys a sandboxed updater needs, and the build
+  # number scheme Sparkle's version comparison depends on.
+  def sparkle_project_config_errors(spec:, mac_app:, widgets:)
+    errors = []
+
+    package = (spec["packages"] || {})[SPARKLE_PACKAGE_NAME]
+    if package.nil?
+      errors << "missing package #{SPARKLE_PACKAGE_NAME} in project.yml"
+    elsif package["exactVersion"].to_s.strip.empty?
+      errors << "package #{SPARKLE_PACKAGE_NAME} must be pinned with exactVersion"
+    end
+
+    (spec["targets"] || {}).each do |target_name, target|
+      links_sparkle = (target["dependencies"] || []).any? { |dep| dep["package"] == SPARKLE_PACKAGE_NAME }
+      if target_name == MAC_APP_TARGET
+        errors << "#{MAC_APP_TARGET} must depend on package #{SPARKLE_PACKAGE_NAME}" unless links_sparkle
+      elsif links_sparkle
+        errors << "#{target_name} must not depend on package #{SPARKLE_PACKAGE_NAME}"
+      end
+    end
+
+    properties = mac_app.dig("info", "properties") || {}
+    feed_setting = "$(#{SPARKLE_FEED_URL_BUILD_SETTING})"
+    if properties["SUFeedURL"] != feed_setting
+      errors << "#{MAC_APP_TARGET} SUFeedURL must be #{feed_setting} (got #{properties['SUFeedURL'].inspect})"
+    end
+    feed_url = mac_app.dig("settings", "base", SPARKLE_FEED_URL_BUILD_SETTING).to_s
+    if feed_url != SPARKLE_FEED_URL
+      errors << "#{MAC_APP_TARGET} #{SPARKLE_FEED_URL_BUILD_SETTING} is #{feed_url.inspect}, expected #{SPARKLE_FEED_URL.inspect}"
+    end
+    unless SPARKLE_PUBLIC_KEY_PATTERN.match?(properties["SUPublicEDKey"].to_s)
+      errors << "#{MAC_APP_TARGET} SUPublicEDKey must be a base64 Ed25519 public key"
+    end
+    unless properties["SUEnableInstallerLauncherService"] == true
+      errors << "#{MAC_APP_TARGET} SUEnableInstallerLauncherService must be true for the sandboxed updater"
+    end
+    unless properties["SUEnableAutomaticChecks"] == true
+      errors << "#{MAC_APP_TARGET} SUEnableAutomaticChecks must be true"
+    end
+    unless properties["SUAutomaticallyUpdate"] == false
+      errors << "#{MAC_APP_TARGET} SUAutomaticallyUpdate must be false"
+    end
+    if properties.key?("SUEnableDownloaderService")
+      errors << "#{MAC_APP_TARGET} must not set SUEnableDownloaderService: the app already has the network client entitlement"
+    end
+
+    mac_build_number = mac_app.dig("settings", "base", "CURRENT_PROJECT_VERSION").to_s
+    if mac_build_number != "$(MARKETING_VERSION)"
+      errors << "#{MAC_APP_TARGET} CURRENT_PROJECT_VERSION must be $(MARKETING_VERSION) (got #{mac_build_number.inspect})"
+    end
+    unless widgets.nil?
+      widgets_build_number = widgets.dig("settings", "base", "CURRENT_PROJECT_VERSION[sdk=macosx*]").to_s
+      if widgets_build_number != "$(MARKETING_VERSION)"
+        errors << "#{WIDGETS_TARGET} CURRENT_PROJECT_VERSION[sdk=macosx*] must be $(MARKETING_VERSION) (got #{widgets_build_number.inspect})"
+      end
+    end
+
+    errors
   end
 
   # Builds the upload_to_testflight (pilot) options hash for internal-only

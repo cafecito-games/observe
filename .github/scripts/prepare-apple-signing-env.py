@@ -9,12 +9,17 @@ when configured, falling back to direct GitHub environment secrets (DIRECT_*).
 Decodes private keys to mode-0600 files under RUNNER_TEMP, masks every secret
 line, populates ~/.ssh/known_hosts for github.com, and appends Fastlane env vars
 to GITHUB_ENV.
+
+With --require-sparkle-key (macOS releases only) the Sparkle EdDSA private key
+is also required, validated, written to a mode-0600 file, and exported as
+SPARKLE_EDDSA_PRIVATE_KEY_PATH. Without the flag the key is never read.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import json
 import os
 import pathlib
@@ -78,6 +83,22 @@ def resolve_secret(boveda_secrets: dict[str, str], boveda_key: str, direct_env_n
     return os.environ.get(direct_env_name, "").strip()
 
 
+def validate_sparkle_private_key(value: str) -> str:
+    """Returns the single-line base64 key, or exits when it cannot be an Ed25519 key."""
+    stripped = value.strip()
+    try:
+        decoded = base64.b64decode(stripped, validate=True)
+    except (binascii.Error, ValueError):
+        raise SystemExit("SPARKLE_EDDSA_PRIVATE_KEY is not valid base64") from None
+    # Sparkle exports a 32-byte seed; older exports hold the 64-byte expanded
+    # private key followed by the 32-byte public key.
+    if len(decoded) not in (32, 96):
+        raise SystemExit(
+            f"SPARKLE_EDDSA_PRIVATE_KEY decodes to {len(decoded)} bytes, expected a Sparkle EdDSA private key"
+        )
+    return stripped
+
+
 def write_private_file(path: pathlib.Path, content: str) -> None:
     file_descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(file_descriptor, "w", encoding="utf-8") as file_handle:
@@ -90,6 +111,11 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-ssh-keyscan",
         action="store_true",
         help="Skip populating ~/.ssh/known_hosts via ssh-keyscan (for offline unit tests).",
+    )
+    parser.add_argument(
+        "--require-sparkle-key",
+        action="store_true",
+        help="Require the Sparkle EdDSA private key and export SPARKLE_EDDSA_PRIVATE_KEY_PATH.",
     )
     arguments = parser.parse_args(argv)
 
@@ -109,6 +135,13 @@ def main(argv: list[str] | None = None) -> int:
         "DIRECT_MATCH_SSH_PRIVATE_KEY",
     )
     apple_team_id = resolve_secret(boveda_secrets, "apple_team_id", "DIRECT_APPLE_TEAM_ID")
+    sparkle_key_raw = ""
+    if arguments.require_sparkle_key:
+        sparkle_key_raw = resolve_secret(
+            boveda_secrets,
+            "sparkle_eddsa_private_key",
+            "DIRECT_SPARKLE_EDDSA_PRIVATE_KEY",
+        )
 
     missing = [
         name
@@ -118,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
             ("APPSTORE_CONNECT_PRIVATE_KEY_BASE64", asc_key_raw),
             ("MATCH_PASSWORD", match_password),
             ("MATCH_SSH_PRIVATE_KEY", match_ssh_raw),
+            *([("SPARKLE_EDDSA_PRIVATE_KEY", sparkle_key_raw)] if arguments.require_sparkle_key else []),
         ]
         if not value
     ]
@@ -133,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
 
     asc_key_pem = decode_maybe_base64(asc_key_raw)
     match_ssh_pem = decode_maybe_base64(match_ssh_raw)
+    sparkle_key = validate_sparkle_private_key(sparkle_key_raw) if arguments.require_sparkle_key else ""
     keychain_password = (
         os.environ.get("DIRECT_MATCH_KEYCHAIN_PASSWORD", "").strip()
         or python_secrets.token_urlsafe(32)
@@ -145,6 +180,7 @@ def main(argv: list[str] | None = None) -> int:
         match_password,
         match_ssh_pem,
         keychain_password,
+        sparkle_key,
     ):
         mask_value(secret_value)
 
@@ -154,6 +190,9 @@ def main(argv: list[str] | None = None) -> int:
 
     write_private_file(p8_path, asc_key_pem)
     write_private_file(ssh_key_path, match_ssh_pem)
+    sparkle_key_path = runner_temp / "sparkle_eddsa_private_key"
+    if arguments.require_sparkle_key:
+        write_private_file(sparkle_key_path, sparkle_key)
 
     if not arguments.skip_ssh_keyscan:
         ssh_directory = pathlib.Path.home() / ".ssh"
@@ -182,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if apple_team_id:
             write_github_env(file_handle, "APPLE_TEAM_ID", apple_team_id)
+        if arguments.require_sparkle_key:
+            write_github_env(file_handle, "SPARKLE_EDDSA_PRIVATE_KEY_PATH", str(sparkle_key_path))
 
     return 0
 

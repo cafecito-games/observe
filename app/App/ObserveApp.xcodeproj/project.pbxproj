@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		061D6318CF872E5800241A98 /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 2813F8537A5CDB9C85676A30 /* ObserveFeatures */; };
+		224A5B72B6FF26635EE67A00 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 71F7D5A7581AE821F124945B /* Sparkle */; };
 		26D3A50E3397959BA29A7E37 /* ObserveWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 51D674C453806A5486B541DB /* ObserveWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2D23B21DBD11C69D9C339F86 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 083C39EE376A1D7E313F0161 /* Assets.xcassets */; };
 		5BD337FFD850D34B71D7671A /* ObserveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56135A9BAA4DC4C030595D3 /* ObserveApp.swift */; };
@@ -16,6 +17,7 @@
 		BF75714DC45D1BC8E5175521 /* ObserveUI in Frameworks */ = {isa = PBXBuildFile; productRef = 55522BFEFD4679D6A01F6D0A /* ObserveUI */; };
 		CC844F683DE5A3ED9098632D /* ObserveFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 05311F881A7248FAFFFCC40D /* ObserveFeatures */; };
 		E33F9E8E3F6ED08F2AC630E4 /* ObserveMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */; };
+		F5DC7ED825D62B217EB90735 /* ObserveSparkleSoftwareUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FA3235776D365B040DAADB6 /* ObserveSparkleSoftwareUpdater.swift */; };
 		FF014D5FD333E08F0623C2F5 /* ObserveWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */; };
 /* End PBXBuildFile section */
 
@@ -64,6 +66,7 @@
 /* Begin PBXFileReference section */
 		083C39EE376A1D7E313F0161 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		09054078B5F88B9DC91AF13E /* app */ = {isa = PBXFileReference; lastKnownFileType = folder; name = app; path = ..; sourceTree = SOURCE_ROOT; };
+		0FA3235776D365B040DAADB6 /* ObserveSparkleSoftwareUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveSparkleSoftwareUpdater.swift; sourceTree = "<group>"; };
 		51D674C453806A5486B541DB /* ObserveWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ObserveWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveMacApp.swift; sourceTree = "<group>"; };
 		AF759F96E8EAE13BC1787A76 /* ObserveWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObserveWidgetsBundle.swift; sourceTree = "<group>"; };
@@ -81,6 +84,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				061D6318CF872E5800241A98 /* ObserveFeatures in Frameworks */,
+				224A5B72B6FF26635EE67A00 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -146,6 +150,7 @@
 			children = (
 				C63C7393ED53A6990557550A /* ObserveMacApp.entitlements */,
 				79D380BD8EBBFB4E9F3C284E /* ObserveMacApp.swift */,
+				0FA3235776D365B040DAADB6 /* ObserveSparkleSoftwareUpdater.swift */,
 			);
 			path = Mac;
 			sourceTree = "<group>";
@@ -229,6 +234,7 @@
 			name = ObserveMacApp;
 			packageProductDependencies = (
 				2813F8537A5CDB9C85676A30 /* ObserveFeatures */,
+				71F7D5A7581AE821F124945B /* Sparkle */,
 			);
 			productName = ObserveMacApp;
 			productReference = CE77BFF1493C449BD35582E5 /* Observe.app */;
@@ -267,6 +273,7 @@
 			mainGroup = 441FC470FE67C4AF1ED57559;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				9556EF91A6481AAE0C7D24BE /* XCRemoteSwiftPackageReference "Sparkle" */,
 				61FBECE02C65108B51F7B098 /* XCLocalSwiftPackageReference ".." */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -314,6 +321,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E33F9E8E3F6ED08F2AC630E4 /* ObserveMacApp.swift in Sources */,
+				F5DC7ED825D62B217EB90735 /* ObserveSparkleSoftwareUpdater.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -374,6 +382,7 @@
 			buildSettings = {
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Widgets/ObserveWidgets.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Widgets/ObserveWidgetsMac.entitlements;
+				"CURRENT_PROJECT_VERSION[sdk=macosx*]" = "$(MARKETING_VERSION)";
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/WidgetsInfo.plist;
@@ -502,6 +511,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Mac/ObserveMacApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/MacInfo.plist;
@@ -513,6 +523,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				OBSERVE_SPARKLE_FEED_URL = "https://github.com/cafecito-games/observe/releases/latest/download/appcast.xml";
 				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.mac;
 				PRODUCT_MODULE_NAME = ObserveMacApp;
 				PRODUCT_NAME = Observe;
@@ -590,6 +601,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Mac/ObserveMacApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/MacInfo.plist;
@@ -601,6 +613,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				OBSERVE_SPARKLE_FEED_URL = "https://github.com/cafecito-games/observe/releases/latest/download/appcast.xml";
 				PRODUCT_BUNDLE_IDENTIFIER = games.cafecito.platform.observe.mac;
 				PRODUCT_MODULE_NAME = ObserveMacApp;
 				PRODUCT_NAME = Observe;
@@ -613,6 +626,7 @@
 			buildSettings = {
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Widgets/ObserveWidgets.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Widgets/ObserveWidgetsMac.entitlements;
+				"CURRENT_PROJECT_VERSION[sdk=macosx*]" = "$(MARKETING_VERSION)";
 				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/WidgetsInfo.plist;
@@ -682,6 +696,17 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		9556EF91A6481AAE0C7D24BE /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.11.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		05311F881A7248FAFFFCC40D /* ObserveFeatures */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -694,6 +719,11 @@
 		55522BFEFD4679D6A01F6D0A /* ObserveUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ObserveUI;
+		};
+		71F7D5A7581AE821F124945B /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9556EF91A6481AAE0C7D24BE /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -51,6 +51,7 @@ import ObserveKit
                 title: "Observe",
                 items: [
                     ReferenceMenuItem("About Observe"),
+                    ReferenceMenuItem("Check for Updates…"),
                     ReferenceMenuItem("Settings…", key: ",", modifiers: [.command]),
                     ReferenceMenuItem("Hide Observe", key: "h", modifiers: [.command]),
                     ReferenceMenuItem("Hide Others", key: "h", modifiers: [.command, .option]),

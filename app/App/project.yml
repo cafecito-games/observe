@@ -9,6 +9,9 @@ options:
 packages:
   Observe:
     path: ..
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -87,9 +90,16 @@ targets:
             CFBundleURLSchemes:
               - observe
         NSSupportsLiveActivities: true
+        SUFeedURL: $(OBSERVE_SPARKLE_FEED_URL)
+        SUPublicEDKey: HINBTd8yNw08Vq7ogxk7ARRuS9NyAp6xUjDRwnwhHxI=
+        SUEnableInstallerLauncherService: true
+        SUEnableAutomaticChecks: true
+        SUAutomaticallyUpdate: false
     dependencies:
       - package: Observe
         product: ObserveFeatures
+      - package: Sparkle
+        product: Sparkle
       - target: ObserveWidgets
         embed: true
         codeSign: false
@@ -106,6 +116,9 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: "NO"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         ENABLE_HARDENED_RUNTIME: "YES"
+        # Sparkle orders updates by CFBundleVersion, so the macOS build number is the release version.
+        CURRENT_PROJECT_VERSION: $(MARKETING_VERSION)
+        OBSERVE_SPARKLE_FEED_URL: https://github.com/cafecito-games/observe/releases/latest/download/appcast.xml
   ObserveWidgets:
     type: app-extension
     supportedDestinations:
@@ -131,6 +144,7 @@ targets:
         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Widgets/ObserveWidgets.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Widgets/ObserveWidgetsMac.entitlements
         "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": "YES"
+        "CURRENT_PROJECT_VERSION[sdk=macosx*]": $(MARKETING_VERSION)
         GENERATE_INFOPLIST_FILE: "YES"
         SKIP_INSTALL: "YES"
         "TARGETED_DEVICE_FAMILY[sdk=iphone*]": "1,2"

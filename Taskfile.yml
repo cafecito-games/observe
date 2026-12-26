@@ -242,6 +242,11 @@ tasks:
     cmds:
       - python3 app/scripts/test-package-mac-dmg.py
 
+  test:mac-appcast:
+    desc: Run unit tests for Sparkle appcast generation and secret-free EdDSA verification
+    cmds:
+      - python3 app/scripts/test-generate-mac-appcast.py
+
   test:release-scripts:
     desc: Run disposable-remote fixture tests for module release scripts
     cmds:
@@ -321,6 +326,7 @@ tasks:
       - task: test:select-xcode
       - task: test:apple-signing-env
       - task: test:package-mac-dmg
+      - task: test:mac-appcast
       - task: test:release-scripts
       - task: vulncheck
       - task: test:race
@@ -1330,8 +1336,15 @@ tasks:
     cmds:
       - ./scripts/with-ios-secrets.sh fastlane mac notarize {{.CLI_ARGS}}
 
+  app:mac:appcast:
+    desc: EdDSA-sign the stapled Observe-<version>.zip and generate its Sparkle appcast.xml via Boveda (supports dry_run:true)
+    dir: '{{.APP_DIR}}'
+    platforms: [darwin]
+    cmds:
+      - ./scripts/with-ios-secrets.sh fastlane mac appcast {{.CLI_ARGS}}
+
   app:mac:verify:
-    desc: Verify a built Observe.dmg, Observe.zip, or Observe.app artifact (codesign, Hardened Runtime, entitlements, staple, Gatekeeper, smoke launch)
+    desc: Verify a built Observe.dmg, Observe.zip, or Observe.app artifact (codesign, Hardened Runtime, entitlements, Sparkle updater, staple, Gatekeeper, smoke launch)
     dir: '{{.APP_DIR}}'
     platforms: [darwin]
     cmds:

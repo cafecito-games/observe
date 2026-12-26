@@ -182,3 +182,17 @@ jobs:
       version: ${{ needs.goreleaser.outputs.tag }}
       ref: ${{ needs.goreleaser.outputs.commit }}
     secrets: inherit
+
+  publish-mac-release:
+    name: Publish macOS App and Sparkle Appcast
+    needs: goreleaser
+    # Opt-in via repository variable, like TestFlight. Prerelease tags are
+    # skipped: the mac app only ships numeric X.Y.Z versions, and the Sparkle
+    # feed is served from the latest non-prerelease GitHub release.
+    if: vars.MAC_RELEASE_ENABLED == 'true' && !contains(needs.goreleaser.outputs.tag, '-')
+    uses: ./.github/workflows/mac-release.yml
+    with:
+      version: ${{ needs.goreleaser.outputs.tag }}
+      ref: ${{ needs.goreleaser.outputs.commit }}
+      upload_to_release: true
+    secrets: inherit

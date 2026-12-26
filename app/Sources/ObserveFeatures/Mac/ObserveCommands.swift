@@ -40,6 +40,7 @@ public struct ObserveCommands: Commands {
                     coordinator.showAboutPanel()
                 #endif
             }
+            ObserveCheckForUpdatesMenuItem(coordinator: coordinator)
         }
 
         CommandGroup(after: .newItem) {
