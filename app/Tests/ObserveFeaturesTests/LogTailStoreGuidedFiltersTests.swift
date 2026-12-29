@@ -85,7 +85,7 @@ struct LogTailStoreGuidedFiltersTests {
         #expect(historyQuery?.predicates == tailQuery?.predicates)
         #expect(historyQuery?.predicates.count == 3)
         #expect(
-            historyQuery?.timeRange.queryParameters().duration == TimeRange.last1Hour.queryParameters().duration
+            historyQuery?.timeRange?.queryParameters().duration == TimeRange.last1Hour.queryParameters().duration
         )
         #expect(tailQuery?.timeRange == .last1Hour)
     }
