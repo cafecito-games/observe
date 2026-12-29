@@ -221,16 +221,7 @@ func validateLogFilterKey(key string) error {
 	return nil
 }
 
-func logSelect(filter logFilterSpec, ftsSearch string) sq.SelectBuilder {
-	b := sq.Select().From("logs l")
-
-	if ftsSearch != "" {
-		b = b.Join("logs_fts ON logs_fts.rowid = l.id")
-		b = b.Where("logs_fts MATCH ?", ftsSearch)
-	}
-	if filter.projectID != "" {
-		b = b.Where("l.project_id = ?", filter.projectID)
-	}
+func applyLogTimeAndCursorFilters(b sq.SelectBuilder, filter logFilterSpec) sq.SelectBuilder {
 	if !filter.from.IsZero() {
 		b = b.Where("l.ts_ns >= ?", filter.from.UTC().UnixNano())
 	}
@@ -253,6 +244,14 @@ func logSelect(filter logFilterSpec, ftsSearch string) sq.SelectBuilder {
 			)
 		}
 	}
+	return b
+}
+
+func applyLogFilterClauses(b sq.SelectBuilder, filter logFilterSpec) sq.SelectBuilder {
+	if filter.projectID != "" {
+		b = b.Where("l.project_id = ?", filter.projectID)
+	}
+	b = applyLogTimeAndCursorFilters(b, filter)
 	if len(filter.levels) > 0 {
 		b = b.Where(sq.Eq{"LOWER(l.level)": filter.levels})
 	}
@@ -281,8 +280,132 @@ func logSelect(filter logFilterSpec, ftsSearch string) sq.SelectBuilder {
 			}
 		}
 	}
-
 	return b
+}
+
+func logSelect(filter logFilterSpec) sq.SelectBuilder {
+	return applyLogFilterClauses(sq.Select().From("logs l"), filter)
+}
+
+func logFTSSelect(filter logFilterSpec, ftsSearch string, minID, maxID int64) sq.SelectBuilder {
+	b := sq.Select().
+		From("logs_fts").
+		JoinClause("CROSS JOIN logs l ON l.id = logs_fts.rowid").
+		Where("logs_fts MATCH ?", ftsSearch).
+		Where("logs_fts.rowid >= ? AND logs_fts.rowid <= ?", minID, maxID)
+	return applyLogFilterClauses(b, filter)
+}
+
+func logRowIDRangeQuery(filter logFilterSpec, projectID string) sq.SelectBuilder {
+	b := sq.Select("MIN(l.id), MAX(l.id)").
+		From("logs l").
+		Where("l.project_id = ?", projectID)
+	return applyLogTimeAndCursorFilters(b, filter)
+}
+
+func listPartitionLogProjects(ctx context.Context, db *sql.DB) ([]string, error) {
+	var (
+		projects []string
+		next     sql.NullString
+	)
+	if err := db.QueryRowContext(ctx, `SELECT MIN(project_id) FROM logs`).Scan(&next); err != nil {
+		return nil, err
+	}
+	for next.Valid {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		projects = append(projects, next.String)
+		prev := next.String
+		next = sql.NullString{}
+		if err := db.QueryRowContext(ctx, `SELECT MIN(project_id) FROM logs WHERE project_id > ?`, prev).Scan(&next); err != nil {
+			return nil, err
+		}
+	}
+	return projects, nil
+}
+
+func logWindowRowIDRange(ctx context.Context, db *sql.DB, filter logFilterSpec) (minID int64, maxID int64, ok bool, err error) {
+	var projectIDs []string
+	if filter.projectID != "" {
+		projectIDs = []string{filter.projectID}
+	} else {
+		projectIDs, err = listPartitionLogProjects(ctx, db)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if len(projectIDs) == 0 {
+			return 0, 0, false, nil
+		}
+	}
+
+	for _, projectID := range projectIDs {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, 0, false, ctxErr
+		}
+		statement, args, buildErr := logRowIDRangeQuery(filter, projectID).ToSql()
+		if buildErr != nil {
+			return 0, 0, false, buildErr
+		}
+		var projMin, projMax sql.NullInt64
+		if scanErr := db.QueryRowContext(ctx, statement, args...).Scan(&projMin, &projMax); scanErr != nil {
+			return 0, 0, false, scanErr
+		}
+		if !projMin.Valid || !projMax.Valid {
+			continue
+		}
+		if !ok {
+			minID = projMin.Int64
+			maxID = projMax.Int64
+			ok = true
+			continue
+		}
+		if projMin.Int64 < minID {
+			minID = projMin.Int64
+		}
+		if projMax.Int64 > maxID {
+			maxID = projMax.Int64
+		}
+	}
+	return minID, maxID, ok, nil
+}
+
+// resolvePartitionFTSSearch validates search against the partition's logs_fts
+// virtual table once and returns either the raw expression or its safely quoted
+// fallback when raw FTS5 syntax is rejected (e.g. punctuation such as hyphens
+// or colons).
+func resolvePartitionFTSSearch(ctx context.Context, db *sql.DB, search string) (string, error) {
+	trimmed := strings.TrimSpace(search)
+	if trimmed == "" {
+		return "", nil
+	}
+	probe := func(expr string) error {
+		rows, err := db.QueryContext(ctx, `SELECT 1 FROM logs_fts WHERE logs_fts MATCH ? AND rowid = -1`, expr)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+		}
+		return rows.Err()
+	}
+
+	err := probe(trimmed)
+	if err == nil {
+		return trimmed, nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	quoted := quoteFTS5Query(trimmed)
+	if quoted != "" && quoted != trimmed {
+		if quotedErr := probe(quoted); quotedErr == nil {
+			return quoted, nil
+		} else {
+			return "", quotedErr
+		}
+	}
+	return "", err
 }
 
 func promotedLogColumnSQL(field string) (string, bool) {
@@ -300,23 +423,6 @@ func promotedLogColumnSQL(field string) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-func queryLogsWithFTSFallback(
-	ctx context.Context,
-	search string,
-	run func(ftsSearch string) (*sql.Rows, error),
-) (*sql.Rows, error) {
-	trimmed := strings.TrimSpace(search)
-	rows, err := run(trimmed)
-	if err != nil && trimmed != "" && ctx.Err() == nil {
-		// Fallback to safely quoted FTS5 terms when user search contains punctuation (e.g. hyphens or colons).
-		quoted := quoteFTS5Query(trimmed)
-		if quoted != "" && quoted != trimmed {
-			rows, err = run(quoted)
-		}
-	}
-	return rows, err
 }
 
 func parseLogAttributesStrict(raw string) (map[string]any, error) {
@@ -490,10 +596,29 @@ func (s *Store) queryLogCountsInPartition(
 ) (int64, error) {
 	var dayTotal int64
 	err := s.withReadPartition(day, func(db *sql.DB) error {
+		var (
+			ftsSearch string
+			minID     int64
+			maxID     int64
+		)
+		if filter.search != "" {
+			var resolveErr error
+			ftsSearch, resolveErr = resolvePartitionFTSSearch(ctx, db, filter.search)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			var hasRows bool
+			minID, maxID, hasRows, resolveErr = logWindowRowIDRange(ctx, db, filter)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			if !hasRows {
+				return nil
+			}
+		}
+
 		if !filter.requiresGoPostFilter() {
-			rows, queryErr := queryLogsWithFTSFallback(ctx, filter.search, func(ftsSearch string) (*sql.Rows, error) {
-				return runLogCountSQLQuery(ctx, db, filter, ftsSearch, stepNanos)
-			})
+			rows, queryErr := runLogCountSQLQuery(ctx, db, filter, ftsSearch, minID, maxID, stepNanos)
 			if queryErr != nil {
 				return queryErr
 			}
@@ -538,9 +663,7 @@ func (s *Store) queryLogCountsInPartition(
 		}
 
 		inspectAttrs := filter.requiresAttributes()
-		rows, queryErr := queryLogsWithFTSFallback(ctx, filter.search, func(ftsSearch string) (*sql.Rows, error) {
-			return runLogCountScanQuery(ctx, db, filter, ftsSearch)
-		})
+		rows, queryErr := runLogCountScanQuery(ctx, db, filter, ftsSearch, minID, maxID)
 		if queryErr != nil {
 			return queryErr
 		}
@@ -606,17 +729,33 @@ func (s *Store) queryLogCountsInPartition(
 	return dayTotal, err
 }
 
+func buildLogCountSQLQuery(filter logFilterSpec, ftsSearch string, minID, maxID, stepNanos int64) sq.SelectBuilder {
+	base := logSelect(filter)
+	if ftsSearch != "" {
+		base = logFTSSelect(filter, ftsSearch, minID, maxID)
+	}
+	return base.
+		Column("(l.ts_ns / ?) * ? AS bucket_ns", stepNanos, stepNanos).
+		Column("COUNT(*)").
+		GroupBy("bucket_ns")
+}
+
 func runLogCountSQLQuery(
 	ctx context.Context,
 	db *sql.DB,
 	filter logFilterSpec,
 	ftsSearch string,
-	stepNanos int64,
+	minID, maxID, stepNanos int64,
 ) (*sql.Rows, error) {
-	return queryRows(ctx, db, logSelect(filter, ftsSearch).
-		Column("(l.ts_ns / ?) * ? AS bucket_ns", stepNanos, stepNanos).
-		Column("COUNT(*)").
-		GroupBy("bucket_ns"))
+	return queryRows(ctx, db, buildLogCountSQLQuery(filter, ftsSearch, minID, maxID, stepNanos))
+}
+
+func buildLogCountScanQuery(filter logFilterSpec, ftsSearch string, minID, maxID int64) sq.SelectBuilder {
+	base := logSelect(filter)
+	if ftsSearch != "" {
+		base = logFTSSelect(filter, ftsSearch, minID, maxID)
+	}
+	return base.Columns("l.id, l.ts_ns, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json")
 }
 
 func runLogCountScanQuery(
@@ -624,7 +763,7 @@ func runLogCountScanQuery(
 	db *sql.DB,
 	filter logFilterSpec,
 	ftsSearch string,
+	minID, maxID int64,
 ) (*sql.Rows, error) {
-	return queryRows(ctx, db, logSelect(filter, ftsSearch).
-		Columns("l.id, l.ts_ns, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json"))
+	return queryRows(ctx, db, buildLogCountScanQuery(filter, ftsSearch, minID, maxID))
 }

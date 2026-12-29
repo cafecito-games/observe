@@ -98,6 +98,13 @@ func (app *cliApp) newLogsQueryCommand() *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			if page == nil || len(page.Logs) == 0 {
+				if page != nil && page.HasMore {
+					_, _ = fmt.Fprintln(out, "No matching logs found in the portion searched so far.")
+					if page.NextCursor != "" {
+						_, _ = fmt.Fprintf(out, "\nNext cursor: %s\n", page.NextCursor)
+					}
+					return nil
+				}
 				_, _ = fmt.Fprintln(out, "No logs found.")
 				return nil
 			}

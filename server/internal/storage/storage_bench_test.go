@@ -730,6 +730,177 @@ func BenchmarkStorageLogSearch(b *testing.B) {
 	}
 }
 
+// BenchmarkStorageLogSearchUnsealed measures rare, absent, and common FTS5
+// phrases over a half-day window on a single unsealed, multi-segment partition
+// written across many flushes.
+func BenchmarkStorageLogSearchUnsealed(b *testing.B) {
+	spec := loadBenchProfileSpec(b)
+	ctx := context.Background()
+
+	store, dataDir := openBenchStore(b, 14, false, time.Hour)
+	dayBase := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	totalRows := max(spec.UnsealedLogSearchRows, 100)
+	flushes := max(spec.UnsealedLogSearchFlushes, 4)
+	rowsPerFlush := max(1, totalRows/flushes)
+	span := 12 * time.Hour
+	step := span / time.Duration(totalRows)
+	if step <= 0 {
+		step = time.Millisecond
+	}
+
+	windowFrom := dayBase
+	windowTo := dayBase.Add(6 * time.Hour)
+	rareIndices := map[int]struct{}{
+		totalRows / 10: {},
+		totalRows / 6:  {},
+		totalRows / 4:  {},
+		totalRows / 3:  {},
+	}
+
+	var totalRawBytes int64
+	written := 0
+	for flushIndex := range flushes {
+		batchSize := rowsPerFlush
+		if flushIndex == flushes-1 {
+			batchSize = totalRows - written
+		}
+		if batchSize <= 0 {
+			break
+		}
+		logs := make([]model.LogRecord, 0, batchSize)
+		for offset := range batchSize {
+			rowIndex := written + offset
+			level := benchLevels[rowIndex%len(benchLevels)]
+			service := benchServices[rowIndex%len(benchServices)]
+			body := fmt.Sprintf("upstream dependency returned status for request %d shard %d", rowIndex, rowIndex%64)
+			if _, isRare := rareIndices[rowIndex]; isRare {
+				body += " purple walrus dance"
+			}
+			logs = append(logs, model.LogRecord{
+				Timestamp:   dayBase.Add(time.Duration(rowIndex) * step),
+				ProjectID:   benchProjectID,
+				Level:       level,
+				Severity:    severityForLevel(level),
+				Service:     service,
+				ServerID:    fmt.Sprintf("node-%02d", rowIndex%16),
+				Environment: "prod",
+				Release:     "v2.4.0",
+				Body:        body,
+				Attributes: map[string]any{
+					"region": benchRegions[rowIndex%len(benchRegions)],
+					"shard":  fmt.Sprintf("%d", rowIndex%64),
+				},
+			})
+		}
+		written += batchSize
+		env := &model.DecodedEnvelope{
+			ProjectID: benchProjectID,
+			SentAt:    dayBase,
+			Logs:      logs,
+		}
+		rawBytes, err := measureEnvelopeRawBytes(env)
+		if err != nil {
+			b.Fatalf("measure unsealed log envelope: %v", err)
+		}
+		totalRawBytes += rawBytes
+		if err := store.Ingest(ctx, env); err != nil {
+			b.Fatalf("ingest unsealed log flush %d: %v", flushIndex, err)
+		}
+		if err := store.Flush(ctx); err != nil {
+			b.Fatalf("flush unsealed log flush %d: %v", flushIndex, err)
+		}
+	}
+
+	_, segments := logSearchIndexSegments(b, store, dayBase.Format(dayLayout))
+	if segments <= 1 {
+		b.Fatalf("expected unsealed partition to have > 1 FTS segment, got %d", segments)
+	}
+
+	diskBytes, err := directorySizeBytes(dataDir)
+	if err != nil {
+		b.Fatalf("measure unsealed log fixture disk bytes: %v", err)
+	}
+
+	cases := []struct {
+		name        string
+		search      string
+		wantMatches int
+		wantHasMore bool
+	}{
+		{
+			name:        "RarePhrase",
+			search:      `"purple walrus dance"`,
+			wantMatches: len(rareIndices),
+			wantHasMore: false,
+		},
+		{
+			name:        "AbsentPhrase",
+			search:      `"zebra absent phrase"`,
+			wantMatches: 0,
+			wantHasMore: false,
+		},
+		{
+			name:        "CommonPhrase",
+			search:      `"upstream dependency"`,
+			wantMatches: 20,
+			wantHasMore: true,
+		},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			query := model.LogQuery{
+				Project: benchProjectSlug,
+				From:    windowFrom,
+				To:      windowTo,
+				Search:  tc.search,
+				Limit:   20,
+			}
+			for range spec.WarmupIterations {
+				page, queryErr := store.QueryLogs(ctx, query)
+				if queryErr != nil {
+					b.Fatalf("warmup QueryLogs(%s): %v", tc.name, queryErr)
+				}
+				if len(page.Logs) != tc.wantMatches || page.HasMore != tc.wantHasMore {
+					b.Fatalf("warmup QueryLogs(%s): got len=%d hasMore=%v, want len=%d hasMore=%v",
+						tc.name, len(page.Logs), page.HasMore, tc.wantMatches, tc.wantHasMore)
+				}
+			}
+
+			memTracker := newPeakMemoryTracker()
+			latencies := make([]time.Duration, 0, b.N)
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			wallStart := time.Now()
+
+			for iter := range b.N {
+				opStart := time.Now()
+				page, queryErr := store.QueryLogs(ctx, query)
+				if queryErr != nil {
+					b.Fatalf("QueryLogs(%s): %v", tc.name, queryErr)
+				}
+				if len(page.Logs) != tc.wantMatches || page.HasMore != tc.wantHasMore {
+					b.Fatalf("QueryLogs(%s): got len=%d hasMore=%v, want len=%d hasMore=%v",
+						tc.name, len(page.Logs), page.HasMore, tc.wantMatches, tc.wantHasMore)
+				}
+				latencies = append(latencies, time.Since(opStart))
+				memTracker.samplePeriodic(iter, 16)
+			}
+
+			wallElapsed := time.Since(wallStart)
+			b.StopTimer()
+
+			reportLatencyMetrics(b, latencies)
+			if wallElapsed > 0 {
+				b.ReportMetric(float64(b.N)/wallElapsed.Seconds(), "queries/s")
+			}
+			reportDiskAmplification(b, diskBytes, totalRawBytes)
+			memTracker.finishAndReport(b)
+		})
+	}
+}
+
 // BenchmarkStorageHighCardinalityMetrics measures ingestion, grouped quantile
 // queries, filtered queries, and metadata listing at high series cardinality.
 func BenchmarkStorageHighCardinalityMetrics(b *testing.B) {

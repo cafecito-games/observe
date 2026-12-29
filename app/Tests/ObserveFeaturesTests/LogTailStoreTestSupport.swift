@@ -97,3 +97,20 @@ internal final class LogTailSleepController: Sendable {
         }
     }
 }
+
+/// Deterministic, thread-safe test clock for `LogTailStore` tests.
+internal final class LogTailTestClock: Sendable {
+    private let current: OSAllocatedUnfairLock<Date>
+
+    internal init(initial: Date) {
+        self.current = OSAllocatedUnfairLock(initialState: initial)
+    }
+
+    internal var now: Date {
+        current.withLock { $0 }
+    }
+
+    internal func advance(by interval: TimeInterval) {
+        current.withLock { $0 = $0.addingTimeInterval(interval) }
+    }
+}

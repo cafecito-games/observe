@@ -74,6 +74,8 @@ public final class LogTailStore {
     @ObservationIgnored
     internal var nextCursor: String?
     @ObservationIgnored
+    internal var activeHistoryTimeRange: TimeRange?
+    @ObservationIgnored
     internal var nextArrivalSequence: UInt64 = 0
     @ObservationIgnored
     internal var sessionGeneration: UInt64 = 0

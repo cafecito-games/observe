@@ -113,9 +113,77 @@ func TestClientBackendQueryLogsHandlesOpaqueStringCursor(t *testing.T) {
 	page, err := backend.QueryLogs(context.Background(), client.LogQuery{
 		Levels: []string{"warn", "error"},
 		Limit:  6,
+		Cursor: "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6MjB9",
 	})
 	require.NoError(t, err)
 	require.Len(t, page.Logs, 1)
 	assert.Equal(t, "tui-row", page.Logs[0].Body)
 	assert.True(t, page.HasMore)
+	assert.Equal(t, "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6MTB9", page.NextCursor)
+}
+
+func TestLogsQueryEmptyPartialPageTextAndJSON(t *testing.T) {
+	t.Parallel()
+
+	const partialCursor = "eyJ2IjoxLCJ0IjoxNzk2NzQzNTE0MjAyODg4MDAwLCJpZCI6MTB9"
+
+	var seenCursors []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/v1/logs", r.URL.Path)
+		seenCursors = append(seenCursors, r.URL.Query().Get("cursor"))
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = w.Write([]byte(`{"logs":[],"next_cursor":"` + partialCursor + `","has_more":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"logs":[],"has_more":false}`))
+	}))
+	defer srv.Close()
+
+	baseArgs := []string{"--url", srv.URL, "--token", "test-token"}
+
+	// Text output for an empty partial page must not claim "No logs found." and must print the cursor.
+	code, stdout, stderr := execCLI(t, append(baseArgs, "logs", "query", "--q", "rare")...)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.NotContains(t, stdout, "No logs found.")
+	assert.Contains(t, stdout, "No matching logs found in the portion searched so far.")
+	assert.Contains(t, stdout, "Next cursor: "+partialCursor)
+
+	// --json output preserves the exact wire payload.
+	code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "query", "--q", "rare", "--json")...)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	var page cliLogPage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	assert.Empty(t, page.Logs)
+	assert.True(t, page.HasMore)
+	assert.Equal(t, partialCursor, page.NextCursor)
+
+	// Empty final page after following cursor still reports "No logs found.".
+	code, stdout, stderr = execCLI(t, append(baseArgs, "logs", "query", "--q", "rare", "--cursor", partialCursor)...)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+	assert.Contains(t, stdout, "No logs found.")
+	assert.NotContains(t, stdout, "Next cursor:")
+
+	// Verify clientBackend passes incoming Cursor on the wire and preserves response NextCursor.
+	app := &cliApp{
+		url:        srv.URL,
+		token:      "test-token",
+		httpClient: srv.Client(),
+	}
+	backend, err := app.openBackend(false)
+	require.NoError(t, err)
+	partial, err := backend.QueryLogs(context.Background(), client.LogQuery{Search: "rare"})
+	require.NoError(t, err)
+	assert.Empty(t, partial.Logs)
+	assert.True(t, partial.HasMore)
+	assert.Equal(t, partialCursor, partial.NextCursor)
+
+	finalPage, err := backend.QueryLogs(context.Background(), client.LogQuery{Search: "rare", Cursor: partialCursor})
+	require.NoError(t, err)
+	assert.Empty(t, finalPage.Logs)
+	assert.False(t, finalPage.HasMore)
+	assert.Empty(t, finalPage.NextCursor)
+
+	assert.Equal(t, []string{"", "", partialCursor, "", partialCursor}, seenCursors)
 }

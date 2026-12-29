@@ -185,27 +185,28 @@ type LogPredicate struct {
 
 // LogQuery filters structured logs across partitions.
 type LogQuery struct {
-	Project     string            `json:"project,omitempty"`
-	From        time.Time         `json:"from"`
-	To          time.Time         `json:"to"`
-	Search      string            `json:"q,omitempty"`
-	Levels      []string          `json:"levels,omitempty"`
-	Service     string            `json:"service,omitempty"`
-	ServerID    string            `json:"server_id,omitempty"`
-	Environment string            `json:"environment,omitempty"`
-	Release     string            `json:"release,omitempty"`
-	TraceID     string            `json:"trace_id,omitempty"`
-	Attributes  map[string]string `json:"attributes,omitempty"`
-	Predicates  []LogPredicate    `json:"predicates,omitempty"`
-	Limit       int               `json:"limit,omitempty"`
-	Cursor      string            `json:"cursor,omitempty"`
+	Project      string            `json:"project,omitempty"`
+	From         time.Time         `json:"from"`
+	To           time.Time         `json:"to"`
+	Search       string            `json:"q,omitempty"`
+	Levels       []string          `json:"levels,omitempty"`
+	Service      string            `json:"service,omitempty"`
+	ServerID     string            `json:"server_id,omitempty"`
+	Environment  string            `json:"environment,omitempty"`
+	Release      string            `json:"release,omitempty"`
+	TraceID      string            `json:"trace_id,omitempty"`
+	Attributes   map[string]string `json:"attributes,omitempty"`
+	Predicates   []LogPredicate    `json:"predicates,omitempty"`
+	Limit        int               `json:"limit,omitempty"`
+	Cursor       string            `json:"cursor,omitempty"`
+	SearchBudget time.Duration     `json:"-"`
 }
 
 // LogPage is a paginated log query result.
 type LogPage struct {
 	Logs       []LogRecord `json:"logs" doc:"Matching persisted log records ordered deterministically by (ts_ns DESC, id DESC) across retained UTC daily partitions."`
-	NextCursor string      `json:"next_cursor,omitempty" doc:"Opaque URL-safe keyset pagination cursor for the next older page in (ts_ns DESC, id DESC) order. Present when has_more is true; omitted on the final page. Pass verbatim as the cursor query parameter."`
-	HasMore    bool        `json:"has_more" doc:"True when at least one older matching log record exists after the last record in logs within the query window."`
+	NextCursor string      `json:"next_cursor,omitempty" doc:"Opaque URL-safe keyset pagination cursor for the next older page in (ts_ns DESC, id DESC) order, positioned at the last returned row or (when a text search hits its per-request scan budget) the last scanned row. Present when has_more is true; omitted on the final page. Pass verbatim as the cursor query parameter even when logs is empty."`
+	HasMore    bool        `json:"has_more" doc:"True when older matching log records exist or older logs in the query window have not been searched yet (for example, when a full-text search reaches its per-request time budget). Keep following next_cursor while has_more is true, even across empty pages; a final page may also be empty."`
 }
 
 // LogFacetFieldKind identifies whether a discovered log facet field is a

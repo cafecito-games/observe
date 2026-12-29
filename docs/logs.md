@@ -182,20 +182,27 @@ global total order across all retained logs:
 
 ### Composite opaque cursor format
 
-When at least one older matching record remains after the page (`has_more: true`), `GET /v1/logs`
-returns `next_cursor`, a canonical unpadded URL-safe base64 (`base64.RawURLEncoding`) encoding of a
-compact JSON keyset token:
+When `has_more` is `true`—either because at least one older matching record remains after the page,
+or because a full-text search (`q`) reached its per-request 5 s scan budget before exhausting the
+window—`GET /v1/logs` returns `next_cursor`, a canonical unpadded URL-safe base64
+(`base64.RawURLEncoding`) encoding of a compact JSON keyset token:
 
 ```json
 {"v":1,"t":<ts_ns>,"id":<row_id>}
 ```
 
-where `v` is the cursor format version (`1`), `t` is the last returned row's `ts_ns` (`>= 0`), and
-`id` is its partition-local `logs.id` (`> 0`).
+where `v` is the cursor format version (`1`), `t` is the last returned row's (or, on a
+budget-limited search page, the last scanned row's) `ts_ns` (`>= 0`), and `id` is its
+partition-local `logs.id` (`> 0`).
 
 - **Treat `next_cursor` as opaque.** Clients must pass `next_cursor` back verbatim as the `cursor`
   query parameter alongside the **same** filters and `[from, to]` window. Do not parse, mutate, or
   construct cursor tokens on the client.
+- **Follow empty pages while `has_more: true`.** A budget-limited text search may return fewer than
+  `limit` records—or `"logs": []`—with `has_more: true` and a `next_cursor` strictly older than the
+  request's cursor. Clients must keep following `next_cursor` across empty pages rather than
+  treating them as "no matches", and must tolerate an empty final page (`"logs": []`,
+  `has_more: false`) once the remaining window is scanned.
 - **Strict keyset advancement:** On the server, a v1 cursor narrows partition selection to
   `effectiveTo = min(to, time.Unix(0, t).UTC())` and applies:
 

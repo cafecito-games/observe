@@ -2528,7 +2528,7 @@ components:
     LogPage:
       properties:
         has_more:
-          description: True when at least one older matching log record exists after the last record in logs within the query window.
+          description: True when older matching log records exist or older logs in the query window have not been searched yet (for example, when a full-text search reaches its per-request time budget). Keep following next_cursor while has_more is true, even across empty pages; a final page may also be empty.
           type: boolean
         logs:
           description: Matching persisted log records ordered deterministically by (ts_ns DESC, id DESC) across retained UTC daily partitions.
@@ -2536,7 +2536,7 @@ components:
             $ref: "#/components/schemas/LogRecord"
           type: array
         next_cursor:
-          description: Opaque URL-safe keyset pagination cursor for the next older page in (ts_ns DESC, id DESC) order. Present when has_more is true; omitted on the final page. Pass verbatim as the cursor query parameter.
+          description: Opaque URL-safe keyset pagination cursor for the next older page in (ts_ns DESC, id DESC) order, positioned at the last returned row or (when a text search hits its per-request scan budget) the last scanned row. Present when has_more is true; omitted on the final page. Pass verbatim as the cursor query parameter even when logs is empty.
           type: string
       required:
         - logs
@@ -7392,7 +7392,7 @@ paths:
       tags:
         - Logs
     get:
-      description: Searches persisted structured logs across retained UTC daily SQLite partitions (newest-first) using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), inclusive [from, to] nanosecond bounds, and deterministic (ts_ns DESC, id DESC) ordering with composite opaque keyset pagination (next_cursor, has_more). Persisted log IDs are partition-local per UTC day, so unique log identity across days is (utc_partition_day, id).
+      description: Searches persisted structured logs across retained UTC daily SQLite partitions (newest-first) using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), inclusive [from, to] nanosecond bounds, and deterministic (ts_ns DESC, id DESC) ordering with composite opaque keyset pagination (next_cursor, has_more). When q is set, the search runs under a 5s per-request scan budget and may return a partial (possibly empty) page with has_more=true and next_cursor positioned at the last scanned row; clients must keep following next_cursor while has_more is true. Persisted log IDs are partition-local per UTC day, so unique log identity across days is (utc_partition_day, id).
       operationId: queryLogs
       parameters:
         - description: Project ID or slug to filter by.
@@ -7418,12 +7418,12 @@ paths:
             description: Inclusive end timestamp (ts_ns <= to). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the upper bound open; if from > to, returns an empty page.
             format: date-time
             type: string
-        - description: FTS5 full-text search query across log bodies and attributes.
+        - description: FTS5 full-text search query across log bodies and attributes. Evaluated under a 5s per-request scan budget; when the budget is reached before the window is exhausted, returns matches found so far (possibly empty) with has_more=true and next_cursor positioned at the last scanned row.
           explode: false
           in: query
           name: q
           schema:
-            description: FTS5 full-text search query across log bodies and attributes.
+            description: FTS5 full-text search query across log bodies and attributes. Evaluated under a 5s per-request scan budget; when the budget is reached before the window is exhausted, returns matches found so far (possibly empty) with has_more=true and next_cursor positioned at the last scanned row.
             type: string
         - description: Comma-separated log levels to match case-insensitively (e.g. warn,error).
           explode: false

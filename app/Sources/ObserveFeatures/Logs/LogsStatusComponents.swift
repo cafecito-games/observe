@@ -5,6 +5,38 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
+/// Action offered by ``LogsEmptyStatePresentation`` when the logs list is empty.
+public enum LogsEmptyStateAction: Sendable, Equatable {
+    case loadOlderPage
+    case clearFilters
+}
+
+/// Pure presentation model for the empty state of ``LogsView``.
+public struct LogsEmptyStatePresentation: Sendable, Equatable {
+    public let systemImage: String
+    public let title: String
+    public let subtitle: String
+    public let actionTitle: String?
+    public let action: LogsEmptyStateAction?
+    public let isLoadingMore: Bool
+
+    public init(
+        systemImage: String,
+        title: String,
+        subtitle: String,
+        actionTitle: String?,
+        action: LogsEmptyStateAction?,
+        isLoadingMore: Bool = false
+    ) {
+        self.systemImage = systemImage
+        self.title = title
+        self.subtitle = subtitle
+        self.actionTitle = actionTitle
+        self.action = action
+        self.isLoadingMore = isLoadingMore
+    }
+}
+
 /// Status pill (`TAILING`, `PAUSED`, `RECONNECTING`, `WINDOW`, `DISCONNECTED`) matching `Logs.html`.
 @MainActor
 internal struct LogTailStatusPillView: View {

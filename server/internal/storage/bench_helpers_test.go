@@ -65,8 +65,10 @@ type benchProfileSpec struct {
 	ConcurrentReaders           int `json:"concurrent_readers"`
 	ConcurrentReadOpsPerIter    int `json:"concurrent_read_ops_per_iter"`
 
-	LogSearchDays       int `json:"log_search_days"`
-	LogSearchLogsPerDay int `json:"log_search_logs_per_day"`
+	LogSearchDays            int `json:"log_search_days"`
+	LogSearchLogsPerDay      int `json:"log_search_logs_per_day"`
+	UnsealedLogSearchRows    int `json:"unsealed_log_search_rows"`
+	UnsealedLogSearchFlushes int `json:"unsealed_log_search_flushes"`
 
 	HighCardSeries           int `json:"high_card_series"`
 	HighCardBuckets          int `json:"high_card_buckets"`
@@ -114,6 +116,8 @@ func loadBenchProfileSpec(tb testing.TB) benchProfileSpec {
 			ConcurrentReadOpsPerIter:       32,
 			LogSearchDays:                  30,
 			LogSearchLogsPerDay:            200,
+			UnsealedLogSearchRows:          12000,
+			UnsealedLogSearchFlushes:       40,
 			HighCardSeries:                 1000,
 			HighCardBuckets:                12,
 			HighCardSamplesPerBucket:       2,
@@ -147,6 +151,8 @@ func loadBenchProfileSpec(tb testing.TB) benchProfileSpec {
 			ConcurrentReadOpsPerIter:       128,
 			LogSearchDays:                  30,
 			LogSearchLogsPerDay:            2000,
+			UnsealedLogSearchRows:          240000,
+			UnsealedLogSearchFlushes:       400,
 			HighCardSeries:                 8000,
 			HighCardBuckets:                30,
 			HighCardSamplesPerBucket:       4,

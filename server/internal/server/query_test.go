@@ -821,3 +821,69 @@ func TestQueryLogsHTTPPaginationTiedTimestampsAndLegacyCursor(t *testing.T) {
 		}
 	})
 }
+
+func TestHumaQueryLogsSearchBudgetAndEmptyPartialPage(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cfg := newTestConfig(t)
+	srv, _ := startTestServer(t, cfg)
+
+	const partialCursor = "eyJ2IjoxLCJ0IjoxNzk2NzQ1NjAwMDAwMDAwMDAwLCJpZCI6MTJ9"
+	var captured []model.LogQuery
+	srv.queryLogsFunc = func(_ context.Context, query model.LogQuery) (*model.LogPage, error) {
+		captured = append(captured, query)
+		if strings.TrimSpace(query.Search) != "" {
+			// Return nil Logs slice to verify handler normalizes it to JSON "logs": [].
+			return &model.LogPage{
+				Logs:       nil,
+				NextCursor: partialCursor,
+				HasMore:    true,
+			}, nil
+		}
+		return &model.LogPage{Logs: []model.LogRecord{}}, nil
+	}
+
+	queryBase := "http://" + srv.QueryAddr()
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+	fetch := func(rawQuery string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, queryBase+"/v1/logs?"+rawQuery, nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		body, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, readErr)
+		return resp.StatusCode, body
+	}
+
+	// Without q: SearchBudget must be zero (unlimited).
+	status, body := fetch("project=game-server&limit=20")
+	require.Equal(t, http.StatusOK, status, "body=%s", string(body))
+
+	// Whitespace-only q: SearchBudget must remain zero.
+	status, body = fetch("project=game-server&q=%20%20&limit=20")
+	require.Equal(t, http.StatusOK, status, "body=%s", string(body))
+
+	// With non-empty q: SearchBudget must be set to defaultLogSearchBudget (5s),
+	// and an empty partial page must serialize with "logs": [], has_more, and next_cursor.
+	status, body = fetch("project=game-server&q=purple+walrus&limit=20")
+	require.Equal(t, http.StatusOK, status, "body=%s", string(body))
+
+	require.Len(t, captured, 3)
+	assert.Zero(t, captured[0].SearchBudget)
+	assert.Zero(t, captured[1].SearchBudget)
+	assert.Equal(t, defaultLogSearchBudget, captured[2].SearchBudget)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(body, &raw))
+	logsVal, hasLogs := raw["logs"]
+	require.True(t, hasLogs)
+	logsSlice, ok := logsVal.([]any)
+	require.True(t, ok, "expected logs to serialize as JSON array, got %T (%s)", logsVal, string(body))
+	assert.Empty(t, logsSlice)
+	assert.Equal(t, true, raw["has_more"])
+	assert.Equal(t, partialCursor, raw["next_cursor"])
+}

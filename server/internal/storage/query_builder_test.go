@@ -21,16 +21,29 @@ func TestLogSelectBindsProjectionBeforeFilters(t *testing.T) {
 		exclusiveTo: true,
 		levels:      []string{"info", "warn"},
 	}
-	const search = `"test phrase"`
-	statement, args, err := logSelect(filter, search).
+
+	plainStatement, plainArgs, err := logSelect(filter).
 		Column("(l.ts_ns / ?) * ? AS bucket_ns", 10, 10).
 		Column("COUNT(*)").
 		GroupBy("bucket_ns").ToSql()
 	require.NoError(t, err)
-	require.NotContains(t, statement, filter.projectID)
-	require.NotContains(t, statement, search)
-	require.Contains(t, statement, "l.ts_ns < ?")
-	require.Equal(t, []any{10, 10, search, filter.projectID, int64(100), int64(300), "info", "warn"}, args)
+	require.NotContains(t, plainStatement, filter.projectID)
+	require.NotContains(t, plainStatement, "logs_fts")
+	require.Contains(t, plainStatement, "l.ts_ns < ?")
+	require.Equal(t, []any{10, 10, filter.projectID, int64(100), int64(300), "info", "warn"}, plainArgs)
+
+	const search = `"test phrase"`
+	ftsStatement, ftsArgs, err := logFTSSelect(filter, search, 10, 200).
+		Column("(l.ts_ns / ?) * ? AS bucket_ns", 10, 10).
+		Column("COUNT(*)").
+		GroupBy("bucket_ns").ToSql()
+	require.NoError(t, err)
+	require.NotContains(t, ftsStatement, filter.projectID)
+	require.NotContains(t, ftsStatement, search)
+	require.Contains(t, ftsStatement, "FROM logs_fts CROSS JOIN logs l ON l.id = logs_fts.rowid")
+	require.Contains(t, ftsStatement, "logs_fts.rowid >= ? AND logs_fts.rowid <= ?")
+	require.Contains(t, ftsStatement, "l.ts_ns < ?")
+	require.Equal(t, []any{10, 10, search, int64(10), int64(200), filter.projectID, int64(100), int64(300), "info", "warn"}, ftsArgs)
 }
 
 func TestTelemetryDeletePreviewAndWriteBindSameFilters(t *testing.T) {

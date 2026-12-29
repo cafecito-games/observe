@@ -21,15 +21,15 @@ import (
 // returns how many levels and segments its index holds. The record is four
 // bytes of configuration cookie followed by the level count and the segment
 // count as varints.
-func logSearchIndexSegments(t *testing.T, store *Store, day string) (levels int, segments int) {
-	t.Helper()
+func logSearchIndexSegments(tb testing.TB, store *Store, day string) (levels int, segments int) {
+	tb.Helper()
 	var block []byte
 	err := store.withReadPartition(day, func(db *sql.DB) error {
 		return db.QueryRowContext(context.Background(),
 			`SELECT block FROM logs_fts_data WHERE id = 10`).Scan(&block)
 	})
-	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(block), 6)
+	require.NoError(tb, err)
+	require.GreaterOrEqual(tb, len(block), 6)
 	offset := 4
 	levelCount, read := binary.Uvarint(block[offset:])
 	offset += read

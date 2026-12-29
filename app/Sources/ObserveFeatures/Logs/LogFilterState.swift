@@ -273,7 +273,11 @@ extension LogFilterState {
     }
 
     /// Converts this filter state into an Observe Query API ``LogQuery``.
-    public func toLogQuery(limit: Int? = nil, cursor: String? = nil) -> LogQuery {
+    public func toLogQuery(
+        limit: Int? = nil,
+        cursor: String? = nil,
+        timeRangeOverride: TimeRange? = nil
+    ) -> LogQuery {
         var effectivePredicates = predicates
         let hasTracePredicate = effectivePredicates.contains(where: { $0.field == .promoted(.traceID) })
         if let normalizedTraceID = Self.trimmedNonEmpty(traceID), !hasTracePredicate {
@@ -282,7 +286,7 @@ extension LogFilterState {
 
         return LogQuery(
             project: Self.trimmedNonEmpty(project),
-            timeRange: timeRange,
+            timeRange: timeRangeOverride ?? timeRange,
             search: Self.trimmedNonEmpty(queryText),
             levels: sortedLevels,
             predicates: effectivePredicates,

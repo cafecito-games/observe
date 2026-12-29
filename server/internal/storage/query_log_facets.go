@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
+
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/logpredicate"
 	"github.com/cafecito-games/observe/server/internal/model"
@@ -379,9 +381,28 @@ func (s *Store) queryLogFacetsInPartition(
 ) error {
 	inspectAttrsBeforeMatch := filter.requiresAttributes()
 	return s.withReadPartition(day, func(db *sql.DB) error {
-		rows, queryErr := queryLogsWithFTSFallback(ctx, filter.search, func(ftsSearch string) (*sql.Rows, error) {
-			return runLogFacetScanQuery(ctx, db, filter, ftsSearch)
-		})
+		var (
+			ftsSearch string
+			minID     int64
+			maxID     int64
+		)
+		if filter.search != "" {
+			var resolveErr error
+			ftsSearch, resolveErr = resolvePartitionFTSSearch(ctx, db, filter.search)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			var hasRows bool
+			minID, maxID, hasRows, resolveErr = logWindowRowIDRange(ctx, db, filter)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			if !hasRows {
+				return nil
+			}
+		}
+
+		rows, queryErr := runLogFacetScanQuery(ctx, db, filter, ftsSearch, minID, maxID)
 		if queryErr != nil {
 			return queryErr
 		}
@@ -450,12 +471,20 @@ func (s *Store) queryLogFacetsInPartition(
 	})
 }
 
+func buildLogFacetScanQuery(filter logFilterSpec, ftsSearch string, minID, maxID int64) sq.SelectBuilder {
+	base := logSelect(filter)
+	if ftsSearch != "" {
+		base = logFTSSelect(filter, ftsSearch, minID, maxID)
+	}
+	return base.Columns("l.id, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json")
+}
+
 func runLogFacetScanQuery(
 	ctx context.Context,
 	db *sql.DB,
 	filter logFilterSpec,
 	ftsSearch string,
+	minID, maxID int64,
 ) (*sql.Rows, error) {
-	return queryRows(ctx, db, logSelect(filter, ftsSearch).
-		Columns("l.id, l.service, l.server_id, l.environment, l.release, l.trace_id, l.attrs_json"))
+	return queryRows(ctx, db, buildLogFacetScanQuery(filter, ftsSearch, minID, maxID))
 }

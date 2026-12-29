@@ -68,13 +68,15 @@ func (b *clientBackend) QueryLogs(ctx context.Context, query client.LogQuery) (*
 		TraceID:     query.TraceID,
 		Attributes:  query.Attributes,
 		Limit:       query.Limit,
+		Cursor:      query.Cursor,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &client.LogPage{
-		Logs:    page.Logs,
-		HasMore: page.HasMore,
+		Logs:       page.Logs,
+		NextCursor: page.NextCursor,
+		HasMore:    page.HasMore,
 	}, nil
 }
 
