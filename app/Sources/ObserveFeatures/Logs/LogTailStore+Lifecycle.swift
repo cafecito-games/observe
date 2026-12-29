@@ -22,6 +22,7 @@ extension LogTailStore {
         isLoadingMoreHistory = false
         livePublishCount = 0
         nextCursor = nil
+        activeHistoryTimeRange = nil
         hasMoreHistory = false
         entryBuffer.removeAll()
         pausedEntryBuffer.removeAll()
@@ -30,12 +31,23 @@ extension LogTailStore {
         expandedRecordIDs.removeAll()
         loadState = .loading
 
-        let shouldStartTail = filter.supportsLiveTail(now: now())
+        let reloadNow = now()
+        let resolvedHistoryRange: TimeRange
+        switch filter.timeRange {
+        case .relative:
+            let bounds = filter.timeRange.queryParameters(now: reloadNow)
+            resolvedHistoryRange = .absolute(from: bounds.from, to: bounds.to)
+        case .absolute:
+            resolvedHistoryRange = filter.timeRange
+        }
+        activeHistoryTimeRange = resolvedHistoryRange
+
+        let shouldStartTail = filter.supportsLiveTail(now: reloadNow)
         let mayStartTail = shouldStartTail && permitsLiveTailExecution
         isTailSuspendedForLifecycle = shouldStartTail && !mayStartTail
         streamState = mayStartTail ? .connecting : .stopped
 
-        let historyQuery = filter.toLogQuery(limit: pageSize)
+        let historyQuery = filter.toLogQuery(limit: pageSize, timeRangeOverride: resolvedHistoryRange)
         let tailQuery = filter.toLogQuery()
 
         loadTask = Task { [weak self] in
@@ -58,7 +70,11 @@ extension LogTailStore {
         }
         let generation = sessionGeneration
         isLoadingMoreHistory = true
-        let pageQuery = filter.toLogQuery(limit: pageSize, cursor: cursor)
+        let pageQuery = filter.toLogQuery(
+            limit: pageSize,
+            cursor: cursor,
+            timeRangeOverride: activeHistoryTimeRange
+        )
 
         loadMoreTask?.cancel()
         loadMoreTask = Task { [weak self] in

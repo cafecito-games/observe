@@ -9,17 +9,12 @@ import SwiftUI
 extension MetricWidgetDataExtractor {
     /// Returns a fail-closed data error message when a log page is incomplete (`hasMore == true`).
     public static func truncatedLogPageMessage(for page: LogPage) -> String? {
-        guard page.hasMore else {
-            return nil
-        }
-        if page.logs.isEmpty {
-            return
-                "Log search did not finish scanning this window (no matches so far); "
-                + "narrow the time range or filters for an exact count."
-        }
-        return
-            "Log query returned an incomplete page (\(page.logs.count) matches so far, "
-            + "more history unsearched); narrow the time range or filters for an exact count."
+        guard page.hasMore else { return nil }
+        let detail = page.logs.isEmpty
+            ? "no matches so far"
+            : "\(page.logs.count) matches so far, more history unsearched"
+        return "Log query did not finish scanning this window (\(detail)); "
+            + "narrow the time range or filters for an exact count."
     }
 
     /// Projects log records into deterministic grouped counts for log-backed `stat`/`meter`/`bar` widgets.

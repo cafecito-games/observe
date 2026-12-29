@@ -112,13 +112,7 @@ public enum DashboardLogVolumeBuilder: Sendable {
                 requestedLimit: input.requestedLimit,
                 isTruncated: input.isTruncated
             ),
-            accessibilitySummary: makeAccessibilitySummary(
-                returnedCount: input.page.logs.count,
-                inWindowCount: input.accumulated.inWindowCount,
-                peakBucketCount: input.stacked.peakBucketCount,
-                levelSummaries: input.levelSummaries,
-                isTruncated: input.isTruncated
-            )
+            accessibilitySummary: makeAccessibilitySummary(for: input)
         )
     }
 
@@ -297,6 +291,9 @@ extension DashboardLogVolumeBuilder {
         histogramSummary: LogVolumeSummary
     ) -> String {
         if returnedCount == 0 {
+            if isTruncated {
+                return "Search incomplete (0 returned so far)"
+            }
             switch timeRange {
             case .relative:
                 return "0 logs in the last \(timeRange.shortLabel)"
@@ -331,20 +328,18 @@ extension DashboardLogVolumeBuilder {
         requestedLimit: Int?,
         isTruncated: Bool
     ) -> String? {
-        guard returnedCount > 0 else {
-            return nil
-        }
+        guard returnedCount > 0 else { return nil }
         let formattedReturned = DashboardTelemetryFormatting.formatCount(returnedCount)
         if isTruncated {
-            if let requestedLimit {
+            if let requestedLimit, returnedCount >= requestedLimit {
                 let limitText = DashboardTelemetryFormatting.formatCount(requestedLimit)
                 return
                     "Counts describe the bounded sample of \(formattedReturned) returned logs "
-                    + "(limit \(limitText) reached; more logs exist)."
+                    + "(limit \(limitText) reached; older logs may remain)."
             }
             return
-                "Counts describe the bounded sample of \(formattedReturned) returned logs "
-                + "(truncated; more logs exist)."
+                "Counts describe an incomplete scan of \(formattedReturned) returned logs "
+                + "(older logs remain unsearched)."
         }
         if inWindowCount < returnedCount {
             let inWindowText = DashboardTelemetryFormatting.formatCount(inWindowCount)
@@ -356,22 +351,26 @@ extension DashboardLogVolumeBuilder {
         return nil
     }
 
-    private static func makeAccessibilitySummary(
-        returnedCount: Int,
-        inWindowCount: Int,
-        peakBucketCount: Int,
-        levelSummaries: [DashboardLogVolumeLevelSummary],
-        isTruncated: Bool
-    ) -> String {
+    private static func makeAccessibilitySummary(for input: FinalizeInput) -> String {
+        let returnedCount = input.page.logs.count
+        let inWindowCount = input.accumulated.inWindowCount
+        let peakBucketCount = input.stacked.peakBucketCount
+        let levelSummaries = input.levelSummaries
+        let requestedLimit = input.requestedLimit
+        let isTruncated = input.isTruncated
         if returnedCount == 0 {
-            if isTruncated {
-                return "Search incomplete: no matching logs found so far; older logs remain unsearched."
-            }
-            return "No matching logs in this time range."
+            return isTruncated
+                ? "Search incomplete: no matching logs found so far; older logs remain unsearched."
+                : "No matching logs in this time range."
         }
         var parts: [String] = []
         if isTruncated {
-            parts.append("Bounded sample of \(returnedCount) returned logs (truncated by query limit)")
+            let hitLimit = requestedLimit.map { returnedCount >= $0 } ?? false
+            parts.append(
+                hitLimit
+                    ? "Bounded sample of \(returnedCount) returned logs (truncated by query limit)"
+                    : "Bounded sample of \(returnedCount) returned logs (search incomplete; older logs unsearched)"
+            )
         } else {
             parts.append("\(returnedCount) logs")
         }

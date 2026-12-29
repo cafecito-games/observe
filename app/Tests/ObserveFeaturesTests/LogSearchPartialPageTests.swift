@@ -58,6 +58,54 @@ struct LogSearchPartialPageTests {
         #expect(fakeLogs.recordedLogQueries[2].cursor == cursor2)
     }
 
+    @Test("Relative time windows pin absolute history bounds across loadOlderPage continuations")
+    func relativeWindowPinsAbsoluteBoundsAcrossContinuations() async {
+        let cursor1 = "eyJ2IjoxLCJ0IjoxNzY1MjA3NTAwMDAwMDAwMDAwLCJpZCI6NTB9"
+        let match = LogTailTestSupport.makeRecord(id: 10, offsetSeconds: -897, body: "boundary match")
+
+        let fakeLogs = FakeLogService()
+        let tailChannel = fakeLogs.enqueueTailChannel()
+        fakeLogs.enqueueResponse(.success(LogPage(logs: [], nextCursor: cursor1, hasMore: true)))
+        fakeLogs.enqueueResponse(.success(LogPage(logs: [match], nextCursor: nil, hasMore: false)))
+
+        let initialNow = LogTailTestSupport.baseTimestamp
+        let expectedRange = TimeRange.absolute(
+            from: initialNow.addingTimeInterval(-900),
+            to: initialNow
+        )
+        let clock = LogTailTestClock(initial: initialNow)
+        let store = LogTailStore(
+            logService: fakeLogs,
+            initialFilter: LogFilterState(
+                timeRange: .last15Minutes,
+                queryText: "boundary"
+            ),
+            pageSize: 20,
+            now: { clock.now }
+        )
+        defer { store.stop() }
+
+        store.start()
+        await tailChannel.waitUntilConnected()
+        await LogTailTestSupport.waitUntil { store.loadState.isLoaded }
+
+        #expect(store.entries.isEmpty)
+        #expect(store.hasMoreHistory)
+        #expect(fakeLogs.recordedLogQueries.count == 1)
+        #expect(fakeLogs.recordedLogQueries[0].timeRange == expectedRange)
+        #expect(fakeLogs.recordedTailQueries.last?.timeRange == .last15Minutes)
+
+        // Advance the clock past the start of the initial window before continuing.
+        clock.advance(by: 10)
+        store.loadOlderPage()
+        await LogTailTestSupport.waitUntil { store.records.count == 1 && !store.isLoadingMoreHistory }
+
+        #expect(fakeLogs.recordedLogQueries.count == 2)
+        #expect(fakeLogs.recordedLogQueries[1].cursor == cursor1)
+        #expect(fakeLogs.recordedLogQueries[1].timeRange == expectedRange)
+        #expect(store.records.map(\.body) == ["boundary match"])
+    }
+
     @Test("LogsView empty state offers Search older logs when hasMoreHistory is true")
     func logsViewEmptyStatePresentationDistinguishesMoreHistory() {
         let partial = LogsView.emptyStatePresentation(
@@ -112,13 +160,13 @@ struct LogSearchPartialPageTests {
         let nonEmptyMessage = MetricWidgetDataExtractor.truncatedLogPageMessage(for: nonEmptyPartial)
         #expect(nonEmptyMessage != nil)
         #expect(nonEmptyMessage?.contains("Matched more logs") == false)
-        #expect(nonEmptyMessage?.contains("incomplete page") == true)
+        #expect(nonEmptyMessage?.contains("more history unsearched") == true)
 
         let complete = LogPage(logs: [record], nextCursor: nil, hasMore: false)
         #expect(MetricWidgetDataExtractor.truncatedLogPageMessage(for: complete) == nil)
     }
 
-    @Test("log_volume builder does not report No matching logs for an empty partial page")
+    @Test("log_volume builder reports incomplete search for empty and short budget-limited pages")
     func logVolumeEmptyPartialPageWording() {
         let presentation = DashboardLogVolumeBuilder.build(
             page: LogPage(logs: [], nextCursor: "cur-1", hasMore: true),
@@ -127,6 +175,8 @@ struct LogSearchPartialPageTests {
         )
         #expect(presentation.isEmpty)
         #expect(presentation.isTruncated)
+        #expect(presentation.subtitle.contains("Search incomplete"))
+        #expect(!presentation.subtitle.contains("0 logs in the last"))
         #expect(presentation.accessibilitySummary.contains("Search incomplete"))
         #expect(!presentation.accessibilitySummary.contains("No matching logs in this time range."))
     }

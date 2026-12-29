@@ -43,7 +43,9 @@ struct LogTailStoreFilterAndScopeTests {
         #expect(lastTailQuery?.levels == [.error])
         #expect(lastHistoryQuery?.attributes == ["region": "eu"])
         #expect(lastTailQuery?.attributes == ["region": "eu"])
-        #expect(lastHistoryQuery?.timeRange == .last15Minutes)
+        #expect(
+            lastHistoryQuery?.timeRange.queryParameters().duration == TimeRange.last15Minutes.queryParameters().duration
+        )
         #expect(lastTailQuery?.timeRange == .last15Minutes)
     }
 
@@ -89,7 +91,9 @@ struct LogTailStoreFilterAndScopeTests {
         let scopedHistory = fakeLogs.recordedLogQueries.last
         let scopedTail = fakeLogs.recordedTailQueries.last
         #expect(scopedStore.isScoped)
-        #expect(scopedHistory?.timeRange == .last15Minutes)
+        #expect(
+            scopedHistory?.timeRange.queryParameters().duration == TimeRange.last15Minutes.queryParameters().duration
+        )
         #expect(scopedHistory?.search == "timeout")
         #expect(scopedHistory?.levels == [.warn, .error])
         #expect(scopedHistory?.service == "checkout-api")

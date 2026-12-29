@@ -168,8 +168,10 @@ struct DashboardLogVolumeWidgetTests {
         )
         #expect(hasMore.isTruncated == true)
         #expect(hasMore.subtitle.contains("bounded sample"))
-        #expect(hasMore.sampleCaption?.contains("limit 100") == true)
+        #expect(hasMore.sampleCaption?.contains("older logs remain unsearched") == true)
+        #expect(hasMore.sampleCaption?.contains("limit 100 reached") == false)
         #expect(hasMore.accessibilitySummary.contains("Bounded sample"))
+        #expect(hasMore.accessibilitySummary.contains("search incomplete"))
 
         let limitReached = DashboardLogVolumeBuilder.build(
             page: LogPage(logs: records, nextCursor: nil, hasMore: false),
