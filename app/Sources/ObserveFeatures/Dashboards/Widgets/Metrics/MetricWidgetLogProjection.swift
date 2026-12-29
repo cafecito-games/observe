@@ -10,7 +10,8 @@ extension MetricWidgetDataExtractor {
     /// Returns a fail-closed data error message when a log page is incomplete (`hasMore == true`).
     public static func truncatedLogPageMessage(for page: LogPage) -> String? {
         guard page.hasMore else { return nil }
-        let detail = page.logs.isEmpty
+        let detail =
+            page.logs.isEmpty
             ? "no matches so far"
             : "\(page.logs.count) matches so far, more history unsearched"
         return "Log query did not finish scanning this window (\(detail)); "
@@ -22,9 +23,7 @@ extension MetricWidgetDataExtractor {
         from page: LogPage,
         groupBy: [String]
     ) -> [(label: String, count: Double)] {
-        guard !page.logs.isEmpty else {
-            return []
-        }
+        guard !page.logs.isEmpty else { return [] }
         let keys = groupBy.isEmpty ? ["service"] : groupBy
         var counts: [String: Double] = [:]
         for record in page.logs {
