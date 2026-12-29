@@ -196,9 +196,13 @@ type LogQuery struct {
 }
 
 // LogPage is a paginated log query result ordered deterministically by
-// (ts_ns DESC, id DESC). When HasMore is true, pass NextCursor verbatim as
-// LogQuery.Cursor with the same filters and window to fetch the next older
-// page.
+// (ts_ns DESC, id DESC). When HasMore is true, either older matching logs
+// exist or older logs in the query window have not been searched yet (for
+// example, when a full-text search reaches its per-request scan budget); pass
+// NextCursor verbatim as LogQuery.Cursor with the same filters and window to
+// continue. A page with HasMore true may contain fewer than Limit records or
+// be empty, and the final page after scanning the remainder of the window may
+// also be empty.
 type LogPage struct {
 	Logs       []LogRecord `json:"logs"`
 	NextCursor string      `json:"next_cursor,omitempty"`

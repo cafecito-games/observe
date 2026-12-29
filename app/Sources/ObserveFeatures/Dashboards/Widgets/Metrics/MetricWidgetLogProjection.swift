@@ -7,14 +7,19 @@ import ObserveUI
 import SwiftUI
 
 extension MetricWidgetDataExtractor {
-    /// Returns a fail-closed data error message when a log page is truncated by pagination (`hasMore == true`).
+    /// Returns a fail-closed data error message when a log page is incomplete (`hasMore == true`).
     public static func truncatedLogPageMessage(for page: LogPage) -> String? {
         guard page.hasMore else {
             return nil
         }
+        if page.logs.isEmpty {
+            return
+                "Log search did not finish scanning this window (no matches so far); "
+                + "narrow the time range or filters for an exact count."
+        }
         return
-            "Matched more logs than fit in one page (\(page.logs.count)+); "
-            + "narrow the time range or filters for an exact count."
+            "Log query returned an incomplete page (\(page.logs.count) matches so far, "
+            + "more history unsearched); narrow the time range or filters for an exact count."
     }
 
     /// Projects log records into deterministic grouped counts for log-backed `stat`/`meter`/`bar` widgets.

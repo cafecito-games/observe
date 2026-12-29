@@ -143,6 +143,7 @@ type Server struct {
 	githubClock                 func() time.Time
 	queryMetricDistributionFunc func(context.Context, model.MetricDistributionQuery) (*model.MetricDistributionResult, error)
 	batchQueryMetricsFunc       func(context.Context, model.BatchMetricsRequest) (*model.BatchMetricsResult, error)
+	queryLogsFunc               func(context.Context, model.LogQuery) (*model.LogPage, error)
 	queryTraceSummariesFunc     func(context.Context, model.TraceSummaryQuery) (*model.TracePage, error)
 	queryTraceFacetsFunc        func(context.Context, model.TraceFacetQuery) (*model.TraceFacetsResponse, error)
 	storeQuarantineSampleFunc   func(context.Context, model.QuarantineSample, int64, time.Time) (model.QuarantineSample, error)

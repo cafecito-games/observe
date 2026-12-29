@@ -413,14 +413,11 @@ func (s *Store) compactSealedPartition(ctx context.Context, db *sql.DB) {
 // segment.
 //
 // FTS5 writes one segment per transaction and merges them in the background
-// only as its levels fill, so a day of ingest leaves a partition holding many:
-// a 60 s benchmark run leaves 24 segments across 9 levels. A log search is
-// planned as a scan of logs in timestamp order with a rowid probe into logs_fts
-// for each candidate row, and every probe has to seek the matched term's
-// doclist in each segment separately, so the cost of the shape tracks the
-// segment count rather than the number of rows returned. Merging to one segment
-// takes the benchmark's log search from 72.7 ms to 5.13 ms at p50, measured
-// against the same partition.
+// only as its levels fill, so a day of ingest leaves a partition holding many
+// segments across multiple levels. Full-text log searches, counts, and facets
+// drive from logs_fts over bounded rowid ranges, where each query still merges
+// doclists across the active segments; merging a sealed partition into a single
+// segment keeps historical FTS doclist scans fast and compact.
 //
 // It runs at seal rather than during ingest because each merge rewrites the
 // whole index, so holding an actively written partition at one segment would

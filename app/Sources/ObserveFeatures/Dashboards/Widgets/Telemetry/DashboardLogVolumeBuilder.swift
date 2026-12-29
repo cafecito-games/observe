@@ -364,6 +364,9 @@ extension DashboardLogVolumeBuilder {
         isTruncated: Bool
     ) -> String {
         if returnedCount == 0 {
+            if isTruncated {
+                return "Search incomplete: no matching logs found so far; older logs remain unsearched."
+            }
             return "No matching logs in this time range."
         }
         var parts: [String] = []

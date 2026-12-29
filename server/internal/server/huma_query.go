@@ -124,7 +124,7 @@ type queryLogsInput struct {
 	Project     string                   `query:"project" doc:"Project ID or slug to filter by."`
 	From        rawQueryParam[time.Time] `query:"from" format:"date-time" doc:"Inclusive start timestamp (ts_ns >= from). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the lower bound open."`
 	To          rawQueryParam[time.Time] `query:"to" format:"date-time" doc:"Inclusive end timestamp (ts_ns <= to). Accepts RFC 3339 with up to nanosecond precision (recommended for exact nanosecond boundaries) or Unix epoch seconds. Omitted leaves the upper bound open; if from > to, returns an empty page."`
-	Q           string                   `query:"q" doc:"FTS5 full-text search query across log bodies and attributes."`
+	Q           string                   `query:"q" doc:"FTS5 full-text search query across log bodies and attributes. Evaluated under a 5s per-request scan budget; when the budget is reached before the window is exhausted, returns matches found so far (possibly empty) with has_more=true and next_cursor positioned at the last scanned row."`
 	Level       []string                 `query:"level" doc:"Comma-separated log levels to match case-insensitively (e.g. warn,error)."`
 	Service     string                   `query:"service" doc:"Filter by service name (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
 	ServerID    string                   `query:"server_id" doc:"Filter by server identifier (supports full-value case-sensitive globs with * and ?, escaped via \\*, \\?, \\\\)."`
@@ -457,7 +457,7 @@ func (s *Server) registerQueryHumaOperations(api huma.API) {
 		Method:             http.MethodGet,
 		Path:               "/v1/logs",
 		Summary:            "Search structured logs",
-		Description:        "Searches persisted structured logs across retained UTC daily SQLite partitions (newest-first) using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), inclusive [from, to] nanosecond bounds, and deterministic (ts_ns DESC, id DESC) ordering with composite opaque keyset pagination (next_cursor, has_more). Persisted log IDs are partition-local per UTC day, so unique log identity across days is (utc_partition_day, id).",
+		Description:        "Searches persisted structured logs across retained UTC daily SQLite partitions (newest-first) using FTS5 full-text search, level/dimension filters, wildcard-aware canonical predicates (attr, not, exists), inclusive [from, to] nanosecond bounds, and deterministic (ts_ns DESC, id DESC) ordering with composite opaque keyset pagination (next_cursor, has_more). When q is set, the search runs under a 5s per-request scan budget and may return a partial (possibly empty) page with has_more=true and next_cursor positioned at the last scanned row; clients must keep following next_cursor while has_more is true. Persisted log IDs are partition-local per UTC day, so unique log identity across days is (utc_partition_day, id).",
 		Tags:               []string{"Logs"},
 		SkipValidateParams: true,
 		Middlewares:        queryAuth,
@@ -997,8 +997,10 @@ func isFiniteFloat(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
+const defaultLogSearchBudget = 5 * time.Second
+
 func (s *Server) humaQueryLogs(ctx context.Context, input *queryLogsInput) (*queryLogsOutput, error) {
-	if s == nil || s.store == nil {
+	if s == nil || (s.store == nil && s.queryLogsFunc == nil) {
 		return nil, huma.Error500InternalServerError("storage backend is unavailable")
 	}
 
@@ -1006,8 +1008,15 @@ func (s *Server) humaQueryLogs(ctx context.Context, input *queryLogsInput) (*que
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	if strings.TrimSpace(query.Search) != "" {
+		query.SearchBudget = defaultLogSearchBudget
+	}
 
-	page, err := s.store.QueryLogs(ctx, query)
+	queryFn := s.queryLogsFunc
+	if queryFn == nil {
+		queryFn = s.store.QueryLogs
+	}
+	page, err := queryFn(ctx, query)
 	if err != nil {
 		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, logpredicate.ErrInvalidPredicate) {
 			return nil, huma.Error400BadRequest(err.Error())

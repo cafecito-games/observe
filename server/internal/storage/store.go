@@ -163,13 +163,15 @@ type Store struct {
 	projectByID   map[string]config.ProjectConfig
 	projectBySlug map[string]config.ProjectConfig
 
-	startedAt   time.Time
-	nowFunc     func() time.Time
-	readOnly    bool
-	archiveMode bool
-	archiveDay  string
-	archivePath string
-	tempCleanup string
+	startedAt                 time.Time
+	nowFunc                   func() time.Time
+	logSearchInitialSliceSize int
+	logSearchMaxSliceSize     int
+	readOnly                  bool
+	archiveMode               bool
+	archiveDay                string
+	archivePath               string
+	tempCleanup               string
 
 	metaWriteMu     sync.Mutex
 	maintenanceMu   sync.Mutex

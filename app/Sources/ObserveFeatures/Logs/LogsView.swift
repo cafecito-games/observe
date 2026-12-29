@@ -5,6 +5,38 @@ import ObserveKit
 import ObserveUI
 import SwiftUI
 
+/// Action offered by ``LogsEmptyStatePresentation`` when the logs list is empty.
+public enum LogsEmptyStateAction: Sendable, Equatable {
+    case loadOlderPage
+    case clearFilters
+}
+
+/// Pure presentation model for the empty state of ``LogsView``.
+public struct LogsEmptyStatePresentation: Sendable, Equatable {
+    public let systemImage: String
+    public let title: String
+    public let subtitle: String
+    public let actionTitle: String?
+    public let action: LogsEmptyStateAction?
+    public let isLoadingMore: Bool
+
+    public init(
+        systemImage: String,
+        title: String,
+        subtitle: String,
+        actionTitle: String?,
+        action: LogsEmptyStateAction?,
+        isLoadingMore: Bool = false
+    ) {
+        self.systemImage = systemImage
+        self.title = title
+        self.subtitle = subtitle
+        self.actionTitle = actionTitle
+        self.action = action
+        self.isLoadingMore = isLoadingMore
+    }
+}
+
 /// Live log tailing and structured log explorer screen for both the root **Logs** tab and scoped
 /// drill-downs from alerts, issues, and traces.
 @MainActor
@@ -212,18 +244,77 @@ extension LogsView {
         case .loaded,
             .failed:
             if store.entries.isEmpty {
-                ObserveEmptyStateView(
-                    systemImage: "text.alignleft",
-                    title: store.filter.hasActiveFilters ? "No matching logs" : "No logs in this window",
-                    subtitle: store.filter.hasActiveFilters
-                        ? "Adjust or clear active filters to broaden the stream."
-                        : "Waiting for incoming structured logs from \(context.activeServer.displayName).",
-                    actionTitle: store.filter.hasActiveFilters ? "Clear filters" : nil,
-                    onAction: store.filter.hasActiveFilters ? { store.clearAllFilters() } : nil
-                )
+                emptyLogStateView
             } else {
                 populatedLogStream
             }
+        }
+    }
+
+    /// Resolves the empty-state copy and primary action when `entries` is empty.
+    public static func emptyStatePresentation(
+        hasActiveFilters: Bool,
+        hasMoreHistory: Bool,
+        isLoadingMoreHistory: Bool,
+        serverDisplayName: String
+    ) -> LogsEmptyStatePresentation {
+        if hasMoreHistory {
+            return LogsEmptyStatePresentation(
+                systemImage: "magnifyingglass",
+                title: "No matches so far",
+                subtitle: "Older logs in this window have not been searched yet.",
+                actionTitle: "Search older logs",
+                action: .loadOlderPage,
+                isLoadingMore: isLoadingMoreHistory
+            )
+        }
+        if hasActiveFilters {
+            return LogsEmptyStatePresentation(
+                systemImage: "text.alignleft",
+                title: "No matching logs",
+                subtitle: "Adjust or clear active filters to broaden the stream.",
+                actionTitle: "Clear filters",
+                action: .clearFilters
+            )
+        }
+        return LogsEmptyStatePresentation(
+            systemImage: "text.alignleft",
+            title: "No logs in this window",
+            subtitle: "Waiting for incoming structured logs from \(serverDisplayName).",
+            actionTitle: nil,
+            action: nil
+        )
+    }
+
+    @ViewBuilder
+    private var emptyLogStateView: some View {
+        let presentation = Self.emptyStatePresentation(
+            hasActiveFilters: store.filter.hasActiveFilters,
+            hasMoreHistory: store.hasMoreHistory,
+            isLoadingMoreHistory: store.isLoadingMoreHistory,
+            serverDisplayName: context.activeServer.displayName
+        )
+        if presentation.isLoadingMore {
+            ObserveLoadingView(title: "Searching older logs…")
+        } else {
+            ObserveEmptyStateView(
+                systemImage: presentation.systemImage,
+                title: presentation.title,
+                subtitle: presentation.subtitle,
+                actionTitle: presentation.actionTitle,
+                onAction: emptyStateActionHandler(for: presentation.action)
+            )
+        }
+    }
+
+    private func emptyStateActionHandler(for action: LogsEmptyStateAction?) -> (() -> Void)? {
+        switch action {
+        case .loadOlderPage:
+            return { store.loadOlderPage() }
+        case .clearFilters:
+            return { store.clearAllFilters() }
+        case nil:
+            return nil
         }
     }
 

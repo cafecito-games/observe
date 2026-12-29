@@ -6,6 +6,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 )
+
+const tuiLogLoadTimeout = 10 * time.Second
 
 type logLevelPreset struct {
 	label  string
@@ -30,6 +33,7 @@ var logLevelPresets = []logLevelPreset{
 
 type logsState struct {
 	records       []client.LogRecord
+	hasMore       bool
 	selected      int
 	search        string
 	levelIdx      int
@@ -76,10 +80,36 @@ func (m Model) loadLogsCmd() tea.Cmd {
 		if source == nil {
 			return logsLoadedMsg{}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tuiLogLoadTimeout)
 		defer cancel()
-		page, err := source.QueryLogs(ctx, query)
+		page, err := fetchLogsThroughEmptyPages(ctx, source, query)
 		return logsLoadedMsg{page: page, err: err}
+	}
+}
+
+func fetchLogsThroughEmptyPages(ctx context.Context, source DataSource, query client.LogQuery) (*client.LogPage, error) {
+	seenCursors := make(map[string]struct{})
+	var lastPartialPage *client.LogPage
+	for {
+		page, err := source.QueryLogs(ctx, query)
+		if err != nil {
+			if lastPartialPage != nil && errors.Is(err, context.DeadlineExceeded) {
+				return lastPartialPage, nil
+			}
+			return nil, err
+		}
+		if page == nil || len(page.Logs) > 0 || !page.HasMore || page.NextCursor == "" {
+			return page, nil
+		}
+		if _, repeated := seenCursors[page.NextCursor]; repeated {
+			return page, nil
+		}
+		seenCursors[page.NextCursor] = struct{}{}
+		lastPartialPage = page
+		if ctx.Err() != nil {
+			return page, nil
+		}
+		query.Cursor = page.NextCursor
 	}
 }
 
@@ -188,7 +218,11 @@ func (m Model) renderLogs(width, height int) string {
 		m.styles.tableHeader.Render(fmt.Sprintf("%-9s %-5s %-12s %-10s %s", "TIME", "LVL", "SERVICE", "SERVER", "MESSAGE")),
 	}
 	if len(m.logs.records) == 0 {
-		lines = append(lines, m.styles.muted.Render("No logs matched the current filters."))
+		if m.logs.hasMore {
+			lines = append(lines, m.styles.muted.Render("Search incomplete: no matches found in the portion searched so far (older logs remain unsearched)."))
+		} else {
+			lines = append(lines, m.styles.muted.Render("No logs matched the current filters."))
+		}
 	} else {
 		start := 0
 		if m.logs.selected >= listHeight {

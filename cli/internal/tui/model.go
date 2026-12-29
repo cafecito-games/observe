@@ -234,8 +234,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.page != nil {
 			m.logs.records = msg.page.Logs
+			m.logs.hasMore = msg.page.HasMore
 		} else {
 			m.logs.records = nil
+			m.logs.hasMore = false
 		}
 		m.clampLogsSelection()
 		return m, nil

@@ -31,11 +31,19 @@ public struct DashboardLogVolumeWidgetView: View {
 
     public var body: some View {
         if presentation.isEmpty {
-            DashboardWidgetEmptyView(
-                systemImage: "chart.bar.xaxis",
-                title: "No matching logs",
-                subtitle: "No logs matched this query in the selected time range."
-            )
+            if presentation.isTruncated {
+                DashboardWidgetEmptyView(
+                    systemImage: "chart.bar.xaxis",
+                    title: "Search incomplete",
+                    subtitle: "No matches found in the portion searched so far. Narrow the time range or filters."
+                )
+            } else {
+                DashboardWidgetEmptyView(
+                    systemImage: "chart.bar.xaxis",
+                    title: "No matching logs",
+                    subtitle: "No logs matched this query in the selected time range."
+                )
+            }
         } else {
             VStack(alignment: .leading, spacing: ObserveSpacing.sm) {
                 levelSummaryStrip
