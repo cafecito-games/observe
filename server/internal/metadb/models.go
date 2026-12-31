@@ -155,3 +155,10 @@ type QuarantineSample struct {
 	SizeBytes     int64
 	PayloadJson   string
 }
+
+type RollupManifest struct {
+	ResolutionName string
+	PeriodKey      string
+	SealedAt       int64
+	UploadedAt     int64
+}

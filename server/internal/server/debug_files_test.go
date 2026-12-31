@@ -55,6 +55,9 @@ func (f *failingPresignArchiver) UploadPartition(_ context.Context, _, _ string)
 func (f *failingPresignArchiver) UploadAttachments(_ context.Context, _, _ string) error {
 	return nil
 }
+func (f *failingPresignArchiver) UploadRollup(_ context.Context, _, _, _ string) error {
+	return nil
+}
 func (f *failingPresignArchiver) DownloadPartition(_ context.Context, _, _ string) error {
 	return nil
 }

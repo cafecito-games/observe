@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/archive"
+	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/partitiondb"
 	"github.com/cafecito-games/observe/server/internal/sketch"
@@ -92,7 +93,9 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		}
 	}
 
-	errs = append(errs, s.pruneExpiredRollupTiers(ctx, now)...)
+	rollupManifest := s.loadRollupManifest(ctx)
+	errs = append(errs, s.sealAndArchiveRollupTiers(ctx, now, archiver, rollupManifest)...)
+	errs = append(errs, s.pruneExpiredRollupTiers(ctx, now, rollupManifest)...)
 
 	if prunedCodes, pruneErr := s.pruneExpiredCodesAt(ctx, now); pruneErr != nil {
 		errs = append(errs, fmt.Errorf("prune expired enroll_codes: %w", pruneErr))
@@ -244,6 +247,7 @@ func (s *Store) pruneForDiskPressureLocked(
 	if ctx.Err() == nil && usedBytes >= targetBytes && remainingDays <= minDiskPressureRetainedDays {
 		candidates, collectErrs := s.collectDiskPressureRollupCandidates(ctx, now)
 		errs = append(errs, collectErrs...)
+		rollupManifest := s.loadRollupManifest(ctx)
 
 		for _, candidate := range candidates {
 			if ctx.Err() != nil {
@@ -251,6 +255,20 @@ func (s *Store) pruneForDiskPressureLocked(
 			}
 			if usedBytes < targetBytes {
 				break
+			}
+			key := rollupManifestKey{
+				resolutionName: candidate.resolutionName,
+				periodKey:      candidate.periodKey,
+			}
+			status := rollupManifest[key]
+			if archiver != nil && (!status.sealed || !status.uploaded) {
+				if res, ok := lookupCoarseResolutionExact(candidate.resolutionName); ok {
+					errs = append(errs, s.sealAndArchiveRollupPeriod(ctx, res, candidate.periodKey, now, &status, archiver)...)
+					rollupManifest[key] = status
+				}
+			}
+			if s.cfg.Archive.RequireBeforeDelete && !status.uploaded {
+				continue
 			}
 			if pruneErr := s.pruneRollupPeriod(candidate.resolutionName, candidate.periodKey); pruneErr != nil {
 				errs = append(errs, fmt.Errorf(
@@ -281,7 +299,178 @@ type coarsePruneCandidate struct {
 	periodEndTs    int64
 }
 
-func (s *Store) pruneExpiredRollupTiers(ctx context.Context, now time.Time) []error {
+func (s *Store) sealAndArchiveRollupTiers(
+	ctx context.Context,
+	now time.Time,
+	archiver archive.Archiver,
+	rollupManifest map[rollupManifestKey]rollupManifestStatus,
+) []error {
+	var errs []error
+	nowUnix := now.UTC().Unix()
+
+	for _, tier := range s.cfg.EffectiveMetricRollupTiers() {
+		periods, err := s.listRollupPeriods(tier.Resolution.Name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list rollup periods for %q: %w", tier.Resolution.Name, err))
+			continue
+		}
+		for _, periodKey := range periods {
+			if ctx.Err() != nil {
+				errs = append(errs, ctx.Err())
+				return errs
+			}
+			meta, found, metaErr := s.inspectRollupMeta(ctx, tier.Resolution, periodKey)
+			if metaErr != nil {
+				errs = append(errs, fmt.Errorf("inspect rollup %q/%q: %w", tier.Resolution.Name, periodKey, metaErr))
+				continue
+			}
+			if !found {
+				continue
+			}
+			if meta.PeriodEndTs <= 0 || meta.PeriodEndTs <= meta.PeriodStartTs || meta.PeriodEndTs > nowUnix {
+				continue
+			}
+
+			key := rollupManifestKey{
+				resolutionName: tier.Resolution.Name,
+				periodKey:      periodKey,
+			}
+			status := rollupManifest[key]
+			errs = append(errs, s.sealAndArchiveRollupPeriod(ctx, tier.Resolution, periodKey, now, &status, archiver)...)
+			rollupManifest[key] = status
+		}
+	}
+	return errs
+}
+
+func (s *Store) sealAndArchiveRollupPeriod(
+	ctx context.Context,
+	res config.MetricResolution,
+	periodKey string,
+	now time.Time,
+	status *rollupManifestStatus,
+	archiver archive.Archiver,
+) []error {
+	var errs []error
+	if !status.sealed {
+		if sealErr := s.sealRollupPeriod(ctx, res, periodKey, now); sealErr != nil {
+			errs = append(errs, fmt.Errorf("seal rollup %q/%q: %w", res.Name, periodKey, sealErr))
+			return errs
+		}
+		status.sealed = true
+	}
+
+	if archiver != nil && !status.uploaded {
+		dbPath := s.rollupPartitionPath(res.Name, periodKey)
+		if upErr := archiver.UploadRollup(ctx, res.Name, periodKey, dbPath); upErr != nil {
+			s.archiveSyncFailed.Add(1)
+			errs = append(errs, fmt.Errorf("upload rollup %q/%q: %w", res.Name, periodKey, upErr))
+		} else {
+			s.archiveSyncOK.Add(1)
+			if markErr := s.markRollupUploaded(ctx, res.Name, periodKey, now); markErr != nil {
+				errs = append(errs, markErr)
+			} else {
+				status.uploaded = true
+			}
+		}
+	}
+	return errs
+}
+
+func (s *Store) sealRollupPeriod(
+	ctx context.Context,
+	res config.MetricResolution,
+	periodKey string,
+	now time.Time,
+) error {
+	key := rollupHandleKey(res.Name, periodKey)
+	dbPath := s.rollupPartitionPath(res.Name, periodKey)
+
+	err := func() error {
+		s.rollupWriteMu.Lock()
+		defer s.rollupWriteMu.Unlock()
+
+		s.rollupLifecycleMu.Lock()
+		defer s.rollupLifecycleMu.Unlock()
+
+		if db, ok := s.rollupWriteDBs[key]; ok {
+			delete(s.rollupWriteDBs, key)
+			if closeErr := db.Close(); closeErr != nil {
+				return closeErr
+			}
+		}
+		if closeErr := s.closeReadRollupPartition(res.Name, periodKey); closeErr != nil {
+			return closeErr
+		}
+
+		db, openErr := openCompactionDB(dbPath)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { _ = db.Close() }()
+
+		if _, execErr := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); execErr != nil {
+			return fmt.Errorf("wal_checkpoint: %w", execErr)
+		}
+		if _, execErr := db.ExecContext(ctx, `PRAGMA optimize;`); execErr != nil {
+			return fmt.Errorf("pragma optimize: %w", execErr)
+		}
+		if _, execErr := db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`); execErr != nil {
+			return fmt.Errorf("switch journal_mode to DELETE: %w", execErr)
+		}
+		if closeErr := db.Close(); closeErr != nil {
+			return closeErr
+		}
+
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
+		return enforcePrivateSQLiteFiles(dbPath)
+	}()
+	if err != nil {
+		return err
+	}
+
+	s.metaWriteMu.Lock()
+	_, err = metadb.New(s.metaWriteDB).SealRollupPeriod(ctx, metadb.SealRollupPeriodParams{
+		ResolutionName: res.Name,
+		PeriodKey:      periodKey,
+		SealedAt:       now.UTC().Unix(),
+	})
+	s.metaWriteMu.Unlock()
+	return err
+}
+
+func (s *Store) markRollupUploaded(ctx context.Context, resolutionName, periodKey string, now time.Time) error {
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	_, err := metadb.New(s.metaWriteDB).MarkRollupUploaded(ctx, metadb.MarkRollupUploadedParams{
+		ResolutionName: resolutionName,
+		PeriodKey:      periodKey,
+		UploadedAt:     now.UTC().Unix(),
+	})
+	return err
+}
+
+func (s *Store) resetRollupManifestPeriod(ctx context.Context, resolutionName, periodKey string) error {
+	if s.metaWriteDB == nil {
+		return nil
+	}
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	_, err := metadb.New(s.metaWriteDB).ResetRollupManifestPeriod(ctx, metadb.ResetRollupManifestPeriodParams{
+		ResolutionName: resolutionName,
+		PeriodKey:      periodKey,
+	})
+	return err
+}
+
+func (s *Store) pruneExpiredRollupTiers(
+	ctx context.Context,
+	now time.Time,
+	rollupManifest map[rollupManifestKey]rollupManifestStatus,
+) []error {
 	var errs []error
 	nowUTC := now.UTC()
 	nowUnix := nowUTC.Unix()
@@ -325,6 +514,13 @@ func (s *Store) pruneExpiredRollupTiers(ctx context.Context, now time.Time) []er
 			}
 			periodEnd := time.Unix(meta.PeriodEndTs, 0).UTC()
 			if !periodEnd.After(tierCutoff) {
+				status := rollupManifest[rollupManifestKey{
+					resolutionName: tier.Resolution.Name,
+					periodKey:      periodKey,
+				}]
+				if s.cfg.Archive.RequireBeforeDelete && !status.uploaded {
+					continue
+				}
 				if pruneErr := s.pruneRollupPeriod(tier.Resolution.Name, periodKey); pruneErr != nil {
 					errs = append(errs, fmt.Errorf("prune rollup %q/%q: %w", tier.Resolution.Name, periodKey, pruneErr))
 				} else {

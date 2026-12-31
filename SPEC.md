@@ -189,10 +189,15 @@ When `strip_ip: true` (default):
 ### 5.2 On-Disk Layout
 ```text
 <data_dir>/
-├── meta.db                         # Series dictionary, issue groups, alerts, archive manifest
+├── meta.db                         # Series dictionary, issue groups, alerts, archive + rollup manifests
 ├── partitions/
 │   ├── 2026-12-07.db               # Active UTC day (WAL RW + RO reader pool)
 │   └── 2026-12-06.db               # Sealed UTC day (RO, 1m rollups, checkpointed)
+├── rollups/
+│   ├── 1h/
+│   │   └── 2026-12.db              # Hourly buckets for December 2026 (one file per calendar month)
+│   └── 1d/
+│       └── 2026.db                 # Daily buckets for 2026 (one file per calendar year)
 └── attachments/
     └── 2026-12-07/
         └── <event_id>/
@@ -206,10 +211,19 @@ push tokens: a local filesystem reader would otherwise bypass API authorization
 entirely. A store left group- or world-readable by an earlier release is
 tightened at startup.
 
+Coarse rollup partitions under `rollups/` hold the long-horizon metric resolutions and
+deliberately sit outside `partitions/`, because they must outlive the daily partitions they
+are derived from. Each file carries a `rollup_meta` row declaring its resolution and period
+and a `rollup_source_days` ledger of the UTC days folded into it, so production and backfill
+are idempotent and a file's identity never has to be inferred from its name. They are
+created `0700`/`0600` under the same explicit-permission rule as everything else here.
+
 ### 5.3 Metric Aggregation & DDSketch Quantiles
 - Incoming `trace_metric` items fold in memory into `(series_id, bucket_ts_10s)` accumulators tracking `count`, `sum`, `min`, `max`, `last`, and—for distributions—a mergeable **DDSketch** (`relative_accuracy = 0.01`, sparse logarithmic bins, max 512 bins, varint binary codec). Incoming `trace_metric` items are not the only source of metric series: the writer also derives `span.calls` and `span.duration` from decoded `transaction` items when `span_metrics` is enabled, and derived samples fold into the same `(series_id, bucket_ts_10s)` accumulators, DDSketch included.
 - Dirty buckets flush periodically and on `Flush`/`Close` into `metric_buckets_10s`.
-- Daily seal rolls `metric_buckets_10s` into `metric_buckets_1m` (merging sketches) for fast multi-day queries (`> 6h`).
+- Daily seal rolls `metric_buckets_10s` into `metric_buckets_1m` within the same partition (merging sketches) for fast multi-day queries (`> 6h`), and then rolls that day's `metric_buckets_1m` into the configured coarse resolutions — 1 hour and 1 day — in long-lived partition files under `rollups/`. Every coarse bucket nests exactly inside one UTC day, so each is derived from exactly one daily partition and is complete the moment that day is sealed.
+- DDSketch merging is exact on bin counts and order-independent (the bin-collapse rule is associative and commutative), so merging 1m sketches into an hour and then into a day yields the same sketch as merging them into a day directly, and `p50`/`p95`/`p99` keep their 1% relative-accuracy bound at every resolution. `min` and `max` are carried exactly rather than estimated. Encoded sketch size grows with a series' observed dynamic range rather than with sample count — measured at ~330 bytes for a minute, ~813 bytes for a day and ~972 bytes for a week of 20 Hz samples — and is hard-bounded by the 512-bin cap at 4,630 bytes. A series spanning a dynamic range wider than roughly 2.8 × 10⁴ collapses its lowest bins into a floor bin, degrading sub-percentile low-tail quantiles only.
+- A metric query is served at exactly one stored resolution, chosen as the finest resolution that both tiles the requested step and covers the requested range. The serving resolution and, where the range was clipped to what is retained, the covered start are stated in every metric response. A request whose explicit step no covering resolution can tile is refused with the minimum workable step rather than answered at a resolution that would misplace a bucket's mass.
 - Volatile SDK attributes (`sentry.sdk.name`, `sentry.sdk.version`, `trace_id`, `span_id`) are excluded from series identity and `max_series_per_project` guards against cardinality explosions.
 
 ### 5.4 Writer-Stage Enrichment, Issue Grouping & Regression Detection
@@ -220,7 +234,9 @@ Decoded events pass through a writer-stage enrichment step ahead of storage pers
 - Decoded transactions derive RED metric series (`span.calls` counter, `span.duration` distribution) keyed by service, environment, release, `span.op` and `span.outcome`, folded into the same 10-second metric accumulators as ingested `trace_metric` items, so transaction data is alertable through the existing `metric_threshold` and `absence` rule types. Derivation is bounded by `max_series_per_project` and degrades by dropping derived samples, never by dropping or delaying the transaction itself. An in-memory, writer-local recent-`event_id` set (capacity 20,000, oldest-first eviction) suppresses double-counting on SDK retries within that window; replays beyond the window or across a process restart are additive.
 
 ### 5.5 Retention & Cold Archival (S3-Compatible Object Storage)
-Hourly and daily maintenance seals past UTC days (`10s -> 1m` rollup, `metric_series` snapshot for standalone offline queries, `PRAGMA wal_checkpoint(TRUNCATE)`, `PRAGMA optimize`), optionally uploads `zstd`-compressed partitions and `.tar.zst` attachment bundles via AWS Signature V4, records idempotent completion in `archive_manifest`, and prunes local partitions older than `retention_days`.
+Hourly and daily maintenance seals past UTC days (`10s -> 1m` rollup, `1m -> 1h` and `1m -> 1d` coarse rollups into `rollups/`, `metric_series` snapshot for standalone offline queries, `PRAGMA wal_checkpoint(TRUNCATE)`, `PRAGMA optimize`), optionally uploads `zstd`-compressed partitions and `.tar.zst` attachment bundles via AWS Signature V4, records idempotent completion in `archive_manifest`, and prunes local partitions older than `storage.retention_days`.
+
+Each metric resolution carries its own retention. `storage.retention_days` (default 14) governs the daily partitions, hence the 10s and 1m resolutions; each entry under `storage.metric_rollups.tiers` carries its own `retention_days` (defaults: 400 days for 1h, 1095 days for 1d). A coarse period is pruned by unlinking its whole file once it falls outside its tier's horizon, preserving the zero-`VACUUM` property daily partitioning was chosen for. Completed coarse periods are sealed and uploaded under a `rollups/` key prefix and tracked in `rollup_manifest`, and can be queried offline with `--db` like any daily archive. Under disk-budget pressure, coarse partitions are the last candidates: they are two to three orders of magnitude smaller than the days they summarize and are frequently the only remaining online copy, so every prunable daily partition goes first. An existing installation populates its tiers from history it already holds with `observe-server rollup backfill`, which reads local or archived daily partitions and is resumable and idempotent.
 
 ---
 
@@ -277,5 +293,21 @@ Declarative rules in `observe.yaml` evaluated on `alerts.eval_interval` (default
 ## 8. Configuration & Deployment
 
 See [configs/example.yaml](configs/example.yaml) for a host install and [configs/container.yaml](configs/container.yaml) plus [docker-compose.yaml](docker-compose.yaml) for a container install. Secrets are referenced via `*_env` keys rather than hardcoded in YAML. Query API authentication is fail-closed: `server.query_token_env` (or literal `server.query_token`) must resolve to a non-empty bearer token at startup, or the server refuses to start. To intentionally run without Query API authentication (for example on loopback or a private mesh), set `server.query_auth: none` without a token; Observe logs a startup warning whenever query authentication is disabled. Observe runs as a single static binary under `systemd` or Docker, with graceful `SIGINT`/`SIGTERM` shutdown draining the ingest queue and flushing all in-memory metric buckets before exit; the shutdown budget is 15s, so container runtimes need a stop timeout above their usual 10s default.
+
+Long-horizon coarse metric tiers are configured under `storage.metric_rollups`:
+
+```yaml
+storage:
+  retention_days: 14
+  metric_rollups:
+    enabled: true
+    tiers:
+      - resolution: 1h
+        retention_days: 400
+      - resolution: 1d    # 24h is accepted as an alias for 1d
+        retention_days: 1095
+```
+
+An existing `observe.yaml` with only `storage.retention_days` and no `storage.metric_rollups` block remains valid (defaulting to the `1h`/`400d` and `1d`/`1095d` tiers while keeping raw daily retention unchanged); setting `storage.metric_rollups.enabled: false` or `tiers: []` disables coarse rollups without deleting existing files on disk. Supported coarse resolutions are defined in the compiled-in registry (`1h`, `1d`/`24h`), must appear in strictly increasing resolution and non-decreasing retention order, and must retain at least as long as `storage.retention_days`.
 
 Every release publishes a multi-architecture `linux/amd64` / `linux/arm64` image to `ghcr.io/cafecito-games/observe`, built by GoReleaser from the same cross-compiled binaries as the release archives on a `gcr.io/distroless/static:nonroot` runtime stage (uid 65532). `data_dir` must be a persistent volume writable by that uid, and `query_addr` must bind a container-reachable address while the port itself is kept private by the network layer.

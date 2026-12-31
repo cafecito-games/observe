@@ -32,6 +32,10 @@ func (s *stubArchiveUploader) UploadAttachments(_ context.Context, _, _ string) 
 	return nil
 }
 
+func (s *stubArchiveUploader) UploadRollup(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
 func (s *stubArchiveUploader) DownloadPartition(_ context.Context, _, _ string) error {
 	return nil
 }

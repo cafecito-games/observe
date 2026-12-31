@@ -13,6 +13,39 @@ import (
 	"database/sql"
 )
 
+const LoadRollupManifest = `-- name: LoadRollupManifest :many
+SELECT resolution_name, period_key, sealed_at, uploaded_at
+FROM rollup_manifest
+`
+
+func (q *Queries) LoadRollupManifest(ctx context.Context) ([]RollupManifest, error) {
+	rows, err := q.db.QueryContext(ctx, LoadRollupManifest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RollupManifest
+	for rows.Next() {
+		var i RollupManifest
+		if err := rows.Scan(
+			&i.ResolutionName,
+			&i.PeriodKey,
+			&i.SealedAt,
+			&i.UploadedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const MarkAttachmentsUploaded = `-- name: MarkAttachmentsUploaded :execresult
 INSERT INTO archive_manifest (day, attachments_uploaded)
 VALUES (?1, 1)
@@ -38,6 +71,37 @@ func (q *Queries) MarkPartitionUploaded(ctx context.Context, arg MarkPartitionUp
 	return q.db.ExecContext(ctx, MarkPartitionUploaded, arg.Day, arg.UploadedAt)
 }
 
+const MarkRollupUploaded = `-- name: MarkRollupUploaded :execresult
+INSERT INTO rollup_manifest (resolution_name, period_key, uploaded_at)
+VALUES (?1, ?2, ?3)
+ON CONFLICT(resolution_name, period_key) DO UPDATE SET uploaded_at = excluded.uploaded_at
+`
+
+type MarkRollupUploadedParams struct {
+	ResolutionName string
+	PeriodKey      string
+	UploadedAt     int64
+}
+
+func (q *Queries) MarkRollupUploaded(ctx context.Context, arg MarkRollupUploadedParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, MarkRollupUploaded, arg.ResolutionName, arg.PeriodKey, arg.UploadedAt)
+}
+
+const ResetRollupManifestPeriod = `-- name: ResetRollupManifestPeriod :execresult
+DELETE FROM rollup_manifest
+WHERE resolution_name = ?1
+  AND period_key = ?2
+`
+
+type ResetRollupManifestPeriodParams struct {
+	ResolutionName string
+	PeriodKey      string
+}
+
+func (q *Queries) ResetRollupManifestPeriod(ctx context.Context, arg ResetRollupManifestPeriodParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, ResetRollupManifestPeriod, arg.ResolutionName, arg.PeriodKey)
+}
+
 const SealPartition = `-- name: SealPartition :execresult
 INSERT INTO archive_manifest (day, sealed_at)
 VALUES (?1, ?2)
@@ -51,6 +115,22 @@ type SealPartitionParams struct {
 
 func (q *Queries) SealPartition(ctx context.Context, arg SealPartitionParams) (sql.Result, error) {
 	return q.db.ExecContext(ctx, SealPartition, arg.Day, arg.SealedAt)
+}
+
+const SealRollupPeriod = `-- name: SealRollupPeriod :execresult
+INSERT INTO rollup_manifest (resolution_name, period_key, sealed_at)
+VALUES (?1, ?2, ?3)
+ON CONFLICT(resolution_name, period_key) DO UPDATE SET sealed_at = excluded.sealed_at
+`
+
+type SealRollupPeriodParams struct {
+	ResolutionName string
+	PeriodKey      string
+	SealedAt       int64
+}
+
+func (q *Queries) SealRollupPeriod(ctx context.Context, arg SealRollupPeriodParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, SealRollupPeriod, arg.ResolutionName, arg.PeriodKey, arg.SealedAt)
 }
 
 const SeriesDetails = `-- name: SeriesDetails :one

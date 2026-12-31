@@ -59,6 +59,10 @@ func (a *stubArchiver) UploadAttachments(_ context.Context, day, _ string) error
 	return nil
 }
 
+func (a *stubArchiver) UploadRollup(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
 func (a *stubArchiver) DownloadPartition(_ context.Context, _, _ string) error {
 	return nil
 }

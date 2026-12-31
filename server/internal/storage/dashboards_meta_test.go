@@ -36,6 +36,10 @@ func (r *recordingArchiver) UploadAttachments(_ context.Context, day, _ string) 
 	return nil
 }
 
+func (r *recordingArchiver) UploadRollup(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
 func (r *recordingArchiver) DownloadPartition(_ context.Context, _, _ string) error {
 	return nil
 }

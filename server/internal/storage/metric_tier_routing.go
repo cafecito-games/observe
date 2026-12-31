@@ -9,13 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/partitiondb"
-	"github.com/cafecito-games/observe/server/internal/rollupdb"
 )
 
 const (
@@ -722,46 +720,17 @@ func (s *Store) routeMetricQuery(
 }
 
 func (s *Store) routeArchiveMetricQuery(
-	ctx context.Context,
+	_ context.Context,
 	from, to time.Time,
 	step time.Duration,
 	explicitStep bool,
 ) (metricResolutionSelection, error) {
-	var (
-		hasRollupMeta bool
-		metaRow       rollupdb.GetRollupMetaRow
-	)
-	err := s.withReadPartition(s.archiveDay, func(db *sql.DB) error {
-		row, getErr := rollupdb.New(db).GetRollupMeta(ctx)
-		if getErr != nil {
-			if errors.Is(getErr, sql.ErrNoRows) || strings.Contains(getErr.Error(), "no such table") {
-				return nil
-			}
-			return getErr
-		}
-		hasRollupMeta = true
-		metaRow = row
-		return nil
-	})
-	if err != nil {
-		return metricResolutionSelection{}, err
-	}
-
-	if hasRollupMeta {
-		res, ok := config.MetricResolutionByName(metaRow.ResolutionName)
-		if !ok || res.Seconds != metaRow.ResolutionSeconds {
-			return metricResolutionSelection{}, fmt.Errorf(
-				"archive rollup_meta declares unsupported resolution %q (%ds)",
-				metaRow.ResolutionName, metaRow.ResolutionSeconds,
-			)
-		}
+	if s.archiveCoarse {
+		res := s.archiveResolution
 		resDur := res.Duration()
 		var coveredFrom time.Time
-		if metaRow.PeriodStartTs > 0 {
-			periodStart := time.Unix(metaRow.PeriodStartTs, 0).UTC()
-			if periodStart.After(from.UTC()) {
-				coveredFrom = periodStart
-			}
+		if !s.archivePeriodStart.IsZero() && s.archivePeriodStart.After(from.UTC()) {
+			coveredFrom = s.archivePeriodStart
 		}
 		if step > 0 && step%resDur == 0 {
 			return metricResolutionSelection{
