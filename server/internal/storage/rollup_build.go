@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	secondsPerUTCDay int64 = 86400
+	secondsPerUTCHour int64 = 3600
+	secondsPerUTCDay  int64 = 86400
 
 	// rollupSourceResolution1m records the provenance of coarse rollup rows
 	// built from a sealed daily partition's metric_buckets_1m table.
@@ -117,11 +118,22 @@ func foldCoarseBucketRow(agg *coarseBucketAgg, row metricBucketRow, rowSketch *s
 // peak memory stays O(active series in one coarse bucket). Recycled
 // coarseBucketAgg and DDSketch instances are reused across windows to keep
 // allocations bounded on high-series days.
+//
+// When resolutionSeconds is a multi-hour multiple of 1h (such as 1d = 86400s),
+// sketches are staged per UTC hour per series and merged into the coarse bucket
+// at each completed hour boundary in chronological order. Because DDSketch
+// enforces MaxBins lazily during Merge, staging by UTC hour guarantees
+// byte-identical MarshalBinary output between 1m->1h->1d and direct 1m->1d
+// builds without coupling the 1d build to the 1h partition on disk.
 type coarseBucketAccumulator struct {
 	resolutionSeconds int64
+	stageByHour       bool
 	currentBucketTS   int64
 	hasCurrent        bool
 	current           map[int64]*coarseBucketAgg
+	currentHourTS     int64
+	hasCurrentHour    bool
+	currentHourSketch map[int64]*sketch.DDSketch
 	seriesScratch     []int64
 	aggPool           []*coarseBucketAgg
 	sketchPool        []*sketch.DDSketch
@@ -130,11 +142,17 @@ type coarseBucketAccumulator struct {
 }
 
 func newCoarseBucketAccumulator(resolutionSeconds int64) *coarseBucketAccumulator {
-	return &coarseBucketAccumulator{
+	stageByHour := resolutionSeconds > secondsPerUTCHour && resolutionSeconds%secondsPerUTCHour == 0
+	acc := &coarseBucketAccumulator{
 		resolutionSeconds: resolutionSeconds,
+		stageByHour:       stageByHour,
 		current:           make(map[int64]*coarseBucketAgg),
 		rowScratch:        sketch.New(),
 	}
+	if stageByHour {
+		acc.currentHourSketch = make(map[int64]*sketch.DDSketch)
+	}
+	return acc
 }
 
 func (a *coarseBucketAccumulator) acquireSketch(src *sketch.DDSketch) *sketch.DDSketch {
@@ -147,6 +165,14 @@ func (a *coarseBucketAccumulator) acquireSketch(src *sketch.DDSketch) *sketch.DD
 	a.sketchPool = a.sketchPool[:n]
 	dst.Merge(src)
 	return dst
+}
+
+func (a *coarseBucketAccumulator) recycleSketch(sk *sketch.DDSketch) {
+	if sk == nil {
+		return
+	}
+	sk.Reset()
+	a.sketchPool = append(a.sketchPool, sk)
 }
 
 func (a *coarseBucketAccumulator) acquireAgg(row metricBucketRow, rowSketch *sketch.DDSketch) *coarseBucketAgg {
@@ -172,6 +198,28 @@ func (a *coarseBucketAccumulator) acquireAgg(row metricBucketRow, rowSketch *ske
 	return agg
 }
 
+func (a *coarseBucketAccumulator) flushHourSketches() {
+	if !a.stageByHour || !a.hasCurrentHour {
+		return
+	}
+	for seriesID, hourSk := range a.currentHourSketch {
+		if hourSk == nil || hourSk.Count() == 0 {
+			a.recycleSketch(hourSk)
+			continue
+		}
+		if agg := a.current[seriesID]; agg != nil {
+			if agg.sketch == nil {
+				agg.sketch = a.acquireSketch(hourSk)
+			} else {
+				agg.sketch.Merge(hourSk)
+			}
+		}
+		a.recycleSketch(hourSk)
+	}
+	clear(a.currentHourSketch)
+	a.hasCurrentHour = false
+}
+
 func (a *coarseBucketAccumulator) addRow(
 	row metricBucketRow,
 	emit func(seriesID, coarseBucketTS int64, agg *coarseBucketAgg) error,
@@ -194,6 +242,31 @@ func (a *coarseBucketAccumulator) addRow(
 		}
 	}
 
+	if a.stageByHour {
+		hourTS := alignCoarseBucketTS(row.bucketTS, secondsPerUTCHour)
+		if a.hasCurrentHour && hourTS != a.currentHourTS {
+			a.flushHourSketches()
+		}
+		a.currentHourTS = hourTS
+		a.hasCurrentHour = true
+
+		existing := a.current[row.seriesID]
+		if existing == nil {
+			a.current[row.seriesID] = a.acquireAgg(row, nil)
+		} else {
+			foldCoarseBucketRow(existing, row, nil)
+		}
+		if rowSketch != nil {
+			hourSk := a.currentHourSketch[row.seriesID]
+			if hourSk == nil {
+				a.currentHourSketch[row.seriesID] = a.acquireSketch(rowSketch)
+			} else {
+				hourSk.Merge(rowSketch)
+			}
+		}
+		return nil
+	}
+
 	existing := a.current[row.seriesID]
 	if existing == nil {
 		a.current[row.seriesID] = a.acquireAgg(row, rowSketch)
@@ -211,6 +284,8 @@ func (a *coarseBucketAccumulator) addRow(
 func (a *coarseBucketAccumulator) flush(
 	emit func(seriesID, coarseBucketTS int64, agg *coarseBucketAgg) error,
 ) error {
+	a.flushHourSketches()
+
 	if !a.hasCurrent || len(a.current) == 0 {
 		a.hasCurrent = false
 		return nil
@@ -227,11 +302,8 @@ func (a *coarseBucketAccumulator) flush(
 		if err := emit(seriesID, a.currentBucketTS, agg); err != nil {
 			return err
 		}
-		if agg.sketch != nil {
-			agg.sketch.Reset()
-			a.sketchPool = append(a.sketchPool, agg.sketch)
-			agg.sketch = nil
-		}
+		a.recycleSketch(agg.sketch)
+		agg.sketch = nil
 		a.aggPool = append(a.aggPool, agg)
 	}
 
@@ -603,13 +675,13 @@ func (s *Store) buildCoarseRollupForTier(
 	return nil
 }
 
-// buildCoarseRollupsForDay builds all configured coarse rollup tiers for day
-// directly from sourceDB's metric_buckets_1m. Tiers are independent: a failure
-// in one tier does not stop other tiers from running, and every error is
-// returned so the caller can report it without aborting the daily seal.
-func (s *Store) buildCoarseRollupsForDay(
+// catchUpCoarseRollupsForDay ensures a durably sealed local daily partition is
+// represented in every configured coarse rollup tier. Tiers are independent: a
+// failure in one tier does not block other tiers. Tiers whose
+// rollup_source_days already contain day are skipped read-only without opening
+// the daily partition or acquiring a coarse write handle.
+func (s *Store) catchUpCoarseRollupsForDay(
 	ctx context.Context,
-	sourceDB *sql.DB,
 	day string,
 	now time.Time,
 ) []error {
@@ -619,40 +691,7 @@ func (s *Store) buildCoarseRollupsForDay(
 	}
 	dayTime, err := time.Parse(dayLayout, day)
 	if err != nil || dayTime.Format(dayLayout) != day {
-		return []error{fmt.Errorf("coarse rollup invalid day %q", day)}
-	}
-	dayUTC := dayTime.UTC()
-
-	var errs []error
-	for _, tier := range tiers {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			errs = append(errs, ctxErr)
-			return errs
-		}
-		periodKey := periodKeyFor(tier.Resolution, dayUTC)
-		if buildErr := s.buildCoarseRollupForTier(ctx, sourceDB, tier.Resolution, day, periodKey, now); buildErr != nil {
-			errs = append(errs, fmt.Errorf("coarse rollup %q for day %q: %w", tier.Resolution.Name, day, buildErr))
-		}
-	}
-	return errs
-}
-
-// catchUpCoarseRollupsForDay ensures an already-sealed local daily partition is
-// represented in every configured coarse rollup tier. Tiers whose
-// rollup_source_days already contain day are skipped read-only without opening
-// the daily partition or acquiring a coarse write handle.
-func (s *Store) catchUpCoarseRollupsForDay(
-	ctx context.Context,
-	day string,
-	now time.Time,
-) ([]error, bool) {
-	tiers := s.cfg.EffectiveMetricRollupTiers()
-	if len(tiers) == 0 {
-		return nil, true
-	}
-	dayTime, err := time.Parse(dayLayout, day)
-	if err != nil || dayTime.Format(dayLayout) != day {
-		return []error{fmt.Errorf("coarse rollup catch-up invalid day %q", day)}, false
+		return []error{fmt.Errorf("coarse rollup catch-up invalid day %q", day)}
 	}
 	dayUTC := dayTime.UTC()
 
@@ -667,7 +706,7 @@ func (s *Store) catchUpCoarseRollupsForDay(
 	for _, tier := range tiers {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			errs = append(errs, ctxErr)
-			return errs, false
+			return errs
 		}
 		periodKey := periodKeyFor(tier.Resolution, dayUTC)
 		recorded, checkErr := s.hasRollupSourceDay(ctx, tier.Resolution, periodKey, day)
@@ -684,33 +723,33 @@ func (s *Store) catchUpCoarseRollupsForDay(
 		})
 	}
 	if len(pending) == 0 {
-		return errs, len(errs) == 0
+		return errs
 	}
 
 	partPath := s.partitionPath(day)
 	if _, statErr := os.Stat(partPath); statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
-			return errs, len(errs) == 0
+			return errs
 		}
-		errs = append(errs, fmt.Errorf("stat sealed partition %q for coarse catch-up: %w", day, statErr))
-		return errs, false
+		errs = append(errs, fmt.Errorf("stat sealed partition %q for coarse rollup: %w", day, statErr))
+		return errs
 	}
 
 	sourceDB, openErr := openReaderDB(partPath, false)
 	if openErr != nil {
-		errs = append(errs, fmt.Errorf("open sealed partition %q for coarse catch-up: %w", day, openErr))
-		return errs, false
+		errs = append(errs, fmt.Errorf("open sealed partition %q for coarse rollup: %w", day, openErr))
+		return errs
 	}
 	defer func() { _ = sourceDB.Close() }()
 
 	for _, item := range pending {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			errs = append(errs, ctxErr)
-			return errs, false
+			return errs
 		}
 		if buildErr := s.buildCoarseRollupForTier(ctx, sourceDB, item.resolution, day, item.periodKey, now); buildErr != nil {
-			errs = append(errs, fmt.Errorf("coarse rollup catch-up %q for day %q: %w", item.resolution.Name, day, buildErr))
+			errs = append(errs, fmt.Errorf("coarse rollup %q for day %q: %w", item.resolution.Name, day, buildErr))
 		}
 	}
-	return errs, len(errs) == 0
+	return errs
 }

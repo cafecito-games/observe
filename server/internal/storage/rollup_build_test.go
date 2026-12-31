@@ -1037,3 +1037,366 @@ func TestRunMaintenanceCoarseRollupsConcurrentWithTodayIngest(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedSealDoesNotRecordCoarseRollupsAndRetryIncludesLateSamples(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store, err := Open(config.StorageConfig{
+		DataDir:             t.TempDir(),
+		RetentionDays:       30,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       20 * time.Millisecond,
+	}, testProjects())
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	dayStart := time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)
+	day := dayStart.Format(dayLayout)
+	nextDay := dayStart.AddDate(0, 0, 1).Add(time.Hour)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    dayStart.Add(2 * time.Hour),
+		Metrics: []model.MetricSample{{
+			Timestamp: dayStart.Add(2 * time.Hour),
+			ProjectID: "1",
+			Name:      "checkout.latency",
+			Type:      model.MetricTypeDistribution,
+			Value:     20.0,
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Simulate an interruption right at SealPartition (after rollup10sTo1m,
+	// snapshotSeriesIntoPartition, WAL checkpoint, and journal_mode switch).
+	store.metaWriteMu.Lock()
+	_, err = store.metaWriteDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_seal_interrupt
+		BEFORE INSERT ON archive_manifest
+		BEGIN
+			SELECT RAISE(ABORT, 'simulated seal interrupt');
+		END;
+	`)
+	store.metaWriteMu.Unlock()
+	require.NoError(t, err)
+
+	err = store.RunMaintenance(ctx, nextDay, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "simulated seal interrupt")
+
+	// Day must NOT be sealed and MUST NOT have any coarse rollup files or rollup_source_days rows.
+	manifest := store.loadArchiveManifest(ctx)
+	assert.False(t, manifest[day].sealed)
+
+	res1h := mustCoarseResolution(t, "1h")
+	res1d := mustCoarseResolution(t, "1d")
+	assert.Empty(t, readRollupSourceDays(t, store, res1h, "2026-11"))
+	assert.Empty(t, readRollupSourceDays(t, store, res1d, "2026"))
+	assert.Empty(t, readAllCoarseBuckets(t, store, res1h, "2026-11"))
+	assert.Empty(t, readAllCoarseBuckets(t, store, res1d, "2026"))
+
+	// Because the day stayed unsealed, a late sample arrives for that day before retry.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    dayStart.Add(5 * time.Hour),
+		Metrics: []model.MetricSample{{
+			Timestamp: dayStart.Add(5 * time.Hour),
+			ProjectID: "1",
+			Name:      "checkout.latency",
+			Type:      model.MetricTypeDistribution,
+			Value:     80.0,
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Clear the simulated interruption and retry RunMaintenance.
+	store.metaWriteMu.Lock()
+	_, err = store.metaWriteDB.ExecContext(ctx, `DROP TRIGGER fail_seal_interrupt;`)
+	store.metaWriteMu.Unlock()
+	require.NoError(t, err)
+
+	require.NoError(t, store.RunMaintenance(ctx, nextDay, nil))
+
+	manifest = store.loadArchiveManifest(ctx)
+	assert.True(t, manifest[day].sealed)
+	assert.Equal(t, map[string]string{day: "1m"}, readRollupSourceDays(t, store, res1h, "2026-11"))
+	assert.Equal(t, map[string]string{day: "1m"}, readRollupSourceDays(t, store, res1d, "2026"))
+
+	// Both 1h and 1d must reflect BOTH the original sample and the late sample.
+	buckets1h := readAllCoarseBuckets(t, store, res1h, "2026-11")
+	require.Len(t, buckets1h, 2)
+	var sum1hCount int64
+	var sum1hVal float64
+	for _, b := range buckets1h {
+		sum1hCount += b.count
+		sum1hVal += b.sum
+	}
+	assert.Equal(t, int64(2), sum1hCount)
+	assert.InDelta(t, 100.0, sum1hVal, 1e-9)
+
+	buckets1d := readAllCoarseBuckets(t, store, res1d, "2026")
+	require.Len(t, buckets1d, 1)
+	assert.Equal(t, int64(2), buckets1d[0].count)
+	assert.InDelta(t, 100.0, buckets1d[0].sum, 1e-9)
+}
+
+func TestPersistentCoarseRollupFailureDoesNotBlockDailyRetentionPruning(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("read-only directory permissions are bypassed when running as root")
+	}
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	disabled := false
+
+	// Seed two expired days: one already sealed (catch-up path) and one unsealed (fresh seal path).
+	store, err := Open(config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       7,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       20 * time.Millisecond,
+		MetricRollups: config.MetricRollupsConfig{
+			Enabled: &disabled,
+		},
+	}, testProjects())
+	require.NoError(t, err)
+
+	daySealed := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	dayUnsealed := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	dayActive := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    daySealed,
+		Metrics: []model.MetricSample{{
+			Timestamp: daySealed,
+			ProjectID: "1",
+			Name:      "retention.metric",
+			Type:      model.MetricTypeGauge,
+			Value:     10,
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	// Seal daySealed while it is still within RetentionDays.
+	require.NoError(t, store.RunMaintenance(ctx, daySealed.AddDate(0, 0, 2), nil))
+	require.True(t, store.loadArchiveManifest(ctx)[daySealed.Format(dayLayout)].sealed)
+
+	// Ingest dayUnsealed (will expire unsealed) and dayActive (today).
+	for _, ts := range []time.Time{dayUnsealed, dayActive} {
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    ts,
+			Metrics: []model.MetricSample{{
+				Timestamp: ts,
+				ProjectID: "1",
+				Name:      "retention.metric",
+				Type:      model.MetricTypeGauge,
+				Value:     20,
+			}},
+		}))
+	}
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.Close())
+
+	// Reopen with rollups enabled, then make rollups/ persistently unwritable.
+	reopened, err := Open(config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       7,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       20 * time.Millisecond,
+	}, testProjects())
+	require.NoError(t, err)
+	defer func() { _ = reopened.Close() }()
+	require.NoError(t, reopened.WaitForProjectUsageWarmup(ctx))
+
+	rollupsDir := filepath.Join(dataDir, "rollups")
+	require.NoError(t, os.Chmod(rollupsDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(rollupsDir, 0o700) })
+
+	// RunMaintenance at dayActive (both 2026-11-01 and 2026-11-02 are > 7 days old).
+	err = reopened.RunMaintenance(ctx, dayActive, nil)
+	require.Error(t, err, "coarse rollup failure must still be surfaced")
+
+	// Both expired daily partitions must STILL be pruned per RetentionDays.
+	_, statSealed := os.Stat(reopened.partitionPath(daySealed.Format(dayLayout)))
+	assert.True(t, os.IsNotExist(statSealed), "already-sealed expired daily partition must still be pruned despite coarse rollup failure")
+	_, statUnsealed := os.Stat(reopened.partitionPath(dayUnsealed.Format(dayLayout)))
+	assert.True(t, os.IsNotExist(statUnsealed), "newly-sealed expired daily partition must still be pruned despite coarse rollup failure")
+	_, statActive := os.Stat(reopened.partitionPath(dayActive.Format(dayLayout)))
+	require.NoError(t, statActive, "today's partition must remain intact")
+	assert.Equal(t, int64(2), retentionPrunedCount(t, reopened, "partition"))
+}
+
+func TestDailyRollupMatchesHierarchical1m1h1dAcrossMaxBinsCollapseAndLowBinReappearance(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store, err := Open(config.StorageConfig{
+		DataDir:             t.TempDir(),
+		RetentionDays:       30,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       20 * time.Millisecond,
+	}, testProjects())
+	require.NoError(t, err)
+	defer func() { _ = store.Close() }()
+
+	dayStart := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+	day := dayStart.Format(dayLayout)
+
+	// Exact gamma matching server/internal/sketch (RelativeAccuracy = 0.01):
+	// gamma^(k - 0.5) lands deterministically in positive bin index k.
+	const gamma = (1.0 + sketch.RelativeAccuracy) / (1.0 - sketch.RelativeAccuracy)
+	binSample := func(binIndex int) float64 {
+		return math.Pow(gamma, float64(binIndex)-0.5)
+	}
+
+	// Create the series via a single ingest so meta.db has its metric_series row.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    dayStart,
+		Metrics: []model.MetricSample{{
+			Timestamp: dayStart,
+			ProjectID: "1",
+			Name:      "collapse.edge",
+			Type:      model.MetricTypeDistribution,
+			Value:     binSample(1),
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	var seriesID int64
+	require.NoError(t, store.metaReadDB.QueryRowContext(ctx, `SELECT series_id FROM metric_series WHERE name = 'collapse.edge'`).Scan(&seriesID))
+	require.NoError(t, store.closeWritePartition(day))
+
+	partDB, err := openWriterDB(store.partitionPath(day))
+	require.NoError(t, err)
+	defer func() { _ = partDB.Close() }()
+
+	// Clear metric_buckets_10s and seed metric_buckets_1m directly with the exact
+	// MaxBins collapse + low-bin reappearance scenario:
+	//   - Hour 1: 32 minute buckets collectively filling all 512 positive bins 1..512.
+	//   - Hour 2 minute 0: 1 sample in bin 600 (triggers collapse of bins < 89).
+	//   - Hour 2 minute 1: 600 samples in bin 1 (would survive under flat minute-by-minute
+	//     merging after collapse reduced total bins to 425, but collapses into bin 89
+	//     under hierarchical 1m -> 1h -> 1d merging).
+	_, err = partDB.ExecContext(ctx, `DELETE FROM metric_buckets_10s; DELETE FROM metric_buckets_1m;`)
+	require.NoError(t, err)
+
+	var (
+		flatNaive     = sketch.New()
+		minuteRecords []partitiondb.WriteMinuteBucketParams
+	)
+	hour1 := dayStart.Add(1 * time.Hour)
+	for m := range 32 {
+		sk := sketch.New()
+		var sum float64
+		minVal := math.Inf(1)
+		maxVal := math.Inf(-1)
+		var lastVal float64
+		for offset := range 16 {
+			v := binSample(m*16 + offset + 1)
+			sk.Add(v)
+			sum += v
+			if v < minVal {
+				minVal = v
+			}
+			if v > maxVal {
+				maxVal = v
+			}
+			lastVal = v
+		}
+		flatNaive.Merge(sk)
+		blob, marshalErr := sk.MarshalBinary()
+		require.NoError(t, marshalErr)
+		minuteRecords = append(minuteRecords, partitiondb.WriteMinuteBucketParams{
+			SeriesID: seriesID,
+			BucketTs: hour1.Add(time.Duration(m) * time.Minute).Unix(),
+			Count:    16,
+			Sum:      sum,
+			Min:      minVal,
+			Max:      maxVal,
+			Last:     lastVal,
+			Sketch:   blob,
+		})
+	}
+
+	hour2 := dayStart.Add(2 * time.Hour)
+	highVal := binSample(600)
+	skHigh := sketch.New()
+	skHigh.Add(highVal)
+	flatNaive.Merge(skHigh)
+	highBlob, err := skHigh.MarshalBinary()
+	require.NoError(t, err)
+	minuteRecords = append(minuteRecords, partitiondb.WriteMinuteBucketParams{
+		SeriesID: seriesID,
+		BucketTs: hour2.Unix(),
+		Count:    1,
+		Sum:      highVal,
+		Min:      highVal,
+		Max:      highVal,
+		Last:     highVal,
+		Sketch:   highBlob,
+	})
+
+	lowVal := binSample(1)
+	skLow := sketch.New()
+	for range 600 {
+		skLow.Add(lowVal)
+	}
+	flatNaive.Merge(skLow)
+	lowBlob, err := skLow.MarshalBinary()
+	require.NoError(t, err)
+	minuteRecords = append(minuteRecords, partitiondb.WriteMinuteBucketParams{
+		SeriesID: seriesID,
+		BucketTs: hour2.Add(time.Minute).Unix(),
+		Count:    600,
+		Sum:      600 * lowVal,
+		Min:      lowVal,
+		Max:      lowVal,
+		Last:     lowVal,
+		Sketch:   lowBlob,
+	})
+
+	partQ := partitiondb.New(partDB)
+	for _, rec := range minuteRecords {
+		_, err = partQ.WriteMinuteBucket(ctx, rec)
+		require.NoError(t, err)
+	}
+
+	res1h := mustCoarseResolution(t, "1h")
+	res1d := mustCoarseResolution(t, "1d")
+
+	// Build 1h and 1d directly via rollupMinutesToCoarseTier from metric_buckets_1m.
+	require.NoError(t, store.withWriteRollupPartition(res1h, "2026-11", func(destDB *sql.DB) error {
+		return rollupMinutesToCoarseTier(ctx, partDB, destDB, res1h, day)
+	}))
+	require.NoError(t, store.withWriteRollupPartition(res1d, "2026", func(destDB *sql.DB) error {
+		return rollupMinutesToCoarseTier(ctx, partDB, destDB, res1d, day)
+	}))
+
+	// Merge the stored 1h buckets in chronological order to form hierarchical 1m -> 1h -> 1d.
+	buckets1h := readAllCoarseBuckets(t, store, res1h, "2026-11")
+	require.Len(t, buckets1h, 2)
+	hierarchical := sketch.New()
+	for _, b := range buckets1h {
+		sk := sketch.New()
+		require.NoError(t, sk.UnmarshalBinary(b.sketch))
+		hierarchical.Merge(sk)
+	}
+	hierarchicalBytes, err := hierarchical.MarshalBinary()
+	require.NoError(t, err)
+
+	// Confirm the scenario actually exposes the naive flat-merge divergence so this
+	// regression test cannot pass vacuously.
+	flatNaiveBytes, err := flatNaive.MarshalBinary()
+	require.NoError(t, err)
+	require.NotEqual(t, flatNaiveBytes, hierarchicalBytes, "test fixture must trigger MaxBins collapse + low-bin reappearance divergence")
+
+	// Verify rollupMinutesToCoarseTier(1d) produces byte-identical MarshalBinary output
+	// to hierarchical 1m -> 1h -> 1d.
+	buckets1d := readAllCoarseBuckets(t, store, res1d, "2026")
+	require.Len(t, buckets1d, 1)
+	assert.Equal(t, hierarchicalBytes, buckets1d[0].sketch)
+}
