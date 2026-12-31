@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/cafecito-games/observe/server/internal/config"
@@ -1159,10 +1160,11 @@ func decodeTransaction(
 		eventID = newEventID()
 	}
 
-	traceID := firstNonEmpty(extractTraceContextField(rawMap, "trace_id"), envelopeTraceID)
-	spanID := extractTraceContextField(rawMap, "span_id")
-	op := extractTraceContextField(rawMap, "op")
-	status := extractTraceContextField(rawMap, "status")
+	traceMap := nestedMap(rawMap, "contexts", "trace")
+	traceID := firstNonEmpty(extractTraceContextFieldFromMap(traceMap, "trace_id"), envelopeTraceID)
+	spanID := extractTraceContextFieldFromMap(traceMap, "span_id")
+	op := extractTraceContextFieldFromMap(traceMap, "op")
+	status := extractTraceContextFieldFromMap(traceMap, "status")
 
 	name := firstNonEmpty(stringField(rawMap, "transaction"), stringField(rawMap, "name"))
 
@@ -1195,6 +1197,7 @@ func decodeTransaction(
 	serverID := tags["server_id"]
 	environment := firstNonEmpty(stringField(rawMap, "environment"), tags["environment"])
 	release := firstNonEmpty(stringField(rawMap, "release"), tags["release"])
+	route := extractTransactionRoute(traceMap, tags, name)
 
 	return model.TransactionRecord{
 		EventID:     eventID,
@@ -1203,6 +1206,7 @@ func decodeTransaction(
 		Timestamp:   ts,
 		ProjectID:   projectID,
 		Name:        name,
+		Route:       route,
 		Op:          op,
 		Status:      status,
 		DurationMs:  durationMs,
@@ -1214,6 +1218,58 @@ func decodeTransaction(
 		Tags:        tags,
 		RawPayload:  scrubbedJSON,
 	}, nil
+}
+
+// IsSafeSpanRoute reports whether candidate is a bounded, control-free,
+// low-cardinality route template suitable for the span.route attribute.
+// Recognizable raw URLs (containing a scheme separator, query string, or
+// fragment) are rejected outright. Dynamic token detection delegates directly
+// to NormalizeMessage so there is a single definition of dynamic tokens across
+// the codebase; candidates altered by NormalizeMessage are rejected rather than
+// rewritten.
+func IsSafeSpanRoute(candidate string) bool {
+	if candidate == "" || len(candidate) > config.SpanRouteMaxLength {
+		return false
+	}
+	if !utf8.ValidString(candidate) || strings.ContainsFunc(candidate, unicode.IsControl) {
+		return false
+	}
+	if strings.TrimSpace(candidate) == "" {
+		return false
+	}
+	if strings.Contains(candidate, "://") || strings.ContainsAny(candidate, "?#") {
+		return false
+	}
+	return NormalizeMessage(candidate) == candidate
+}
+
+func extractTransactionRoute(traceMap map[string]any, tags map[string]string, transactionName string) string {
+	candidates := [...]string{
+		extractTraceDataString(traceMap, "http.route"),
+		tags["route"],
+		transactionName,
+	}
+	for _, candidate := range candidates {
+		if IsSafeSpanRoute(candidate) {
+			return strings.Clone(candidate)
+		}
+	}
+	return ""
+}
+
+func extractTraceDataString(traceMap map[string]any, key string) string {
+	if traceMap == nil {
+		return ""
+	}
+	dataMap, ok := traceMap["data"].(map[string]any)
+	if !ok || dataMap == nil {
+		return ""
+	}
+	value, ok := dataMap[key].(string)
+	if !ok {
+		return ""
+	}
+	return value
 }
 
 type rawSession struct {
@@ -2023,7 +2079,10 @@ func extractStringSlice(raw any) []string {
 }
 
 func extractTraceContextField(rawMap map[string]any, field string) string {
-	traceMap := nestedMap(rawMap, "contexts", "trace")
+	return extractTraceContextFieldFromMap(nestedMap(rawMap, "contexts", "trace"), field)
+}
+
+func extractTraceContextFieldFromMap(traceMap map[string]any, field string) string {
 	if traceMap == nil {
 		return ""
 	}

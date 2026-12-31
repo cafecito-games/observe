@@ -49,6 +49,22 @@ const (
 	// SpanOpMaxLength bounds the byte length of a raw transaction op before it
 	// is replaced with SpanOpInvalid.
 	SpanOpMaxLength = 128
+
+	// SpanRouteAttributeKey is the series attribute carrying the templated,
+	// bounded route on derived span.calls and span.duration samples.
+	SpanRouteAttributeKey = "span.route"
+
+	// SpanRouteOverflowValue is the explicit overflow bucket emitted on
+	// span.route once a (project, span.op) pair reaches span_metrics.max_routes.
+	SpanRouteOverflowValue = "__other__"
+
+	// DefaultSpanMetricsMaxRoutes is the default per-(project, span.op) limit
+	// on distinct span.route values before collapsing into SpanRouteOverflowValue.
+	DefaultSpanMetricsMaxRoutes = 100
+
+	// SpanRouteMaxLength bounds the byte length of a candidate span.route
+	// template; longer values are rejected rather than truncated.
+	SpanRouteMaxLength = 256
 )
 
 // SpanMetricsConfig controls writer-stage derivation of RED metric series
@@ -62,6 +78,13 @@ type SpanMetricsConfig struct {
 	// Defaults to false so derived series cardinality scales with operations
 	// rather than fleet size.
 	IncludeServerID bool `yaml:"include_server_id"`
+
+	// MaxRoutes bounds the number of distinct span.route values tracked per
+	// (project, span.op) before collapsing additional routes into
+	// SpanRouteOverflowValue ("__other__"). Defaults to
+	// DefaultSpanMetricsMaxRoutes (100) when omitted; 0 disables the
+	// span.route dimension entirely.
+	MaxRoutes *int `yaml:"max_routes"`
 }
 
 // IsEnabled reports whether span metric derivation is enabled for the project
@@ -73,6 +96,19 @@ func (c SpanMetricsConfig) IsEnabled() bool {
 	return *c.Enabled
 }
 
+// EffectiveMaxRoutes returns the configured per-(project, span.op) route
+// budget, defaulting to DefaultSpanMetricsMaxRoutes when unset. Negative values
+// fail closed during config validation and clamp to 0 if constructed directly.
+func (c SpanMetricsConfig) EffectiveMaxRoutes() int {
+	if c.MaxRoutes == nil {
+		return DefaultSpanMetricsMaxRoutes
+	}
+	if *c.MaxRoutes < 0 {
+		return 0
+	}
+	return *c.MaxRoutes
+}
+
 func (c *SpanMetricsConfig) applyDefaults() {
 	if c == nil {
 		return
@@ -81,9 +117,16 @@ func (c *SpanMetricsConfig) applyDefaults() {
 		enabled := true
 		c.Enabled = &enabled
 	}
+	if c.MaxRoutes == nil {
+		maxRoutes := DefaultSpanMetricsMaxRoutes
+		c.MaxRoutes = &maxRoutes
+	}
 }
 
-func (c SpanMetricsConfig) validate(_ string) []error {
+func (c SpanMetricsConfig) validate(projectLabel string) []error {
+	if c.MaxRoutes != nil && *c.MaxRoutes < 0 {
+		return []error{fmt.Errorf("%s: span_metrics.max_routes must be >= 0 (got %d)", projectLabel, *c.MaxRoutes)}
+	}
 	return nil
 }
 
@@ -228,9 +271,22 @@ func validateSpanMetricsFieldNode(projectLabel, fieldName string, rawValue *yaml
 			return []error{fmt.Errorf("%s: span_metrics.%s must be a boolean", projectLabel, fieldName)}
 		}
 		return nil
+	case "max_routes":
+		valueNode := derefYAMLAlias(rawValue)
+		if valueNode == nil || valueNode.Kind != yaml.ScalarNode || valueNode.ShortTag() != "!!int" {
+			return []error{fmt.Errorf("%s: span_metrics.max_routes must be a non-negative integer", projectLabel)}
+		}
+		var parsed int
+		if err := valueNode.Decode(&parsed); err != nil {
+			return []error{fmt.Errorf("%s: span_metrics.max_routes must be a non-negative integer: %w", projectLabel, err)}
+		}
+		if parsed < 0 {
+			return []error{fmt.Errorf("%s: span_metrics.max_routes must be >= 0 (got %d)", projectLabel, parsed)}
+		}
+		return nil
 	default:
 		return []error{fmt.Errorf(
-			"%s: span_metrics: unknown field %q (allowed: enabled, include_server_id)",
+			"%s: span_metrics: unknown field %q (allowed: enabled, include_server_id, max_routes)",
 			projectLabel, fieldName,
 		)}
 	}

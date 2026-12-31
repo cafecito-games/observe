@@ -178,14 +178,18 @@ projects:
     #   private_keys_env: [OBSERVE_PRIVATE_INGEST_KEY_GAME_SERVER]
     strip_ip: true
     # Writer-stage RED metric derivation from decoded root transactions.
-    # Enabled by default: emits span.calls (counter, labeled with span.op and
-    # span.outcome) and span.duration (distribution in milliseconds, labeled
-    # with span.op) into the standard 10-second metric accumulators. Bounded by
+    # Enabled by default: emits span.calls (counter, labeled with span.op,
+    # span.outcome, and optional span.route) and span.duration (distribution in
+    # milliseconds, labeled with span.op and optional span.route) into the
+    # standard 10-second metric accumulators. max_routes bounds distinct
+    # templated span.route values per (project, span.op) before collapsing
+    # overflow into __other__ (default 100; 0 disables span.route). Bounded by
     # storage.max_series_per_project; drops derived samples rather than
     # transactions when the project series budget is exhausted.
     span_metrics:
       enabled: true
       include_server_id: false
+      max_routes: 100
   - id: "2"
     slug: game-client
     public_keys_env: [OBSERVE_KEY_GAME_CLIENT]

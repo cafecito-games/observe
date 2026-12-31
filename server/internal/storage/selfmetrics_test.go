@@ -183,6 +183,7 @@ func TestStore_SpanMetricsSelfTelemetrySamples(t *testing.T) {
 				SpanID:     "sm-span-1",
 				Timestamp:  now,
 				Name:       "GET /health",
+				Route:      "/health",
 				Op:         "http.server",
 				Status:     "ok",
 				DurationMs: 25,
@@ -194,6 +195,7 @@ func TestStore_SpanMetricsSelfTelemetrySamples(t *testing.T) {
 				SpanID:     "sm-span-2",
 				Timestamp:  now,
 				Name:       "GET /nodur",
+				Route:      "/nodur",
 				Op:         "http.server",
 				Status:     "ok",
 				DurationMs: 0,
@@ -209,4 +211,7 @@ func TestStore_SpanMetricsSelfTelemetrySamples(t *testing.T) {
 
 	dropped := sampleCountMap(store.SpanMetricsDroppedSamples(), "reason")
 	assert.Equal(t, int64(1), dropped[SpanMetricDropReasonNoDuration])
+
+	routes := sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")
+	assert.Equal(t, int64(2), routes["1"])
 }
