@@ -246,3 +246,64 @@ func TestQueryMetricsStopsScanningWhenPointBudgetIsReached(t *testing.T) {
 		"the scan must abort at the budget before reaching the unreadable partition")
 	assert.Contains(t, err.Error(), "maximum of 50 points")
 }
+
+func TestQueryMetricsDefaultMaxWindowFollowsMetricRollupTiers(t *testing.T) {
+	t.Parallel()
+
+	to := time.Now().UTC()
+
+	t.Run("enabled default rollups allow year-long metric query window", func(t *testing.T) {
+		t.Parallel()
+
+		store := openTestStore(t, nil)
+		_, err := store.QueryMetrics(context.Background(), model.MetricQuery{
+			Name: "budget.requests",
+			From: to.Add(-365 * 24 * time.Hour),
+			To:   to,
+			Step: 24 * time.Hour,
+		})
+		require.NoError(t, err)
+
+		_, err = store.QueryMetrics(context.Background(), model.MetricQuery{
+			Name: "budget.requests",
+			From: to.Add(-1100 * 24 * time.Hour),
+			To:   to,
+			Step: 24 * time.Hour,
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Contains(t, err.Error(), "maximum query window")
+	})
+
+	t.Run("disabled rollups keep 90-day default query window", func(t *testing.T) {
+		t.Parallel()
+
+		disabled := false
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MetricRollups.Enabled = &disabled
+		})
+		_, err := store.QueryMetrics(context.Background(), model.MetricQuery{
+			Name: "budget.requests",
+			From: to.Add(-100 * 24 * time.Hour),
+			To:   to,
+			Step: 24 * time.Hour,
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Contains(t, err.Error(), "maximum query window")
+	})
+
+	t.Run("explicit max_query_window caps window even with rollups enabled", func(t *testing.T) {
+		t.Parallel()
+
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.MaxQueryWindow = 720 * time.Hour
+		})
+		_, err := store.QueryMetrics(context.Background(), model.MetricQuery{
+			Name: "budget.requests",
+			From: to.Add(-800 * time.Hour),
+			To:   to,
+			Step: time.Hour,
+		})
+		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
+		assert.Contains(t, err.Error(), "maximum query window")
+	})
+}

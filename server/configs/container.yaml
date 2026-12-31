@@ -31,11 +31,20 @@ server:
 
 storage:
   # Must be a mounted volume. This directory holds meta.db, every daily SQLite
-  # partition, and all attachments; without a volume every byte of it is
-  # discarded when the container is replaced. The directory must be writable by
-  # uid 65532 (the image runs as nonroot).
+  # partition, coarse metric rollup partitions, and all attachments; without a
+  # volume every byte of it is discarded when the container is replaced. The
+  # directory must be writable by uid 65532 (the image runs as nonroot).
   data_dir: /var/lib/observe
   retention_days: 14
+  # Long-horizon coarse metric rollup tiers (defaults to 1h/400d and 1d/1095d
+  # when omitted). Set enabled: false or tiers: [] to disable.
+  metric_rollups:
+    enabled: true
+    tiers:
+      - resolution: 1h
+        retention_days: 400
+      - resolution: 24h
+        retention_days: 1095
   max_series_per_project: 50000
   flush_interval: 500ms
 
