@@ -186,7 +186,7 @@ type parsedMarkdown struct {
 
 var (
 	inlineCodePattern     = regexp.MustCompile("`([^`\r\n]+)`")
-	spanIdentifierPattern = regexp.MustCompile(`\bspan\.[a-zA-Z0-9_*-]+(?:\.[a-zA-Z0-9_*-]+)*`)
+	spanIdentifierPattern = regexp.MustCompile(`\bspan\.[a-zA-Z0-9_.*-]+`)
 )
 
 // parseMarkdownTokens scans Markdown line by line so inline backticks never pair
@@ -304,11 +304,13 @@ func validateAlertsDocSpanMetrics(doc string) []string {
 	}
 
 	// Validate any bare span.* identifiers appearing in non-fenced prose lines
-	// outside backticks as well.
+	// outside backticks as well, stripping only sentence-ending periods so valid
+	// end-of-sentence names pass while malformed doubled-period typos fail.
 	for _, line := range parsed.proseLines {
 		plainLine := inlineCodePattern.ReplaceAllString(line, " ")
 		for _, match := range spanIdentifierPattern.FindAllString(plainLine, -1) {
-			if _, ok := allowed[match]; !ok {
+			candidate := strings.TrimRight(match, ".")
+			if _, ok := allowed[candidate]; !ok {
 				failures = append(failures, fmt.Sprintf("unknown prose %s identifier %q", config.SpanMetricReservedPrefix, match))
 			}
 		}
@@ -425,6 +427,13 @@ func TestValidateAlertsDocSpanMetricsCatchesDrift(t *testing.T) {
 			wantFailure: `unknown inline span. identifier "span.durations"`,
 		},
 		{
+			name: "doubled period in inline code",
+			mutate: func(src string) string {
+				return strings.Replace(src, "| `span.duration` |", "| `span..duration` |", 1)
+			},
+			wantFailure: `unknown inline span. identifier "span..duration"`,
+		},
+		{
 			name: "misspelled embedded inline span identifier",
 			mutate: func(src string) string {
 				return strings.Replace(src, "`where: {span.op: http.server, span.outcome: error}`", "`where: {span.op: http.server, span.outcomes: error}`", 1)
@@ -437,6 +446,13 @@ func TestValidateAlertsDocSpanMetricsCatchesDrift(t *testing.T) {
 				return src + "\nDo not query span.latency directly.\n"
 			},
 			wantFailure: `unknown prose span. identifier "span.latency"`,
+		},
+		{
+			name: "doubled period in bare prose",
+			mutate: func(src string) string {
+				return src + "\nDo not query span..duration directly.\n"
+			},
+			wantFailure: `unknown prose span. identifier "span..duration"`,
 		},
 		{
 			name: "misspelled fenced yaml metric name",
