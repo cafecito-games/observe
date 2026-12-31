@@ -663,19 +663,11 @@ func (s *Store) withDryRunReadRollupPartition(
 			return statErr
 		}
 
-		walInfo, walErr := os.Stat(path + "-wal")
-		if walErr == nil && walInfo.Size() > 0 {
-			useFallback = true
-			return nil
-		}
-		if walErr != nil && !errors.Is(walErr, os.ErrNotExist) {
-			return walErr
-		}
-
-		db, openErr := openReaderDB(path, true)
+		db, cleanup, openErr := openZeroMutationReadDB(path)
 		if openErr != nil {
 			return openErr
 		}
+		defer cleanup()
 		defer func() { _ = db.Close() }()
 
 		if _, metaErr := s.validateRollupMeta(context.Background(), db, path, canonicalRes, periodKey); metaErr != nil {

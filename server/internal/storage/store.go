@@ -183,6 +183,7 @@ type Store struct {
 	archiveDay                string
 	archivePath               string
 	tempCleanup               string
+	metaTempCleanup           func()
 
 	dirLock *dataDirLock
 
@@ -543,20 +544,18 @@ func OpenReadOnly(cfg config.StorageConfig, projects []config.ProjectConfig, opt
 		return nil, err
 	}
 
-	var metaReadDB *sql.DB
+	var (
+		metaReadDB      *sql.DB
+		metaTempCleanup func()
+	)
 	metaPath := filepath.Join(cfg.DataDir, "meta.db")
 	if _, statErr := os.Stat(metaPath); statErr == nil {
-		immutable := true
-		if walInfo, walErr := os.Stat(metaPath + "-wal"); walErr == nil && walInfo.Size() > 0 {
-			immutable = false
-		} else if walErr != nil && !errors.Is(walErr, os.ErrNotExist) {
-			return nil, fmt.Errorf("stat meta.db-wal: %w", walErr)
-		}
-		opened, openErr := openReaderDB(metaPath, immutable)
+		opened, cleanup, openErr := openZeroMutationReadDB(metaPath)
 		if openErr != nil {
 			return nil, fmt.Errorf("open meta reader db: %w", openErr)
 		}
 		metaReadDB = opened
+		metaTempCleanup = cleanup
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("stat meta.db: %w", statErr)
 	}
@@ -569,6 +568,7 @@ func OpenReadOnly(cfg config.StorageConfig, projects []config.ProjectConfig, opt
 		startedAt:                time.Now().UTC(),
 		readOnly:                 true,
 		metaReadDB:               metaReadDB,
+		metaTempCleanup:          metaTempCleanup,
 		warnedRollupPaths:        make(map[string]struct{}),
 		readDBs:                  make(map[string]*readPartitionHandle),
 		readOpenInflight:         make(map[string]*readPartitionOpenCall),
@@ -936,6 +936,9 @@ func (s *Store) Close() error {
 			if err := os.Remove(s.tempCleanup); err != nil && !errors.Is(err, os.ErrNotExist) {
 				closeErr = errors.Join(closeErr, err)
 			}
+		}
+		if s.metaTempCleanup != nil {
+			s.metaTempCleanup()
 		}
 	})
 	return closeErr

@@ -1110,3 +1110,84 @@ func TestBackfillRejectsOutOfDayRowsFromMisplacedArchive(t *testing.T) {
 		})
 	}
 }
+
+func TestBackfillDryRunMatchesLiveOnCrossDaySeriesIDConflict(t *testing.T) {
+	ctx := context.Background()
+	day1 := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+
+	buildArchivedDay := func(projectID, metricName string, ts time.Time) string {
+		s := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+		require.NoError(t, s.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: projectID,
+			Metrics: []model.MetricSample{{
+				Timestamp: ts,
+				ProjectID: projectID,
+				Name:      metricName,
+				Type:      model.MetricTypeGauge,
+				Value:     15,
+			}},
+		}))
+		require.NoError(t, s.Flush(ctx))
+		dayKey := ts.Format(dayLayout)
+		require.NoError(t, s.closeReadPartition(dayKey))
+		require.NoError(t, s.closeWritePartition(dayKey))
+		db, err := openCompactionDB(s.partitionPath(dayKey))
+		require.NoError(t, err)
+		require.NoError(t, rollup10sTo1m(ctx, db))
+		require.NoError(t, s.snapshotSeriesIntoPartition(ctx, db))
+		_, err = db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		return s.partitionPath(dayKey)
+	}
+
+	fakeArch := newFakeBackfillArchiver()
+	// Both archived days assign series_id=1, but to two different projects!
+	fakeArch.addPartitionDB(t, "2026-01-10", buildArchivedDay("1", "proj_a.cpu", day1.Add(2*time.Hour)))
+	fakeArch.addPartitionDB(t, "2026-01-11", buildArchivedDay("2", "proj_b.cpu", day2.Add(3*time.Hour)))
+
+	// Destination store has NO series_id=1 in meta.db and NO existing 1h/2026-01.db.
+	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+
+	dryReport, dryErr := dstStore.BackfillRollupTiers(ctx, BackfillOptions{
+		From:     day1,
+		To:       day2,
+		Tiers:    []string{"1h"},
+		Source:   BackfillSourceArchive,
+		Archiver: fakeArch,
+		DryRun:   true,
+		Now:      now,
+	})
+	require.ErrorIs(t, dryErr, ErrBackfillIncomplete)
+
+	liveReport, liveErr := dstStore.BackfillRollupTiers(ctx, BackfillOptions{
+		From:     day1,
+		To:       day2,
+		Tiers:    []string{"1h"},
+		Source:   BackfillSourceArchive,
+		Archiver: fakeArch,
+		DryRun:   false,
+		Now:      now,
+	})
+	require.ErrorIs(t, liveErr, ErrBackfillIncomplete)
+
+	// Dry-run and real run must produce identical outcomes: Day 1 counted, Day 2
+	// fails closed with errCoarseSeriesIdentityConflict.
+	assert.Equal(t, 1, dryReport.DaysProcessed)
+	assert.Equal(t, 1, dryReport.DaysUnavailable)
+	assert.Equal(t, int64(1), dryReport.BucketsWritten)
+	require.Len(t, dryReport.UnavailableDays, 1)
+	assert.Equal(t, "2026-01-11", dryReport.UnavailableDays[0].Day)
+	assert.Contains(t, dryReport.UnavailableDays[0].Reason, errCoarseSeriesIdentityConflict.Error())
+
+	assert.Equal(t, dryReport.DaysProcessed, liveReport.DaysProcessed)
+	assert.Equal(t, dryReport.DaysUnavailable, liveReport.DaysUnavailable)
+	assert.Equal(t, dryReport.BucketsWritten, liveReport.BucketsWritten)
+	require.Len(t, liveReport.UnavailableDays, 1)
+	assert.Equal(t, "2026-01-11", liveReport.UnavailableDays[0].Day)
+	assert.Contains(t, liveReport.UnavailableDays[0].Reason, errCoarseSeriesIdentityConflict.Error())
+}

@@ -9,6 +9,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -225,6 +227,87 @@ func openReaderDB(path string, immutable bool) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping reader sqlite %q: %w", path, err)
 	}
 	return db, nil
+}
+
+func copyFilePrivate(srcPath, dstPath string) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, privateFileMode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(dstPath, privateFileMode)
+}
+
+// openZeroMutationReadDB opens dbPath read-only without creating -shm or
+// mutating any file in dbPath's directory. Checkpointed databases with no
+// pending -wal open directly with immutable=1; databases with a non-empty -wal
+// are snapshotted alongside their -wal (and -shm if present) into a fresh 0700
+// temp directory so SQLite replays the WAL against the disposable copy.
+func openZeroMutationReadDB(dbPath string) (*sql.DB, func(), error) {
+	walInfo, walErr := os.Stat(dbPath + "-wal")
+	hasPendingWAL := false
+	switch {
+	case walErr == nil:
+		hasPendingWAL = walInfo.Size() > 0
+	case !errors.Is(walErr, os.ErrNotExist):
+		return nil, nil, fmt.Errorf("stat %q-wal: %w", dbPath, walErr)
+	}
+
+	if !hasPendingWAL {
+		db, err := openReaderDB(dbPath, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		return db, func() {}, nil
+	}
+
+	tmpDir, err := os.MkdirTemp("", "observe-ro-wal-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create temp dir for read-only WAL snapshot of %q: %w", dbPath, err)
+	}
+	if chmodErr := os.Chmod(tmpDir, privateDirMode); chmodErr != nil {
+		_ = os.RemoveAll(tmpDir)
+		return nil, nil, fmt.Errorf("restrict temp dir %q: %w", tmpDir, chmodErr)
+	}
+	cleanupDir := func() {
+		_ = os.RemoveAll(tmpDir)
+	}
+
+	base := filepath.Base(dbPath)
+	dstDB := filepath.Join(tmpDir, base)
+	if copyErr := copyFilePrivate(dbPath, dstDB); copyErr != nil {
+		cleanupDir()
+		return nil, nil, fmt.Errorf("copy %q for read-only snapshot: %w", dbPath, copyErr)
+	}
+	if copyErr := copyFilePrivate(dbPath+"-wal", dstDB+"-wal"); copyErr != nil {
+		cleanupDir()
+		return nil, nil, fmt.Errorf("copy %q-wal for read-only snapshot: %w", dbPath, copyErr)
+	}
+	if _, shmErr := os.Stat(dbPath + "-shm"); shmErr == nil {
+		if copyErr := copyFilePrivate(dbPath+"-shm", dstDB+"-shm"); copyErr != nil {
+			cleanupDir()
+			return nil, nil, fmt.Errorf("copy %q-shm for read-only snapshot: %w", dbPath, copyErr)
+		}
+	}
+
+	db, err := openReaderDB(dstDB, false)
+	if err != nil {
+		cleanupDir()
+		return nil, nil, err
+	}
+	return db, cleanupDir, nil
 }
 
 func tableColumns(db *sql.DB, tableName string) (map[string]bool, error) {

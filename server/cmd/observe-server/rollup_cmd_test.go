@@ -328,3 +328,131 @@ func TestRollupBackfillCLIDryRunLeavesPreUpgradeDataDirUntouched(t *testing.T) {
 	assert.Equal(t, treeBefore, treeAfter, "--dry-run must not create any file, lock, sidecar, or directory in data_dir")
 	assert.Equal(t, metaBytesBefore, metaBytesAfter, "--dry-run must leave meta.db byte-identical")
 }
+
+func TestRollupBackfillCLIDryRunWithPendingWALWithoutSHMLeavesDataDirUntouched(t *testing.T) {
+	ctx := context.Background()
+
+	// Step 1: Build a WAL-mode meta.db where series_id=1 exists ONLY in the
+	// uncheckpointed meta.db-wal (not in the main meta.db file) and copy only
+	// meta.db + meta.db-wal (NO meta.db-shm!) into a fresh writable dataDir.
+	stagingDir := t.TempDir()
+	stageCfgPath := writeTestObserveConfig(t, stagingDir, "")
+	stageCfg, err := config.Load(stageCfgPath)
+	require.NoError(t, err)
+	initStore, err := storage.Open(stageCfg.Storage, stageCfg.Projects, storage.WithoutProjectUsageWarmup())
+	require.NoError(t, err)
+	require.NoError(t, initStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{{
+			Timestamp: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC),
+			ProjectID: "1",
+			Name:      "wal.only.metric",
+			Type:      model.MetricTypeGauge,
+			Value:     42,
+			Service:   "api",
+		}},
+	}))
+	require.NoError(t, initStore.Flush(ctx))
+	require.NoError(t, initStore.Close())
+
+	// Delete series_id=1 from main meta.db, checkpoint it out, then re-insert it
+	// inside an uncheckpointed WAL transaction while copying meta.db + meta.db-wal
+	// (omitting meta.db-shm) into prodDataDir.
+	stageMetaPath := filepath.Join(stagingDir, "meta.db")
+	metaRW, err := sql.Open("sqlite", "file:"+filepath.ToSlash(stageMetaPath)+"?_pragma=journal_mode(WAL)&_pragma=wal_autocheckpoint(0)")
+	require.NoError(t, err)
+	metaRW.SetMaxOpenConns(1)
+	var (
+		projectID, name, metricType, unit, service, serverID, env, release, attrsCanon string
+		attrsHash                                                                      []byte
+		firstSeen, lastSeen                                                            int64
+	)
+	require.NoError(t, metaRW.QueryRow(
+		`SELECT project_id, name, metric_type, unit, service, server_id, environment, release, attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts FROM metric_series WHERE series_id = 1`,
+	).Scan(&projectID, &name, &metricType, &unit, &service, &serverID, &env, &release, &attrsCanon, &attrsHash, &firstSeen, &lastSeen))
+
+	_, err = metaRW.Exec(`DELETE FROM metric_series WHERE series_id = 1; PRAGMA wal_checkpoint(TRUNCATE);`)
+	require.NoError(t, err)
+	// Insert series_id=1 back into the WAL WITHOUT checkpointing!
+	_, err = metaRW.Exec(
+		`INSERT INTO metric_series (series_id, project_id, name, metric_type, unit, service, server_id, environment, release, attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, name, metricType, unit, service, serverID, env, release, attrsCanon, attrsHash, firstSeen, lastSeen,
+	)
+	require.NoError(t, err)
+
+	prodDataDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(prodDataDir, "partitions"), 0o700))
+
+	copyExact := func(src, dst string) {
+		raw, readErr := os.ReadFile(src)
+		require.NoError(t, readErr)
+		require.NoError(t, os.WriteFile(dst, raw, 0o600))
+	}
+	copyExact(stageMetaPath, filepath.Join(prodDataDir, "meta.db"))
+	copyExact(stageMetaPath+"-wal", filepath.Join(prodDataDir, "meta.db-wal"))
+	require.NoError(t, metaRW.Close())
+
+	// Sanity check: prod meta.db-wal is non-empty, meta.db-shm is absent, and
+	// series_id=1 is absent from immutable main meta.db (exists ONLY in -wal!).
+	walInfo, err := os.Stat(filepath.Join(prodDataDir, "meta.db-wal"))
+	require.NoError(t, err)
+	require.Positive(t, walInfo.Size())
+	_, shmErr := os.Stat(filepath.Join(prodDataDir, "meta.db-shm"))
+	require.True(t, os.IsNotExist(shmErr))
+
+	// Also copy the daily partition (without any metric_series table inside it)
+	// into prodDataDir/partitions/2026-01-05.db so series metadata can ONLY come
+	// from replaying prodDataDir/meta.db-wal!
+	stagePartPath := filepath.Join(stagingDir, "partitions", "2026-01-05.db")
+	partDB, err := sql.Open("sqlite", "file:"+filepath.ToSlash(stagePartPath)+"?_pragma=journal_mode(DELETE)")
+	require.NoError(t, err)
+	_, err = partDB.Exec(`PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;`)
+	require.NoError(t, err)
+	require.NoError(t, partDB.Close())
+	copyExact(stagePartPath, filepath.Join(prodDataDir, "partitions", "2026-01-05.db"))
+
+	prodCfgPath := writeTestObserveConfig(t, prodDataDir, "")
+
+	treeBefore := snapshotDirTree(t, prodDataDir)
+	metaBefore, err := os.ReadFile(filepath.Join(prodDataDir, "meta.db"))
+	require.NoError(t, err)
+	walBefore, err := os.ReadFile(filepath.Join(prodDataDir, "meta.db-wal"))
+	require.NoError(t, err)
+
+	isolatedTmp := t.TempDir()
+	t.Setenv("TMPDIR", isolatedTmp)
+
+	var stdout, stderr bytes.Buffer
+	code := runServerCLI(ctx, []string{
+		"--json", "rollup", "backfill",
+		"--config", prodCfgPath,
+		"--from", "2026-01-05",
+		"--to", "2026-01-05",
+		"--source", "local",
+		"--dry-run",
+	}, strings.NewReader(""), &stdout, &stderr)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr.String())
+
+	var report storage.BackfillReport
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+	assert.True(t, report.DryRun)
+	assert.Equal(t, 1, report.DaysProcessed)
+	assert.Equal(t, int64(2), report.BucketsWritten)
+	assert.Empty(t, report.Warnings, "dry-run must read series_id=1 from meta.db-wal without reporting missing series snapshot")
+
+	// Zero files created (no meta.db-shm, no meta.db.lock, no rollups/), and
+	// both meta.db and meta.db-wal remain byte-identical!
+	assert.Equal(t, treeBefore, snapshotDirTree(t, prodDataDir), "--dry-run must not create meta.db-shm or any other file in prod data_dir")
+	metaAfter, err := os.ReadFile(filepath.Join(prodDataDir, "meta.db"))
+	require.NoError(t, err)
+	walAfter, err := os.ReadFile(filepath.Join(prodDataDir, "meta.db-wal"))
+	require.NoError(t, err)
+	assert.Equal(t, metaBefore, metaAfter)
+	assert.Equal(t, walBefore, walAfter)
+
+	// Disposable WAL snapshot temp directory must be removed on Close.
+	tmpEntries, err := os.ReadDir(isolatedTmp)
+	require.NoError(t, err)
+	assert.Empty(t, tmpEntries, "read-only WAL snapshot temp dir must be cleaned up on exit")
+}

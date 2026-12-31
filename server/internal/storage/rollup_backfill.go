@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -266,6 +267,15 @@ func (s *Store) BackfillRollupTiers(ctx context.Context, opts BackfillOptions) (
 		requestedDaysSet[day] = struct{}{}
 	}
 
+	type dryRunPeriodKey struct {
+		resolutionName string
+		periodKey      string
+	}
+	var previewedSnapshots map[dryRunPeriodKey]map[int64]seriesSnapshotDetails
+	if opts.DryRun {
+		previewedSnapshots = make(map[dryRunPeriodKey]map[int64]seriesSnapshotDetails)
+	}
+
 	report := BackfillReport{
 		From:         fromDay.Format(dayLayout),
 		To:           toDay.Format(dayLayout),
@@ -450,13 +460,23 @@ func (s *Store) BackfillRollupTiers(ctx context.Context, opts BackfillOptions) (
 			}
 
 			var (
-				buildRes coarseRollupBuildResult
-				buildErr error
+				buildRes    coarseRollupBuildResult
+				dayResolved map[int64]seriesSnapshotDetails
+				buildErr    error
 			)
 			if opts.DryRun {
-				buildRes, buildErr = s.dryRunCoarseRollupFromSource(
-					ctx, sourceDB, item.resolution, item.periodKey, day, sourceKind, partialCfg,
+				pKey := dryRunPeriodKey{resolutionName: item.resolution.Name, periodKey: item.periodKey}
+				buildRes, dayResolved, buildErr = s.dryRunCoarseRollupFromSource(
+					ctx, sourceDB, item.resolution, item.periodKey, day, sourceKind, partialCfg, previewedSnapshots[pKey],
 				)
+				if buildErr == nil && len(dayResolved) > 0 {
+					periodMap := previewedSnapshots[pKey]
+					if periodMap == nil {
+						periodMap = make(map[int64]seriesSnapshotDetails, len(dayResolved))
+						previewedSnapshots[pKey] = periodMap
+					}
+					maps.Copy(periodMap, dayResolved)
+				}
 			} else {
 				start := time.Now()
 				buildErr = s.withWriteRollupPartitionUsage(item.resolution, item.periodKey, func(destDB *sql.DB) (map[string]int64, error) {
@@ -620,14 +640,17 @@ func (s *Store) openBackfillSourceDay(
 	}
 
 	if localExists {
-		immutable := false
 		if dryRun {
-			walInfo, walErr := os.Stat(partPath + "-wal")
-			if errors.Is(walErr, os.ErrNotExist) || (walErr == nil && walInfo.Size() == 0) {
-				immutable = true
+			localDB, cleanupTemp, openErr := openZeroMutationReadDB(partPath)
+			if openErr != nil {
+				return nil, "local", nil, fmt.Sprintf("open local partition %q: %v", partPath, openErr), nil
 			}
+			return localDB, "local", func() {
+				_ = localDB.Close()
+				cleanupTemp()
+			}, "", nil
 		}
-		localDB, openErr := openReaderDB(partPath, immutable)
+		localDB, openErr := openReaderDB(partPath, false)
 		if openErr != nil {
 			return nil, "local", nil, fmt.Sprintf("open local partition %q: %v", partPath, openErr), nil
 		}
@@ -721,16 +744,17 @@ func (s *Store) dryRunCoarseRollupFromSource(
 	day string,
 	sourceKind coarseRollupSourceKind,
 	partialCfg coarsePartialCheckConfig,
-) (coarseRollupBuildResult, error) {
+	previewedSnapshots map[int64]seriesSnapshotDetails,
+) (coarseRollupBuildResult, map[int64]seriesSnapshotDetails, error) {
 	dayStart, err := validateCoarseRollupInputs(resolution, day)
 	if err != nil {
-		return coarseRollupBuildResult{}, err
+		return coarseRollupBuildResult{}, nil, err
 	}
 	if sourceDB == nil {
-		return coarseRollupBuildResult{}, fmt.Errorf("source database is nil for day %q", day)
+		return coarseRollupBuildResult{}, nil, fmt.Errorf("source database is nil for day %q", day)
 	}
 	if err := ctx.Err(); err != nil {
-		return coarseRollupBuildResult{}, err
+		return coarseRollupBuildResult{}, nil, err
 	}
 	if sourceKind == "" {
 		sourceKind = coarseRollupSource1m
@@ -762,14 +786,14 @@ func (s *Store) dryRunCoarseRollupFromSource(
 
 	decodeFails, err := streamSourceBucketsIntoCoarseAccumulator(ctx, sourceDB, day, dayStart, dayEnd, sourceKind, acc, emitDryRun)
 	if err != nil {
-		return coarseRollupBuildResult{}, err
+		return coarseRollupBuildResult{}, nil, err
 	}
 	result.sketchDecodeFails = decodeFails
 
 	if partialCfg.enforce {
 		result.partialBuckets = finalizePartialBuckets(resolution, partialCfg.periodKey, day, dayStart, dayEnd, partialCfg.now, partialByTS)
 		if len(result.partialBuckets) > 0 && !partialCfg.allowPartial {
-			return result, fmt.Errorf(
+			return result, nil, fmt.Errorf(
 				"%w: %s/%s has %d partial bucket(s) (%s)",
 				errPartialCoarseBucketRefused,
 				resolution.Name, day,
@@ -779,15 +803,17 @@ func (s *Store) dryRunCoarseRollupFromSource(
 		}
 	}
 
+	var resolved map[int64]seriesSnapshotDetails
 	if len(seenSeries) > 0 {
-		missing, err := s.verifyDryRunSeriesSnapshots(ctx, sourceDB, resolution, periodKey, day, seenSeries)
+		var missing []int64
+		missing, resolved, err = s.verifyDryRunSeriesSnapshots(ctx, sourceDB, resolution, periodKey, day, seenSeries, previewedSnapshots)
 		if err != nil {
-			return coarseRollupBuildResult{}, err
+			return coarseRollupBuildResult{}, nil, err
 		}
 		result.missingSeriesIDs = missing
 	}
 
-	return result, nil
+	return result, resolved, nil
 }
 
 func (s *Store) verifyDryRunSeriesSnapshots(
@@ -797,7 +823,8 @@ func (s *Store) verifyDryRunSeriesSnapshots(
 	periodKey string,
 	day string,
 	seenSeries map[int64]struct{},
-) ([]int64, error) {
+	previewedSnapshots map[int64]seriesSnapshotDetails,
+) ([]int64, map[int64]seriesSnapshotDetails, error) {
 	seriesIDs := make([]int64, 0, len(seenSeries))
 	for id := range seenSeries {
 		seriesIDs = append(seriesIDs, id)
@@ -822,7 +849,7 @@ func (s *Store) verifyDryRunSeriesSnapshots(
 		}
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var (
@@ -835,7 +862,7 @@ func (s *Store) verifyDryRunSeriesSnapshots(
 		var err error
 		metaStmt, err = s.metaReadDB.PrepareContext(ctx, metadb.SeriesDetails)
 		if err != nil {
-			return nil, fmt.Errorf("prepare meta.db series lookup: %w", err)
+			return nil, nil, fmt.Errorf("prepare meta.db series lookup: %w", err)
 		}
 		defer func() { _ = metaStmt.Close() }()
 	}
@@ -845,7 +872,10 @@ func (s *Store) verifyDryRunSeriesSnapshots(
 		}
 	}()
 
-	var missing []int64
+	var (
+		missing  []int64
+		resolved = make(map[int64]seriesSnapshotDetails, len(seriesIDs))
+	)
 	for _, seriesID := range seriesIDs {
 		details, found, lookupErr := lookupVerifiedSeriesSnapshot(
 			ctx,
@@ -859,7 +889,7 @@ func (s *Store) verifyDryRunSeriesSnapshots(
 			seriesID,
 		)
 		if lookupErr != nil {
-			return nil, lookupErr
+			return nil, nil, lookupErr
 		}
 		if !found {
 			missing = append(missing, seriesID)
@@ -867,7 +897,7 @@ func (s *Store) verifyDryRunSeriesSnapshots(
 		}
 		if existing, hasExisting := existingSnapshots[seriesID]; hasExisting {
 			if !seriesDetailsMatchCoarseSnapshot(details, existing) {
-				return nil, fmt.Errorf(
+				return nil, nil, fmt.Errorf(
 					"%w in %s/%s for series_id=%d: incoming project=%q name=%q conflicts with existing coarse snapshot project=%q name=%q",
 					errCoarseSeriesIdentityConflict,
 					resolution.Name, day, seriesID,
@@ -876,8 +906,20 @@ func (s *Store) verifyDryRunSeriesSnapshots(
 				)
 			}
 		}
+		if prev, hasPreviewed := previewedSnapshots[seriesID]; hasPreviewed {
+			if !seriesSnapshotDetailsMatch(details, prev) {
+				return nil, nil, fmt.Errorf(
+					"%w in %s/%s for series_id=%d: incoming project=%q name=%q conflicts with earlier day in backfill project=%q name=%q",
+					errCoarseSeriesIdentityConflict,
+					resolution.Name, day, seriesID,
+					details.projectID, details.name,
+					prev.projectID, prev.name,
+				)
+			}
+		}
+		resolved[seriesID] = details
 	}
-	return missing, nil
+	return missing, resolved, nil
 }
 
 func checkCoarseBucketPartial(
