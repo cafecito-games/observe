@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: sb-unknown-field
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    period: 24h
+    periods: 4
+    band_percent: 25
+    bogus_seasonal_knob: 123

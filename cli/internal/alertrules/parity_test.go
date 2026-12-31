@@ -109,8 +109,10 @@ func TestParseExampleAlertsYAMLAndJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	if os.Getenv("GOWORK") == "off" {
-		if _, registered := alertrule.RuleTypeByName(alertrule.TypePercentChange); !registered {
-			t.Skip("percent_change rule type is not registered in the pinned sdk/go module during GOWORK=off")
+		for _, ruleType := range []string{alertrule.TypePercentChange, alertrule.TypeSeasonalBaseline} {
+			if _, registered := alertrule.RuleTypeByName(ruleType); !registered {
+				t.Skipf("%s rule type is not registered in the pinned sdk/go module during GOWORK=off", ruleType)
+			}
 		}
 	}
 
@@ -120,7 +122,7 @@ func TestParseExampleAlertsYAMLAndJSONRoundTrip(t *testing.T) {
 	ruleSet, err := alertrules.ParseRuleSet(exampleBytes)
 	require.NoError(t, err)
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 13)
+	assert.Len(t, ruleSet.Rules, 14)
 
 	// Verify rules round-trip through JSON with capitalized wire field names.
 	encoded, err := json.Marshal(ruleSet.Rules)
@@ -130,7 +132,7 @@ func TestParseExampleAlertsYAMLAndJSONRoundTrip(t *testing.T) {
 	dec := json.NewDecoder(bytes.NewReader(encoded))
 	dec.UseNumber()
 	require.NoError(t, dec.Decode(&raw))
-	require.Len(t, raw, 13)
+	require.Len(t, raw, 14)
 	assert.Equal(t, "tick-overrun-p99", raw[0]["ID"])
 	assert.Equal(t, "metric_threshold", raw[0]["Type"])
 	assert.Equal(t, "p99", raw[0]["Agg"])

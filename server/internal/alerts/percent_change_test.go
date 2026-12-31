@@ -128,6 +128,48 @@ func TestComputePercentChangeDecision(t *testing.T) {
 			wantChange:    0,
 		},
 		{
+			name:          "exact +7 percent boundary (107 vs 100) does not falsely breach > 7",
+			current:       metricWindowSample{value: 107, hasValue: true, samples: 10},
+			baseline:      metricWindowSample{value: 100, hasValue: true, samples: 10},
+			op:            ">",
+			bound:         7,
+			minSamples:    10,
+			minBaseline:   10,
+			floor:         0,
+			wantStatus:    percentChangeEvaluated,
+			wantBreaching: false,
+			wantHasChange: true,
+			wantChange:    7,
+		},
+		{
+			name:          "exact +9.2 percent fractional boundary (819 vs 750) does not falsely breach > 9.2",
+			current:       metricWindowSample{value: 819, hasValue: true, samples: 10},
+			baseline:      metricWindowSample{value: 750, hasValue: true, samples: 10},
+			op:            ">",
+			bound:         9.2,
+			minSamples:    10,
+			minBaseline:   10,
+			floor:         0,
+			wantStatus:    percentChangeEvaluated,
+			wantBreaching: false,
+			wantHasChange: true,
+			wantChange:    9.2,
+		},
+		{
+			name:          "exact -25 percent binary64 boundary (2.07 vs 2.76) does not falsely breach < -25",
+			current:       metricWindowSample{value: 2.07, hasValue: true, samples: 10},
+			baseline:      metricWindowSample{value: 2.76, hasValue: true, samples: 10},
+			op:            "<",
+			bound:         -25,
+			minSamples:    10,
+			minBaseline:   10,
+			floor:         0,
+			wantStatus:    percentChangeEvaluated,
+			wantBreaching: false,
+			wantHasChange: true,
+			wantChange:    -25,
+		},
+		{
 			name:          "current sample shortfall suppresses breach",
 			current:       metricWindowSample{value: 45, hasValue: true, samples: 3},
 			baseline:      metricWindowSample{value: 20, hasValue: true, samples: 20},
@@ -735,13 +777,65 @@ func TestEvaluator_PercentChangeRetentionWarning(t *testing.T) {
 	assert.Contains(t, logBuf.String(), "beyond-retention-rule")
 	assert.Contains(t, logBuf.String(), "exceeds store retention")
 
-	t.Run("storage.Store warns when lag exceeds raw daily retention even with coarse rollups enabled", func(t *testing.T) {
+	t.Run("storage.Store with default coarse tiers does not emit false retention warning for lag 672h", func(t *testing.T) {
 		t.Parallel()
 
 		st, err := storage.Open(config.StorageConfig{
 			DataDir:       t.TempDir(),
 			RetentionDays: 14,
 			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = st.Close() })
+
+		var wantMaxTierDays int
+		for _, tier := range config.DefaultMetricRollupTiers() {
+			if tier.RetentionDays > wantMaxTierDays {
+				wantMaxTierDays = tier.RetentionDays
+			}
+		}
+		assert.Equal(t, 14*24*time.Hour, st.EffectiveLogRetention())
+		assert.Equal(t, time.Duration(wantMaxTierDays)*24*time.Hour, st.EffectiveMetricRetention())
+
+		var storeLogBuf bytes.Buffer
+		storeLogger := slog.New(slog.NewTextHandler(&storeLogBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		storeNotifier := &recordingNotifier{}
+		storeEval := NewEvaluator(
+			config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+				ID:            "lag-within-coarse-tier-retention",
+				Type:          alertrule.TypePercentChange,
+				Project:       "game",
+				Metric:        "http.duration_ms",
+				Agg:           "p99",
+				Window:        time.Hour,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(672 * time.Hour),
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			}}},
+			st,
+			st,
+			NewSingleNotifierRegistry(storeNotifier),
+			WithClock(func() time.Time { return now }),
+			WithLogger(storeLogger),
+		)
+
+		require.NoError(t, storeEval.EvaluateOnce(ctx))
+		assert.Empty(t, storeNotifier.snapshot())
+		assert.NotContains(t, storeLogBuf.String(), "exceeds store retention")
+		assert.NotContains(t, storeLogBuf.String(), "lag-within-coarse-tier-retention")
+	})
+
+	t.Run("storage.Store warns when coarse rollups are disabled and lag exceeds hot retention", func(t *testing.T) {
+		t.Parallel()
+
+		st, err := storage.Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			RetentionDays: 14,
+			FlushInterval: 20 * time.Millisecond,
+			MetricRollups: config.MetricRollupsConfig{
+				Enabled: new(false),
+			},
 		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = st.Close() })
@@ -761,7 +855,7 @@ func TestEvaluator_PercentChangeRetentionWarning(t *testing.T) {
 				Agg:           "p99",
 				Window:        time.Hour,
 				Baseline:      alertrule.BaselineLag,
-				Lag:           new(720 * time.Hour),
+				Lag:           new(672 * time.Hour),
 				Op:            ">",
 				ChangePercent: new(float64(50)),
 			}}},
@@ -1351,6 +1445,71 @@ func TestEvaluator_PercentChangeBaselineExcludesCurrentWindowBoundaryBucket(t *t
 	require.Len(t, states, 1)
 	assert.Equal(t, model.AlertStatusOK, states[0].State)
 	assert.Contains(t, states[0].LastMessage, "baseline (previous 1m0s) unavailable with 0 samples")
+
+	t.Run("unaligned tick 12:01:49 keeps current and previous bucket counts symmetric", func(t *testing.T) {
+		t.Parallel()
+
+		st2, err := storage.Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			RetentionDays: 14,
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = st2.Close() })
+
+		unalignedNow := time.Date(2026, 12, 31, 12, 1, 49, 0, time.UTC)
+		var unalignedSamples []model.MetricSample
+		for _, ts := range []time.Time{
+			time.Date(2026, 12, 31, 12, 0, 41, 0, time.UTC),
+			time.Date(2026, 12, 31, 12, 1, 41, 0, time.UTC),
+		} {
+			for i := range 20 {
+				unalignedSamples = append(unalignedSamples, model.MetricSample{
+					Timestamp: ts.Add(time.Duration(i) * time.Millisecond),
+					ProjectID: "1",
+					Name:      "game.requests.total",
+					Type:      model.MetricTypeCounter,
+					Value:     1,
+				})
+			}
+		}
+		require.NoError(t, st2.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    unalignedNow,
+			Metrics:   unalignedSamples,
+		}))
+		require.NoError(t, st2.Flush(ctx))
+
+		n2 := &recordingNotifier{}
+		eval2 := NewEvaluator(
+			config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+				ID:                 "unaligned-percent-change-sum",
+				Type:               alertrule.TypePercentChange,
+				Project:            "game",
+				Metric:             "game.requests.total",
+				Agg:                "sum",
+				Window:             time.Minute,
+				Baseline:           alertrule.BaselinePrevious,
+				Op:                 ">",
+				ChangePercent:      new(30.0),
+				MinSamples:         new(int64(10)),
+				MinBaselineSamples: new(int64(10)),
+			}}},
+			st2,
+			st2,
+			NewSingleNotifierRegistry(n2),
+			WithClock(func() time.Time { return unalignedNow }),
+		)
+
+		require.NoError(t, eval2.EvaluateOnce(ctx))
+		assert.Empty(t, n2.snapshot())
+		stStates, err := st2.LoadAlertStates(ctx)
+		require.NoError(t, err)
+		require.Len(t, stStates, 1)
+		assert.Equal(t, model.AlertStatusOK, stStates[0].State)
+		require.NotNil(t, stStates[0].LastValue)
+		assert.InDelta(t, 0.0, *stStates[0].LastValue, 1e-9)
+	})
 }
 
 func TestEvaluator_PercentChangeTruncatedLogPaginationFailsClosed(t *testing.T) {

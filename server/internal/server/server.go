@@ -200,6 +200,7 @@ type Server struct {
 	selfIngester           *selfmetrics.SelfIngester
 	queryRequestDurationMs *selfmetrics.LabeledDistribution
 	queryRequests          *selfmetrics.LabeledCounter
+	alertSubmitWarnings    *selfmetrics.LabeledCounter
 	ingestQueue            chan queuedEnvelope
 	drainMu                sync.Mutex
 	drainCond              *sync.Cond
@@ -304,6 +305,7 @@ func New(cfg *config.Config, store *storage.Store, opts ...Option) (*Server, err
 		selfMetrics:               selfmetrics.NewRegistry(),
 		queryRequestDurationMs:    selfmetrics.NewLabeledDistribution(nil),
 		queryRequests:             selfmetrics.NewLabeledCounter(),
+		alertSubmitWarnings:       selfmetrics.NewLabeledCounter(),
 	}
 	srv.drainCond = sync.NewCond(&srv.drainMu)
 

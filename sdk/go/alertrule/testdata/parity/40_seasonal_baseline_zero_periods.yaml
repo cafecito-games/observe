@@ -1,0 +1,9 @@
+ruleset: oakhaven-server
+rules:
+  - id: sb-zero-periods
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    period: 24h
+    periods: 0
+    band_percent: 25

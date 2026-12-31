@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: sb-overlapping-period
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    window: 1h
+    period: 30m
+    periods: 4
+    band_percent: 25

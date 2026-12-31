@@ -24,6 +24,7 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 		alertrule.TypeNewIssue,
 		alertrule.TypeAbsence,
 		alertrule.TypePercentChange,
+		alertrule.TypeSeasonalBaseline,
 	}
 	assert.Equal(t, wantNames, alertrule.RuleTypeNames())
 
@@ -67,12 +68,6 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 	_, ok := alertrule.RuleTypeByName("nonexistent")
 	assert.False(t, ok)
 
-	// TypeSeasonalBaseline is exported for Part 1 schema/validation preparation
-	// and is not registered in RuleTypes until evaluator wiring lands in Part 2.
-	assert.Equal(t, "seasonal_baseline", alertrule.TypeSeasonalBaseline)
-	_, ok = alertrule.RuleTypeByName(alertrule.TypeSeasonalBaseline)
-	assert.False(t, ok)
-
 	// Verify expected default windows on registered rule types.
 	mt, _ := alertrule.RuleTypeByName(alertrule.TypeMetricThreshold)
 	assert.Equal(t, time.Minute, mt.DefaultWindow)
@@ -85,6 +80,9 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 	pc, ok := alertrule.RuleTypeByName(alertrule.TypePercentChange)
 	require.True(t, ok)
 	assert.Equal(t, time.Minute, pc.DefaultWindow)
+	sb, ok := alertrule.RuleTypeByName(alertrule.TypeSeasonalBaseline)
+	require.True(t, ok)
+	assert.Equal(t, time.Minute, sb.DefaultWindow)
 }
 
 func TestRegistryAccessorsReturnImmutableCopies(t *testing.T) {

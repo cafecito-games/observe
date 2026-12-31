@@ -457,6 +457,31 @@ func (s *Server) humaPutAlertRuleSet(ctx context.Context, input *putAlertRuleSet
 		}
 	}
 
+	metricRetention := s.store.EffectiveMetricRetention()
+	logRetention := s.store.EffectiveLogRetention()
+	for _, rule := range submitted {
+		lookback, effectiveRetention, source, exceeds := alerts.CheckLookbackExceedsRetention(rule, metricRetention, logRetention)
+		if !exceeds {
+			continue
+		}
+		if s.logger != nil {
+			s.logger.Warn("submitted alert rule lookback exceeds store retention; rule may be structurally inert",
+				"rule_id", alerts.QualifyRuleID(name, rule.ID),
+				"rule_type", rule.Type,
+				"source", source,
+				"lookback", lookback.String(),
+				"effective_retention", effectiveRetention.String(),
+				"dry_run", dryRun,
+			)
+		}
+		if !dryRun && s.alertSubmitWarnings != nil {
+			s.alertSubmitWarnings.Inc(map[string]string{
+				"rule_type": alertrule.NormalizeRuleTypeLabel(rule.Type),
+				"reason":    "retention_exceeded",
+			})
+		}
+	}
+
 	return &putAlertRuleSetOutput{
 		Body: alertRuleSetPutResponse{
 			RuleSet:               name,

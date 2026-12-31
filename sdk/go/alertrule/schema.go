@@ -119,8 +119,6 @@ func ApplyRuleDefaults(rule *AlertRuleEntry) {
 	if rule.Window == 0 {
 		if spec, ok := ruleTypeByName[rule.Type]; ok && spec.DefaultWindow > 0 {
 			rule.Window = spec.DefaultWindow
-		} else if rule.Type == TypeSeasonalBaseline {
-			rule.Window = DefaultWindow
 		}
 	}
 	if rule.Type == TypePercentChange || rule.Type == TypeSeasonalBaseline {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,37 @@ import (
 // percentChangeDivisionGuard prevents division by zero or near-zero baselines
 // from amplifying floating-point noise or emitting non-finite percent changes.
 const percentChangeDivisionGuard = 1e-12
+
+func isZeroBaseline(baseline float64) bool {
+	return baseline == 0 || math.Abs(baseline) < percentChangeDivisionGuard
+}
+
+// computeRelativePercentChange computes ((current - baseline) / |baseline|) * 100
+// using exact rational arithmetic before a single IEEE 754 float64 rounding so
+// intermediate floating-point rounding cannot push exact percentage boundaries
+// (such as 107 vs 100 at 7%, 819 vs 750 at 9.2%, or 2.07 vs 2.76 at 25%) past
+// the configured threshold.
+func computeRelativePercentChange(current, baseline float64) (float64, bool) {
+	if math.IsNaN(current) || math.IsInf(current, 0) ||
+		math.IsNaN(baseline) || math.IsInf(baseline, 0) ||
+		baseline == 0 {
+		return 0, false
+	}
+	rCur := new(big.Rat).SetFloat64(current)
+	rBase := new(big.Rat).SetFloat64(baseline)
+	if rCur == nil || rBase == nil {
+		return 0, false
+	}
+	rDiff := new(big.Rat).Sub(rCur, rBase)
+	rScaled := new(big.Rat).Mul(rDiff, big.NewRat(100, 1))
+	rAbsBase := new(big.Rat).Abs(rBase)
+	rPct := new(big.Rat).Quo(rScaled, rAbsBase)
+	pct, _ := rPct.Float64()
+	if math.IsNaN(pct) || math.IsInf(pct, 0) {
+		return 0, false
+	}
+	return pct, true
+}
 
 type percentChangeStatus int
 
@@ -94,13 +126,13 @@ func computePercentChangeDecision(
 		return decision
 	}
 
-	if baseline.value == 0 || math.Abs(baseline.value) < percentChangeDivisionGuard {
+	if isZeroBaseline(baseline.value) {
 		decision.status = percentChangeZeroBaseline
 		return decision
 	}
 
-	change := ((current.value - baseline.value) / math.Abs(baseline.value)) * 100
-	if math.IsNaN(change) || math.IsInf(change, 0) {
+	change, ok := computeRelativePercentChange(current.value, baseline.value)
+	if !ok {
 		decision.status = percentChangeNonFiniteChange
 		return decision
 	}
@@ -170,7 +202,7 @@ func (e *Evaluator) evaluatePercentChangeLocked(ctx context.Context, rule config
 	}
 
 	isMetricForm := rule.Metric != "" || rule.Agg != ""
-	e.warnIfLookbackExceedsRetention(rule.ID, isMetricForm, totalLookback, baselineFrom)
+	e.warnIfLookbackExceedsRetention(rule, totalLookback, baselineFrom)
 
 	minSamples, minBaselineSamples, floor := resolvePercentChangeGuards(rule)
 	changeBound := *rule.ChangePercent
@@ -190,22 +222,79 @@ func (e *Evaluator) evaluatePercentChangeLocked(ctx context.Context, rule config
 	)
 }
 
-func (e *Evaluator) warnIfLookbackExceedsRetention(ruleID string, isMetricForm bool, totalLookback time.Duration, baselineFrom time.Time) {
-	effectiveRetention := e.logRetention
-	source := "logs"
-	if isMetricForm {
-		effectiveRetention = e.metricRetention
+// CheckLookbackExceedsRetention checks whether rule's total baseline lookback
+// exceeds the applicable effective retention horizon (metrics or logs).
+// Lookback-vs-retention overruns are advisory warnings rather than rejections.
+func CheckLookbackExceedsRetention(rule config.AlertRuleEntry, metricRetention, logRetention time.Duration) (lookback, effectiveRetention time.Duration, source string, exceeds bool) {
+	window := rule.Window
+	if window <= 0 {
+		window = alertrule.DefaultWindow
+	}
+
+	switch rule.Type {
+	case alertrule.TypePercentChange:
+		switch rule.Baseline {
+		case alertrule.BaselinePrevious:
+			if window > math.MaxInt64/2 {
+				lookback = math.MaxInt64
+			} else {
+				lookback = 2 * window
+			}
+		case alertrule.BaselineLag:
+			if rule.Lag == nil || *rule.Lag <= 0 {
+				return 0, 0, "", false
+			}
+			lag := *rule.Lag
+			if lag > math.MaxInt64-window {
+				lookback = math.MaxInt64
+			} else {
+				lookback = lag + window
+			}
+		default:
+			return 0, 0, "", false
+		}
+		if rule.Metric != "" || rule.Agg != "" {
+			source = "metrics"
+			effectiveRetention = metricRetention
+		} else {
+			source = "logs"
+			effectiveRetention = logRetention
+		}
+	case alertrule.TypeSeasonalBaseline:
+		if rule.Period == nil || *rule.Period <= 0 || rule.Periods == nil || *rule.Periods < 1 {
+			return 0, 0, "", false
+		}
+		period := *rule.Period
+		periods := *rule.Periods
+		if period > (math.MaxInt64-window)/time.Duration(periods) {
+			lookback = math.MaxInt64
+		} else {
+			lookback = time.Duration(periods)*period + window
+		}
 		source = "metrics"
+		effectiveRetention = metricRetention
+	default:
+		return 0, 0, "", false
 	}
-	if effectiveRetention > 0 && totalLookback > effectiveRetention {
-		e.logger.Warn("percent_change baseline lookback exceeds store retention; rule may be structurally inert",
-			"rule_id", ruleID,
-			"source", source,
-			"lookback", totalLookback.String(),
-			"effective_retention", effectiveRetention.String(),
-			"baseline_from", baselineFrom.UTC().Format(time.RFC3339),
-		)
+
+	exceeds = effectiveRetention > 0 && lookback > effectiveRetention
+	return lookback, effectiveRetention, source, exceeds
+}
+
+func (e *Evaluator) warnIfLookbackExceedsRetention(rule config.AlertRuleEntry, totalLookback time.Duration, baselineFrom time.Time) {
+	_, effectiveRetention, source, exceeds := CheckLookbackExceedsRetention(rule, e.metricRetention, e.logRetention)
+	if !exceeds {
+		return
 	}
+	e.recordEvaluationWarning(rule.Type, evalWarningRetentionExceeded)
+	e.logger.Warn(fmt.Sprintf("%s baseline lookback exceeds store retention; rule may be structurally inert", rule.Type),
+		"rule_id", rule.ID,
+		"rule_type", rule.Type,
+		"source", source,
+		"lookback", totalLookback.String(),
+		"effective_retention", effectiveRetention.String(),
+		"baseline_from", baselineFrom.UTC().Format(time.RFC3339),
+	)
 }
 
 type metricQueryWithOptionsBackend interface {
@@ -214,7 +303,10 @@ type metricQueryWithOptionsBackend interface {
 
 func (e *Evaluator) queryMetricsExclusiveTo(ctx context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
 	if optBackend, ok := e.backend.(metricQueryWithOptionsBackend); ok {
-		return optBackend.QueryMetricsWithOptions(ctx, query, model.QueryOptions{ExclusiveTo: true})
+		return optBackend.QueryMetricsWithOptions(ctx, query, model.QueryOptions{
+			ExclusiveTo:        true,
+			StrictBucketBounds: true,
+		})
 	}
 	return e.backend.QueryMetrics(ctx, query)
 }
@@ -283,7 +375,7 @@ func (e *Evaluator) evaluatePercentChangeMetricsLocked(
 	floor float64,
 	now time.Time,
 ) error {
-	currentResult, err := e.backend.QueryMetrics(ctx, model.MetricQuery{
+	currentResult, err := e.queryMetricsExclusiveTo(ctx, model.MetricQuery{
 		Project:      rule.Project,
 		Name:         rule.Metric,
 		From:         currentFrom,

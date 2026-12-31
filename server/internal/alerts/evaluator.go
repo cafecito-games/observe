@@ -99,6 +99,7 @@ type Evaluator struct {
 	evalDurationMs *selfmetrics.LabeledDistribution
 	rulesEvaluated atomic.Int64
 	notifications  *selfmetrics.LabeledCounter
+	warnings       *selfmetrics.LabeledCounter
 }
 
 // NewEvaluator constructs an alert rule evaluator.
@@ -128,6 +129,7 @@ func NewEvaluator(
 		lastRules:      make(map[string]config.AlertRuleEntry),
 		evalDurationMs: selfmetrics.NewLabeledDistribution(nil),
 		notifications:  selfmetrics.NewLabeledCounter(),
+		warnings:       selfmetrics.NewLabeledCounter(),
 	}
 	for _, name := range notifiers.Names() {
 		eval.notifications.Ensure(map[string]string{"notifier": name, "outcome": "sent"})
@@ -194,13 +196,18 @@ func (e *Evaluator) ValidateStoredRuleSets(ctx context.Context) error {
 	}
 
 	var offending []string
+	now := e.clock().UTC()
 	for _, set := range sets {
 		for _, rule := range set.Rules {
-			if rule.Notify == "" {
-				continue
+			if rule.Notify != "" {
+				if _, _, ok := e.notifiers.Resolve(rule.Notify); !ok {
+					offending = append(offending, fmt.Sprintf("%s (destination %q)", QualifyRuleID(set.Name, rule.ID), rule.Notify))
+				}
 			}
-			if _, _, ok := e.notifiers.Resolve(rule.Notify); !ok {
-				offending = append(offending, fmt.Sprintf("%s (destination %q)", QualifyRuleID(set.Name, rule.ID), rule.Notify))
+			qualified := rule
+			qualified.ID = QualifyRuleID(set.Name, rule.ID)
+			if lookback, _, _, exceeds := CheckLookbackExceedsRetention(qualified, e.metricRetention, e.logRetention); exceeds {
+				e.warnIfLookbackExceedsRetention(qualified, lookback, now.Add(-lookback))
 			}
 		}
 	}
@@ -293,6 +300,14 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 	case alertrule.TypePercentChange:
 		if rule.ChangePercent != nil {
 			val := *rule.ChangePercent
+			threshold = &val
+		}
+	case alertrule.TypeSeasonalBaseline:
+		if rule.BandPercent != nil {
+			val := *rule.BandPercent
+			threshold = &val
+		} else if rule.BandAbsolute != nil {
+			val := *rule.BandAbsolute
 			threshold = &val
 		}
 	}
@@ -564,11 +579,12 @@ func (e *Evaluator) ensureLoadedLocked(ctx context.Context) error {
 type ruleEvalFunc func(e *Evaluator, ctx context.Context, rule config.AlertRuleEntry, now time.Time) error
 
 var ruleEvaluators = map[string]ruleEvalFunc{
-	alertrule.TypeMetricThreshold: (*Evaluator).evaluateMetricThresholdLocked,
-	alertrule.TypeLogRate:         (*Evaluator).evaluateLogRateLocked,
-	alertrule.TypeNewIssue:        (*Evaluator).evaluateNewIssueLocked,
-	alertrule.TypeAbsence:         (*Evaluator).evaluateAbsenceLocked,
-	alertrule.TypePercentChange:   (*Evaluator).evaluatePercentChangeLocked,
+	alertrule.TypeMetricThreshold:  (*Evaluator).evaluateMetricThresholdLocked,
+	alertrule.TypeLogRate:          (*Evaluator).evaluateLogRateLocked,
+	alertrule.TypeNewIssue:         (*Evaluator).evaluateNewIssueLocked,
+	alertrule.TypeAbsence:          (*Evaluator).evaluateAbsenceLocked,
+	alertrule.TypePercentChange:    (*Evaluator).evaluatePercentChangeLocked,
+	alertrule.TypeSeasonalBaseline: (*Evaluator).evaluateSeasonalBaselineLocked,
 }
 
 func (e *Evaluator) evaluateRuleLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
@@ -611,6 +627,16 @@ func (e *Evaluator) recordNotification(destination string, sent bool) {
 	})
 }
 
+func (e *Evaluator) recordEvaluationWarning(ruleType, reason string) {
+	if e == nil || e.warnings == nil {
+		return
+	}
+	e.warnings.Inc(map[string]string{
+		"rule_type": normalizeRuleTypeLabel(ruleType),
+		"reason":    reason,
+	})
+}
+
 // RegisterSelfMetrics registers alert evaluation and notification health
 // collectors on registry.
 func (e *Evaluator) RegisterSelfMetrics(registry *selfmetrics.Registry) {
@@ -642,6 +668,15 @@ func (e *Evaluator) RegisterSelfMetrics(registry *selfmetrics.Registry) {
 		AllowedAttributes: []string{"notifier", "outcome"},
 	}, func() []selfmetrics.Sample {
 		return e.notifications.Samples("observe.alerts.notifications", "")
+	})
+
+	registry.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.alerts.evaluation_warnings",
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Alert rule evaluation and reload warnings by rule type and reason.",
+		AllowedAttributes: []string{"rule_type", "reason"},
+	}, func() []selfmetrics.Sample {
+		return e.warnings.Samples("observe.alerts.evaluation_warnings", "")
 	})
 }
 
@@ -1325,6 +1360,9 @@ func buildTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
 
 	case alertrule.TypePercentChange:
 		return buildPercentChangeTriageCommand(rule, groupKey)
+
+	case alertrule.TypeSeasonalBaseline:
+		return buildSeasonalBaselineTriageCommand(rule, groupKey)
 
 	case alertrule.TypeNewIssue:
 		parts := []string{"observe", "issues", "list"}

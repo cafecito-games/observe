@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: sb-invalid-agg
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    period: 24h
+    periods: 4
+    baseline_agg: mean
+    band_percent: 25

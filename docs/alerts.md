@@ -319,9 +319,10 @@ destination marked `DEFAULT = true`.
 ### 2. Write `alerts.yaml`
 
 Start by copying [`server/configs/alerts.example.yaml`](../server/configs/alerts.example.yaml) into your
-repository as `alerts.yaml`. It includes one rule of each of Observe's five rule types
-(`metric_threshold`, `log_rate`, `new_issue`, `absence`, and `percent_change`), Observe
-self-telemetry rules, and per-route span-derived latency and error-rate rules:
+repository as `alerts.yaml`. It includes one rule of each of Observe's six rule types
+(`metric_threshold`, `log_rate`, `new_issue`, `absence`, `percent_change`, and
+`seasonal_baseline`), Observe self-telemetry rules, and per-route span-derived latency and
+error-rate rules:
 
 <!-- example-alerts-yaml:start -->
 ```yaml
@@ -549,6 +550,30 @@ rules:
     for: 5m
     repeat_interval: 1h
     notify_resolved: true
+
+  # 14. seasonal_baseline: alert when hourly HTTP traffic deviates >30% from the
+  #     same hour across the last 4 weeks (served from coarse rollup tiers).
+  - id: http-route-traffic-seasonal
+    type: seasonal_baseline
+    severity: warning
+    metric: span.calls
+    agg: sum
+    window: 1h
+    where:
+      span.op: http.server
+    group_by:
+      - span.route
+    period: 168h               # fixed duration between prior windows (168h = 7 days)
+    periods: 4                 # number of prior periods to compare (1..12)
+    baseline_agg: median       # median (default) | avg
+    band_percent: 30           # fire when |deviation| > 30% (or use band_absolute)
+    min_periods: 3             # minimum usable prior periods required (default: periods)
+    min_samples: 20            # minimum current-window samples (default: 10, 0 opts out)
+    min_baseline_samples: 20   # minimum samples per prior period (default: 10, 0 opts out)
+    floor: 50                  # ignore current values <= 50 regardless of deviation
+    for: 15m
+    repeat_interval: 1h
+    notify_resolved: true
 ```
 <!-- example-alerts-yaml:end -->
 
@@ -569,9 +594,10 @@ rules:
 
 Top-level `project` and `notify` apply to any rule that omits them. Unknown YAML fields are rejected
 strictly. When omitted on a rule, Observe defaults `severity` to `warning`, `repeat_interval` to
-`1h`, `window` to `1m` (for `metric_threshold`, `log_rate`, and `percent_change`), and
-`min_samples` / `min_baseline_samples` to `10` (for `percent_change`, with `floor` defaulting to
-`0`).
+`1h`, `window` to `1m` (for `metric_threshold`, `log_rate`, `percent_change`, and
+`seasonal_baseline`), `min_samples` / `min_baseline_samples` to `10` (for `percent_change` and
+`seasonal_baseline`, with `floor` defaulting to `0`), and `baseline_agg` to `median` (for
+`seasonal_baseline`, with `min_periods` defaulting to `periods`).
 
 | Rule type | Required fields | Optional filters / knobs |
 | --- | --- | --- |
@@ -580,6 +606,7 @@ strictly. When omitted on a rule, Observe defaults `severity` to `warning`, `rep
 | `new_issue` | `id` | `project`, `service`, `repeat_interval`, `notify`, `mention_role_id` |
 | `absence` | `id`, `metric` | `project`, `where`, `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
 | `percent_change` | `id`, `baseline` (`previous` \| `lag`), `op` (`>`, `>=`, `<`, `<=`, `==`), `change_percent`, plus either `metric` + `agg` or log selectors (`levels`, `service`, `server_id`, `q`) | `project`, `window`, `lag` (required when `baseline: lag`), `where`, `group_by`, `min_samples` (default `10`), `min_baseline_samples` (default `10`), `floor` (default `0`), `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
+| `seasonal_baseline` | `id`, `metric`, `agg`, `period`, `periods` (`1..12`), plus exactly one of `band_percent` or `band_absolute` | `project`, `window` (default `1m`), `where`, `group_by`, `baseline_agg` (`median` \| `avg`, default `median`), `min_periods` (default `periods`), `min_samples` (default `10`), `min_baseline_samples` (default `10`), `floor` (default `0`), `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
 
 #### Relative alerting with `percent_change`
 
@@ -622,6 +649,51 @@ Sparse-series guards are first-class parts of the contract so low-volume noise c
   relative error per window, compounding to roughly ~2% across two windows). For `pNN`
   aggregations, use `change_percent >= 10` so sketch approximation error cannot trigger false
   positives.
+
+#### Seasonal alerting with `seasonal_baseline`
+
+`seasonal_baseline` compares the current window (`[now-window, now)`) against a baseline built
+from the same window shifted back across the last `periods` intervals (`[now-k*period-window,
+now-k*period)` for `k = 1..periods`, using strict half-open bucket bounds so current and prior
+windows always cover identical bucket counts and never double-count boundary buckets). Both current
+and historical reads route through Observe's coarse metric rollup tiers (`1h` / `1d`) when
+available.
+
+- **Metrics-only (no log form):** unlike `percent_change`, `seasonal_baseline` accepts metric
+  rules only (`metric` and `agg` are required, and log selectors `levels`, `service`, `server_id`,
+  and `q` are rejected). Coarse rollup tiers are metric rollups only — logs have no coarse tier,
+  so multi-week seasonal baselines over logs would be structurally impossible beyond hot daily
+  retention.
+- **Baseline combination and two-sided tolerance band:** usable prior periods are combined with
+  `baseline_agg: median` (default, robust to a single anomalous prior period) or `baseline_agg: avg`.
+  Specify exactly one positive finite tolerance band (do not set `op`):
+  - **`band_percent`**: computes `((current - baseline) / |baseline|) * 100` and fires when
+    `|deviation| > band_percent`. When `|baseline| < 1e-12` (including `baseline == 0`), percent
+    deviation is undefined and the rule reports not-breaching.
+  - **`band_absolute`**: computes `current - baseline` and fires when `|deviation| > band_absolute`.
+- **On-the-fly evaluation and `periods` cap (`1..12`):** baselines are computed on the fly per
+  evaluation tick (`1 + periods` narrow reads) rather than materialized in `meta.db`. `periods` is
+  capped at **`12`** (`MaxSeasonalPeriods`) to keep evaluation cost bounded without adding
+  migrations, backfill jobs, archive interactions, or a second source of truth. Monitor actual
+  evaluation cost with `observe.alerts.evaluation_duration_ms{rule_type="seasonal_baseline"}`.
+- **History shortfall, guards, and resolution tiling:**
+  - `period` must be at least `window` so historical windows cannot overlap.
+  - Each prior period must have at least `min_baseline_samples` (default `10`; `0` opts out) to
+    count toward the baseline and `min_periods` (default `periods`).
+  - If a baseline read lands on history retained only at a coarser resolution that cannot tile
+    `window` (for example, `window: 15m` against a day retained only at `1h`), storage returns
+    `ErrResolutionUnavailable`; Observe excludes that period, counts it as absent for `min_periods`,
+    and logs a warning without silently coarsening or failing the evaluation.
+  - If fewer than `min_periods` prior periods are usable, the rule reports not-breaching with an
+    explicit history-shortfall summary and logs a per-rule warning naming the usable period count.
+  - `min_samples` (default `10`) and `floor` (default `0`, suppressing when `current <= floor`)
+    work identically to `percent_change`.
+  - If `period * periods + window` exceeds the store's effective metric retention (longest horizon
+    across hot daily partitions and enabled coarse rollup tiers), Observe accepts the submission and
+    logs a per-rule warning (and increments warning self-telemetry) rather than rejecting it.
+- **DST caveat:** `period` is a fixed duration subtracted from `now` (for example `168h`), not a
+  civil-calendar or timezone-aware offset. Across a daylight-saving transition, a `168h` period
+  shifts by one local hour; holiday and business-hours calendars are out of scope.
 
 ### 3. Alerting on span-derived metrics
 
@@ -748,7 +820,7 @@ observe alerts validate --file server/configs/alerts.example.yaml
 ```
 
 ```text
-Valid rule set "game-server" (13 rules) in server/configs/alerts.example.yaml
+Valid rule set "game-server" (14 rules) in server/configs/alerts.example.yaml
 ```
 
 #### Example: initial `--dry-run`
@@ -767,6 +839,7 @@ created  high-error-rate
 created  http-route-error-rate
 created  http-route-latency-p95
 created  http-route-latency-regression
+created  http-route-traffic-seasonal
 created  new-unhandled-exception
 created  observe-alert-notifier-failed
 created  observe-archive-sync-failed
