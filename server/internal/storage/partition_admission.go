@@ -63,13 +63,14 @@ const (
 	// violated storage partition admission control.
 	PartitionAdmissionReasonEnvelopeRejected = "envelope_rejected"
 
-	admissionItemKindMetric      = "metric"
-	admissionItemKindLog         = "log"
-	admissionItemKindEvent       = "event"
-	admissionItemKindAttachment  = "attachment"
-	admissionItemKindFeedback    = "feedback"
-	admissionItemKindTransaction = "transaction"
-	admissionItemKindSession     = "session"
+	admissionItemKindMetric       = "metric"
+	admissionItemKindLog          = "log"
+	admissionItemKindEvent        = "event"
+	admissionItemKindAttachment   = "attachment"
+	admissionItemKindFeedback     = "feedback"
+	admissionItemKindTransaction  = "transaction"
+	admissionItemKindSession      = "session"
+	admissionItemKindClientReport = "client_report"
 )
 
 // PartitionAdmissionReasons is the closed vocabulary of reason attribute values
@@ -94,6 +95,7 @@ var PartitionAdmissionItemKinds = []string{
 	admissionItemKindFeedback,
 	admissionItemKindTransaction,
 	admissionItemKindSession,
+	admissionItemKindClientReport,
 }
 
 var errMetaReadDBUnavailable = errors.New("meta reader db is unavailable")
@@ -358,6 +360,14 @@ func (s *Store) normalizeEnvelopeForAdmission(env *model.DecodedEnvelope, defaul
 			env.Sessions[index].Timestamp = defaultTS
 		}
 	}
+
+	for index := range env.ClientReports {
+		if env.ClientReports[index].ProjectID == "" {
+			env.ClientReports[index].ProjectID = env.ProjectID
+		} else {
+			env.ClientReports[index].ProjectID = s.resolveProjectID(env.ClientReports[index].ProjectID)
+		}
+	}
 }
 
 // admitEnvelope evaluates every timestamped item in env against the single
@@ -444,6 +454,14 @@ func (s *Store) admitEnvelope(ctx context.Context, env *model.DecodedEnvelope, n
 	}
 	for index := range env.Sessions {
 		tally(env.Sessions[index].ProjectID, env.Sessions[index].Timestamp, admissionItemKindSession)
+	}
+	for index := range env.ClientReports {
+		key := itemCountKey{
+			projectID: s.normalizeAdmissionProjectID(env.ClientReports[index].ProjectID),
+			reason:    PartitionAdmissionReasonEnvelopeRejected,
+			kind:      admissionItemKindClientReport,
+		}
+		itemCounts[key]++
 	}
 
 	s.recordStorageEnvelopeRejected(s.normalizeAdmissionProjectID(env.ProjectID), firstViolation)

@@ -27,6 +27,7 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/server"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 type deliveryProbeConfig struct {
@@ -175,12 +176,14 @@ func TestGoSDKLogPaginationAcrossMidnightEndToEnd(t *testing.T) {
 		queryToken  = "sdk-midnight-query-token"
 	)
 
-	srv, store := startLiveLogServer(t, projectID, projectSlug, projectKey, queryToken, nil)
-	ctx := context.Background()
-
 	day2Midnight := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
 	day1End := day2Midnight.Add(-time.Nanosecond) // 2026-12-08T23:59:59.999999999Z
 	day1Earlier := time.Date(2026, 12, 8, 23, 59, 0, 0, time.UTC)
+
+	srv, store := startLiveLogServer(t, projectID, projectSlug, projectKey, queryToken, nil, storage.WithClock(func() time.Time {
+		return day2Midnight.Add(time.Hour)
+	}))
+	ctx := context.Background()
 
 	seedLogs := []model.LogRecord{
 		{

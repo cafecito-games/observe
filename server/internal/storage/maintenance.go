@@ -50,8 +50,6 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 	if err != nil {
 		return err
 	}
-	// Process oldest days first.
-	slices.Reverse(days)
 
 	today := now.Format(dayLayout)
 	cutoff := s.retentionCutoff(now)
@@ -64,13 +62,28 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		return fmt.Errorf("load pruned partition days: %w", err)
 	}
 
+	// Include any tombstoned day that still has residual files on disk (for
+	// example an attachment directory left behind after an interrupted unlink),
+	// then process oldest days first.
+	daySet := make(map[string]struct{}, len(days))
+	for _, day := range days {
+		daySet[day] = struct{}{}
+	}
+	for day := range prunedDays {
+		if _, exists := daySet[day]; exists {
+			continue
+		}
+		if s.hasResidualPartitionDayFiles(day) {
+			days = append(days, day)
+			daySet[day] = struct{}{}
+		}
+	}
+	slices.Sort(days)
+
 	var errs []error
 	for _, day := range days {
 		if ctx.Err() != nil {
 			return ctx.Err()
-		}
-		if day >= today {
-			continue
 		}
 		if prunedDays[day] {
 			if pruneErr := s.pruneDayAt(ctx, day, now); pruneErr != nil {
@@ -78,6 +91,9 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 			} else {
 				s.recordRetentionPruned("partition", 1)
 			}
+			continue
+		}
+		if day >= today {
 			continue
 		}
 
@@ -224,7 +240,37 @@ func (s *Store) pruneForDiskPressureLocked(
 	pruned := 0
 	var errs []error
 
-	if len(days) > minDiskPressureRetainedDays {
+	// First reclaim any residual files (e.g., orphaned attachment directories or
+	// WAL sidecars) left behind by an interrupted prune whose .db file was
+	// already removed; these days are already durably closed and do not count
+	// against the live minimum retained-day floor.
+	var orphanPrunedDays []string
+	for day := range prunedDays {
+		if !slices.Contains(days, day) && s.hasResidualPartitionDayFiles(day) {
+			orphanPrunedDays = append(orphanPrunedDays, day)
+		}
+	}
+	slices.Sort(orphanPrunedDays)
+	for _, day := range orphanPrunedDays {
+		if ctx.Err() != nil {
+			return pruned, usedBytes, ctx.Err()
+		}
+		if pruneErr := s.pruneDayAt(ctx, day, now); pruneErr != nil {
+			errs = append(errs, fmt.Errorf("retry prune cleanup for day %q under disk pressure: %w", day, pruneErr))
+			continue
+		}
+		s.recordRetentionPruned("partition", 1)
+		pruned++
+
+		updatedBytes, measureErr := s.DiskUsageBytes()
+		if measureErr != nil {
+			errs = append(errs, measureErr)
+			break
+		}
+		usedBytes = updatedBytes
+	}
+
+	if usedBytes >= targetBytes && len(days) > minDiskPressureRetainedDays {
 		for _, day := range days {
 			if ctx.Err() != nil {
 				return pruned, usedBytes, ctx.Err()
@@ -1104,14 +1150,32 @@ func (s *Store) pruneDayAt(ctx context.Context, day string, now time.Time) error
 }
 
 func (s *Store) unlinkPartitionDayFiles(day string) error {
+	// Remove attachments and SQLite sidecars before unlinking the main .db file
+	// so an interrupted cleanup leaves the day discoverable by listPartitionDays
+	// as well as by pruned_partition_days residual scanning.
+	if err := os.RemoveAll(s.attachmentsDirForDay(day)); err != nil {
+		return err
+	}
 	dbPath := s.partitionPath(day)
-	for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+	for _, path := range []string{dbPath + "-wal", dbPath + "-shm", dbPath} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	if err := os.RemoveAll(s.attachmentsDirForDay(day)); err != nil {
-		return err
-	}
 	return nil
+}
+
+func (s *Store) hasResidualPartitionDayFiles(day string) bool {
+	dbPath := s.partitionPath(day)
+	for _, path := range []string{
+		s.attachmentsDirForDay(day),
+		dbPath,
+		dbPath + "-wal",
+		dbPath + "-shm",
+	} {
+		if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }

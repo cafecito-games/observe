@@ -498,6 +498,7 @@ func TestGetTraceWithOptionsArchiveWindowScoping(t *testing.T) {
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
+	day := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	liveStore, err := Open(
 		config.StorageConfig{
 			DataDir:       dataDir,
@@ -506,11 +507,11 @@ func TestGetTraceWithOptionsArchiveWindowScoping(t *testing.T) {
 		[]config.ProjectConfig{
 			{ID: "1", Slug: "app"},
 		},
+		fixedClock(day.Add(8*time.Hour)),
 	)
 	require.NoError(t, err)
 
 	const traceID = "12121212121212121212121212121212"
-	day := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	require.NoError(t, liveStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		Transactions: []model.TransactionRecord{

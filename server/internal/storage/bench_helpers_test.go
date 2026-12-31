@@ -191,7 +191,9 @@ func openBenchStore(tb testing.TB, retentionDays int, compactOnSeal bool, flushI
 		FlushInterval:       flushInterval,
 		CompactOnSeal:       compactOnSeal,
 	}
-	store, err := Open(cfg, testProjects())
+	store, err := Open(cfg, testProjects(), WithClock(func() time.Time {
+		return benchReferenceTime.Truncate(24 * time.Hour).Add(23*time.Hour + 59*time.Minute)
+	}))
 	if err != nil {
 		tb.Fatalf("open bench store: %v", err)
 	}

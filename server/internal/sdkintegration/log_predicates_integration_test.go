@@ -339,6 +339,7 @@ func startLiveLogServer(
 	t *testing.T,
 	projectID, projectSlug, projectKey, queryToken string,
 	customize func(*config.Config),
+	storeOpts ...storage.Option,
 ) (*server.Server, *storage.Store) {
 	t.Helper()
 
@@ -367,7 +368,7 @@ func startLiveLogServer(
 		customize(cfg)
 	}
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storeOpts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 

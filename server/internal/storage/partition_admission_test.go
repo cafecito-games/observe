@@ -683,13 +683,14 @@ func TestPartitionAdmission_WholeEnvelopeRejectionZeroEffectsAndReplayInvariance
 
 	// Valid items sacrificed counted under distinct envelope_rejected reason.
 	expectedSacrificed := map[string]float64{
-		admissionItemKindMetric:      1 * replays,
-		admissionItemKindLog:         2 * replays,
-		admissionItemKindEvent:       1 * replays,
-		admissionItemKindAttachment:  1 * replays,
-		admissionItemKindFeedback:    1 * replays,
-		admissionItemKindTransaction: 1 * replays,
-		admissionItemKindSession:     1 * replays,
+		admissionItemKindMetric:       1 * replays,
+		admissionItemKindLog:          2 * replays,
+		admissionItemKindEvent:        1 * replays,
+		admissionItemKindAttachment:   1 * replays,
+		admissionItemKindFeedback:     1 * replays,
+		admissionItemKindTransaction:  1 * replays,
+		admissionItemKindSession:      1 * replays,
+		admissionItemKindClientReport: 1 * replays,
 	}
 	for kind, want := range expectedSacrificed {
 		got, found := findLabeledSampleValue(itemSamples, map[string]string{
@@ -777,7 +778,8 @@ func TestPartitionAdmission_PruneTombstoneFailureAbortsUnlinkAndInterruptedUnlin
 		ingestDayData(t, store, today, 16<<10)
 
 		// Make yesterday's attachment directory unremovable so unlink fails AFTER
-		// the durable tombstone is persisted (and after day.db itself may be unlinked).
+		// the durable tombstone is persisted. Because attachments are removed
+		// before day.db, yesterday.db remains discoverable on disk while blocked.
 		attDayDir := store.attachmentsDirForDay(yesterdayKey)
 		entries, err := os.ReadDir(attDayDir)
 		require.NoError(t, err)
@@ -790,8 +792,17 @@ func TestPartitionAdmission_PruneTombstoneFailureAbortsUnlinkAndInterruptedUnlin
 			_ = os.Chmod(attSubDir, 0o700)
 		})
 
+		usageBeforeRetry, err := store.ProjectRetainedBytes("1")
+		require.NoError(t, err)
+		require.Positive(t, usageBeforeRetry)
+
 		_, _, err = store.PruneForDiskPressure(ctx, today, nil, 1)
 		require.Error(t, err, "blocked attachment directory must cause unlink error")
+
+		// Because attachments unlink before day.db, yesterday.db is preserved
+		// until attachment removal succeeds.
+		_, dbStillExistsErr := os.Stat(store.partitionPath(yesterdayKey))
+		require.NoError(t, dbStillExistsErr, "day.db must remain until attachment removal succeeds")
 
 		// Tombstone is already durable, so yesterday stays closed and rejects writes.
 		prunedDays, err := store.loadPrunedPartitionDaysStrict(ctx)
@@ -810,8 +821,6 @@ func TestPartitionAdmission_PruneTombstoneFailureAbortsUnlinkAndInterruptedUnlin
 		}))
 		require.NoError(t, store.Flush(ctx))
 
-		_, partErr := os.Stat(store.partitionPath(yesterdayKey))
-		assert.True(t, os.IsNotExist(partErr), "partition must not be recreated while tombstoned")
 		envCount, ok := findLabeledSampleValue(store.StorageEnvelopesRejectedSamples(), map[string]string{
 			"project_id": "1",
 			"reason":     PartitionAdmissionReasonDayPruned,
@@ -819,13 +828,84 @@ func TestPartitionAdmission_PruneTombstoneFailureAbortsUnlinkAndInterruptedUnlin
 		require.True(t, ok)
 		assert.InDelta(t, 1.0, envCount, 1e-9)
 
-		// Restore permissions and retry cleanup via pruneDayAt (idempotent tombstone).
+		// Restore permissions and exercise retry discovery through RunMaintenance.
 		require.NoError(t, os.Chmod(attDayDir, 0o700))
 		require.NoError(t, os.Chmod(attSubDir, 0o700))
-		require.NoError(t, store.pruneDayAt(ctx, yesterdayKey, today))
+		require.NoError(t, store.RunMaintenance(ctx, today, nil))
 
+		_, dbAfterErr := os.Stat(store.partitionPath(yesterdayKey))
+		assert.True(t, os.IsNotExist(dbAfterErr), "RunMaintenance retry must remove yesterday.db")
 		_, attErr := os.Stat(attDayDir)
-		assert.True(t, os.IsNotExist(attErr), "retry cleanup must remove remaining attachment directory")
+		assert.True(t, os.IsNotExist(attErr), "RunMaintenance retry must remove remaining attachment directory")
+
+		usageAfterRetry, err := store.ProjectRetainedBytes("1")
+		require.NoError(t, err)
+		assert.Less(t, usageAfterRetry, usageBeforeRetry, "RunMaintenance retry must drop pruned day's retained usage")
+	})
+
+	t.Run("interrupted unlink after db removal still discovered by RunMaintenance and PruneForDiskPressure", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("chmod 0500 does not block unlink as root")
+		}
+
+		for _, retryVia := range []string{"RunMaintenance", "PruneForDiskPressure"} {
+			t.Run(retryVia, func(t *testing.T) {
+				t.Parallel()
+				store := openTestStore(t, func(cfg *config.StorageConfig) {
+					cfg.RetentionDays = 30
+					cfg.FlushInterval = 20 * time.Millisecond
+				})
+				store.nowFunc = func() time.Time { return today }
+
+				ingestDayData(t, store, yesterday, 16<<10)
+				ingestDayData(t, store, today, 16<<10)
+
+				attDayDir := store.attachmentsDirForDay(yesterdayKey)
+				entries, err := os.ReadDir(attDayDir)
+				require.NoError(t, err)
+				require.NotEmpty(t, entries)
+				attSubDir := filepath.Join(attDayDir, entries[0].Name())
+				require.NoError(t, os.Chmod(attSubDir, 0o500))
+				require.NoError(t, os.Chmod(attDayDir, 0o500))
+				t.Cleanup(func() {
+					_ = os.Chmod(attDayDir, 0o700)
+					_ = os.Chmod(attSubDir, 0o700)
+				})
+
+				usageBefore, err := store.ProjectRetainedBytes("1")
+				require.NoError(t, err)
+
+				_, _, err = store.PruneForDiskPressure(ctx, today, nil, 1)
+				require.Error(t, err)
+
+				// Simulate an interrupted unlink where day.db was already
+				// removed while tombstoned attachments remained on disk.
+				require.NoError(t, os.Remove(store.partitionPath(yesterdayKey)))
+				_, dbErr := os.Stat(store.partitionPath(yesterdayKey))
+				require.True(t, os.IsNotExist(dbErr))
+				_, attExistsErr := os.Stat(attDayDir)
+				require.NoError(t, attExistsErr)
+
+				require.NoError(t, os.Chmod(attDayDir, 0o700))
+				require.NoError(t, os.Chmod(attSubDir, 0o700))
+
+				if retryVia == "RunMaintenance" {
+					require.NoError(t, store.RunMaintenance(ctx, today, nil))
+				} else {
+					pruned, _, pruneErr := store.PruneForDiskPressure(ctx, today, nil, 1)
+					require.NoError(t, pruneErr)
+					assert.Equal(t, 1, pruned)
+				}
+
+				_, attAfterErr := os.Stat(attDayDir)
+				assert.True(t, os.IsNotExist(attAfterErr), "%s must discover and remove orphaned tombstoned attachments even without day.db", retryVia)
+
+				usageAfter, err := store.ProjectRetainedBytes("1")
+				require.NoError(t, err)
+				assert.Less(t, usageAfter, usageBefore, "%s retry must remove orphaned day's retained usage", retryVia)
+			})
+		}
 	})
 }
 

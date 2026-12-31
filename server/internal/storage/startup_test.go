@@ -87,15 +87,18 @@ func TestBackgroundProjectUsageRebuildStaysExactUnderConcurrentIngest(t *testing
 
 	dataDir := t.TempDir()
 	today := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
-	seed := openTestUsageStore(t, dataDir, 14, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
+	seed := openTestUsageStore(t, dataDir, 14, fixedClock(today))
 	seedUsageDays(t, seed, "1",
 		today.AddDate(0, 0, -2),
 		today.AddDate(0, 0, -1),
 		today,
 	)
+	seededBytes, err := seed.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	require.Positive(t, seededBytes, "seed partitions must populate retained bytes before rebuild")
 	require.NoError(t, seed.Close())
 
-	store := openTestUsageStoreWithoutWarmupWait(t, dataDir, 14)
+	store := openTestUsageStoreWithoutWarmupWait(t, dataDir, 14, fixedClock(today))
 	defer func() { _ = store.Close() }()
 
 	// Write into the current partition while the rebuild is scanning. A
@@ -125,6 +128,7 @@ func TestBackgroundProjectUsageRebuildStaysExactUnderConcurrentIngest(t *testing
 	reference, err := store.ProjectRetainedBytes("1")
 	require.NoError(t, err)
 
+	assert.Greater(t, reference, seededBytes, "concurrent ingest must add bytes beyond the seeded partitions")
 	assert.Equal(t, reference, afterWarmup,
 		"background rebuild racing concurrent ingest must match a barriered reconcile byte-for-byte")
 }
