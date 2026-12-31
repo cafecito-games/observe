@@ -739,3 +739,182 @@ func assertArchiveParityEqual(t *testing.T, want, got archiveParitySnapshot) {
 	assert.Equal(t, want.TraceBundle, got.TraceBundle, "GetTrace parity")
 	assert.Equal(t, want.Sessions, got.Sessions, "QuerySessions parity")
 }
+
+func TestSealedCoarseLiveVsRestoredArchiveQueryParity(t *testing.T) {
+	ctx := context.Background()
+
+	var (
+		mu      sync.Mutex
+		objects = make(map[string][]byte)
+	)
+	mockS3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPut:
+			objects[r.URL.Path] = body
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			data, ok := objects[r.URL.Path]
+			if !ok {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	}))
+	defer mockS3.Close()
+
+	s3Archiver, err := archive.NewS3Archiver(config.ArchiveConfig{
+		Enabled:   true,
+		Endpoint:  mockS3.URL,
+		Region:    "us-ord-1",
+		Bucket:    "observe-coarse-parity",
+		Prefix:    "prod",
+		AccessKey: "ak",
+		SecretKey: "sk",
+	})
+	require.NoError(t, err)
+
+	// Configure a short daily retention (7d) and long coarse retention so that
+	// once maintenance runs in January 2027, November 2026 daily partitions are
+	// pruned and live queries for November 2026 route strictly through the
+	// sealed coarse rollups.
+	liveStore := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 7
+		cfg.Archive.RequireBeforeDelete = true
+	})
+
+	day1 := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 11, 18, 14, 0, 0, 0, time.UTC)
+	seedDeterministicArchiveParityFixture(t, ctx, liveStore, day1)
+	seedDeterministicArchiveParityFixture(t, ctx, liveStore, day2)
+
+	// Run maintenance on 2027-01-05: seals & uploads daily partitions, prunes
+	// daily partitions, seals & uploads both 1h/2026-11 and 1d/2026 coarse
+	// rollups under rollups/1h/ and rollups/1d/.
+	maintNow := time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
+	liveStore.nowFunc = func() time.Time { return maintNow }
+	require.NoError(t, liveStore.RunMaintenance(ctx, maintNow, s3Archiver))
+
+	mu.Lock()
+	_, has1hObj := objects["/observe-coarse-parity/prod/rollups/1h/2026-11.db.zst"]
+	_, has1dObj := objects["/observe-coarse-parity/prod/rollups/1d/2026.db.zst"]
+	mu.Unlock()
+	require.True(t, has1hObj, "sealed 1h/2026-11 coarse rollup must be uploaded")
+	require.True(t, has1dObj, "sealed 1d/2026 coarse rollup must be uploaded")
+
+	fromMonth := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	toMonth := time.Date(2026, 11, 30, 23, 59, 59, 0, time.UTC)
+
+	live1hNames, err := liveStore.ListMetricNames(ctx, "1")
+	require.NoError(t, err)
+	live1hMetrics, err := liveStore.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "game.tick.duration_ms",
+		From:         fromMonth,
+		To:           toMonth,
+		Step:         time.Hour,
+		Aggregations: []string{"avg", "min", "max", "count", "p50", "p95", "p99"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, live1hMetrics.Resolution)
+	require.NotEmpty(t, live1hMetrics.Series)
+
+	live1hGrouped, err := liveStore.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "game.orders.total",
+		From:         fromMonth,
+		To:           toMonth,
+		Step:         time.Hour,
+		Aggregations: []string{"sum", "count"},
+		Where:        map[string]string{"service": "gameserver"},
+		GroupBy:      []string{"server_id", "region"},
+		Top:          5,
+	})
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, live1hGrouped.Resolution)
+
+	live1hDist, err := liveStore.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
+		Project: "1",
+		Name:    "game.tick.duration_ms",
+		From:    fromMonth,
+		To:      toMonth,
+		GroupBy: []string{"region"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, live1hDist.Resolution)
+
+	// Download uploaded coarse 1h .db.zst and .db from S3 and assert exact parity.
+	restoreDir := t.TempDir()
+	restored1hZst := filepath.Join(restoreDir, "rollups-1h-2026-11.db.zst")
+	restored1hDB := filepath.Join(restoreDir, "2026-11.db")
+	require.NoError(t, s3Archiver.DownloadRollup(ctx, "1h", "2026-11", restored1hZst))
+	require.NoError(t, s3Archiver.DownloadRollup(ctx, "1h", "2026-11", restored1hDB))
+
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "coarse_1h_zst", path: restored1hZst},
+		{name: "coarse_1h_db", path: restored1hDB},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archStore, openErr := OpenArchive(tc.path)
+			require.NoError(t, openErr)
+			defer func() { _ = archStore.Close() }()
+
+			res, isCoarse := archStore.ArchiveResolution()
+			require.True(t, isCoarse)
+			assert.Equal(t, "1h", res.Name)
+			assert.Equal(t, "2026-11", archStore.ArchiveDay())
+
+			gotNames, err := archStore.ListMetricNames(ctx, "1")
+			require.NoError(t, err)
+			assert.Equal(t, live1hNames, gotNames)
+
+			gotMetrics, err := archStore.QueryMetrics(ctx, model.MetricQuery{
+				Project:      "1",
+				Name:         "game.tick.duration_ms",
+				From:         fromMonth,
+				To:           toMonth,
+				Step:         time.Hour,
+				Aggregations: []string{"avg", "min", "max", "count", "p50", "p95", "p99"},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, live1hMetrics, gotMetrics)
+
+			gotGrouped, err := archStore.QueryMetrics(ctx, model.MetricQuery{
+				Project:      "1",
+				Name:         "game.orders.total",
+				From:         fromMonth,
+				To:           toMonth,
+				Step:         time.Hour,
+				Aggregations: []string{"sum", "count"},
+				Where:        map[string]string{"service": "gameserver"},
+				GroupBy:      []string{"server_id", "region"},
+				Top:          5,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, live1hGrouped, gotGrouped)
+
+			gotDist, err := archStore.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
+				Project: "1",
+				Name:    "game.tick.duration_ms",
+				From:    fromMonth,
+				To:      toMonth,
+				GroupBy: []string{"region"},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, live1hDist, gotDist)
+		})
+	}
+}

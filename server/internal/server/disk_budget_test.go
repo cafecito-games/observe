@@ -52,6 +52,15 @@ func (a *testDiskArchiver) UploadAttachments(_ context.Context, _, _ string) err
 	return nil
 }
 
+func (a *testDiskArchiver) UploadRollup(_ context.Context, _, _, _ string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fail {
+		return errors.New("upload unavailable")
+	}
+	return nil
+}
+
 func (a *testDiskArchiver) DownloadPartition(_ context.Context, _, _ string) error {
 	return nil
 }

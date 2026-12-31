@@ -230,6 +230,45 @@ func TestS3ArchiverUploadDownloadAndSigV4(t *testing.T) {
 
 	// Missing remote day returns an error.
 	require.Error(t, archiver.DownloadPartition(ctx, "2020-01-01", filepath.Join(dir, "missing.db")))
+
+	// Upload and download coarse rollup partitions under rollups/<tier>/<period>.db.zst.
+	rollup1hDB := filepath.Join(dir, "2026-12.db")
+	rollup1hContent := bytes.Repeat([]byte("SQLite format 3\x00observe-rollup-1h"), 400)
+	require.NoError(t, os.WriteFile(rollup1hDB, rollup1hContent, 0o600))
+	require.NoError(t, archiver.UploadRollup(ctx, "1h", "2026-12", rollup1hDB))
+
+	rollup1dDB := filepath.Join(dir, "2026.db")
+	rollup1dContent := bytes.Repeat([]byte("SQLite format 3\x00observe-rollup-1d"), 400)
+	require.NoError(t, os.WriteFile(rollup1dDB, rollup1dContent, 0o600))
+	require.NoError(t, archiver.UploadRollup(ctx, "1d", "2026", rollup1dDB))
+
+	mu.Lock()
+	_, hasRollup1h := objects["/observe-archive/prod/rollups/1h/2026-12.db.zst"]
+	_, hasRollup1d := objects["/observe-archive/prod/rollups/1d/2026.db.zst"]
+	mu.Unlock()
+	assert.True(t, hasRollup1h, "1h coarse rollup must upload under rollups/1h/ prefix")
+	assert.True(t, hasRollup1d, "1d coarse rollup must upload under rollups/1d/ prefix")
+
+	restoredRollupDB := filepath.Join(dir, "downloaded", "rollups-1h-2026-12.db")
+	require.NoError(t, archiver.DownloadRollup(ctx, "1h", "2026-12", restoredRollupDB))
+	gotRollupRaw, err := os.ReadFile(restoredRollupDB)
+	require.NoError(t, err)
+	assert.Equal(t, rollup1hContent, gotRollupRaw)
+
+	restoredRollupZst := filepath.Join(dir, "downloaded", "rollups-1d-2026.db.zst")
+	require.NoError(t, archiver.DownloadRollup(ctx, "1d", "2026", restoredRollupZst))
+	decompressedRollup := filepath.Join(dir, "downloaded", "rollups-1d-2026-unpacked.db")
+	require.NoError(t, DecompressFile(restoredRollupZst, decompressedRollup))
+	gotRollup1d, err := os.ReadFile(decompressedRollup)
+	require.NoError(t, err)
+	assert.Equal(t, rollup1dContent, gotRollup1d)
+
+	// Invalid rollup key segments are rejected fail-closed.
+	require.Error(t, archiver.UploadRollup(ctx, "", "2026-12", rollup1hDB))
+	require.Error(t, archiver.UploadRollup(ctx, "../1h", "2026-12", rollup1hDB))
+	require.Error(t, archiver.UploadRollup(ctx, "1h", "../2026-12", rollup1hDB))
+	require.Error(t, archiver.UploadRollup(ctx, "1h", "2026/12", rollup1hDB))
+	require.Error(t, archiver.DownloadRollup(ctx, "1h", "", filepath.Join(dir, "bad.db")))
 }
 
 func TestS3ArchiverURLStylesAndValidation(t *testing.T) {

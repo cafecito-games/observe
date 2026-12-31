@@ -23,6 +23,11 @@ const (
 	secondsPerUTCHour int64 = 3600
 	secondsPerUTCDay  int64 = 86400
 
+	// rollupSourceResolution10s records the provenance of coarse rollup rows
+	// built directly from a daily partition's metric_buckets_10s table when
+	// metric_buckets_1m is empty or absent.
+	rollupSourceResolution10s = "10s"
+
 	// rollupSourceResolution1m records the provenance of coarse rollup rows
 	// built from a sealed daily partition's metric_buckets_1m table.
 	rollupSourceResolution1m = "1m"
@@ -318,6 +323,166 @@ type coarseRollupBuildResult struct {
 	writeOps          int64
 	sketchDecodeFails int64
 	projectUsageDelta map[string]int64
+	missingSeriesIDs  []int64
+	partialBuckets    []BackfillPartialBucket
+}
+
+type coarseRollupSourceKind string
+
+const (
+	coarseRollupSource1m  coarseRollupSourceKind = rollupSourceResolution1m
+	coarseRollupSource10s coarseRollupSourceKind = rollupSourceResolution10s
+)
+
+var errRollupSourceRowOutOfDay = errors.New("source bucket timestamp outside requested UTC day")
+
+// streamSourceBucketsIntoCoarseAccumulator streams day's bucket rows from
+// sourceDB into acc and emits completed coarse buckets via emitBucket. Every
+// streamed row's bucket_ts is validated to fall within [dayStart, dayEnd) so a
+// misnamed or misplaced partition can never overwrite another day's coarse
+// buckets. When sourceKind is coarseRollupSource10s, 10-second rows are staged
+// through a 1-minute accumulator before entering acc so 10s->1h and 10s->1d
+// produce buckets byte-identical to the 10s->1m->coarse seal pipeline.
+func streamSourceBucketsIntoCoarseAccumulator(
+	ctx context.Context,
+	sourceDB *sql.DB,
+	day string,
+	dayStart, dayEnd time.Time,
+	sourceKind coarseRollupSourceKind,
+	acc *coarseBucketAccumulator,
+	emitBucket func(seriesID, coarseTS int64, agg *coarseBucketAgg) error,
+) (int64, error) {
+	dayStartSec := dayStart.UTC().Unix()
+	dayEndSec := dayEnd.UTC().Unix()
+
+	validateRowDayBounds := func(row metricBucketRow) error {
+		if row.bucketTS < dayStartSec || row.bucketTS >= dayEndSec {
+			return fmt.Errorf(
+				"%w: day %s (%s..%s) received %s row for series_id=%d at %s (bucket_ts=%d)",
+				errRollupSourceRowOutOfDay,
+				day,
+				dayStart.UTC().Format(time.RFC3339),
+				dayEnd.UTC().Format(time.RFC3339),
+				sourceKind,
+				row.seriesID,
+				time.Unix(row.bucketTS, 0).UTC().Format(time.RFC3339),
+				row.bucketTS,
+			)
+		}
+		return nil
+	}
+
+	if sourceKind == coarseRollupSource10s {
+		rows, err := sourceDB.QueryContext(ctx, partitiondb.RollupBuckets)
+		if err != nil {
+			return 0, fmt.Errorf("read metric_buckets_10s for %s: %w", day, err)
+		}
+		defer func() { _ = rows.Close() }()
+
+		acc1m := newCoarseBucketAccumulator(oneMinuteSeconds)
+		emitMinute := func(seriesID, minuteTS int64, agg *coarseBucketAgg) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var blob []byte
+			if agg.sketch != nil && agg.sketch.Count() > 0 {
+				encoded, marshalErr := agg.sketch.MarshalBinary()
+				if marshalErr != nil {
+					return fmt.Errorf("marshal staged 1m sketch for series %d bucket %d: %w", seriesID, minuteTS, marshalErr)
+				}
+				blob = encoded
+			}
+			return acc.addRow(metricBucketRow{
+				seriesID:   seriesID,
+				bucketTS:   minuteTS,
+				count:      agg.count,
+				sum:        agg.sum,
+				min:        agg.min,
+				max:        agg.max,
+				last:       agg.last,
+				sketchBlob: blob,
+			}, emitBucket)
+		}
+
+		for rows.Next() {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			var row metricBucketRow
+			if scanErr := rows.Scan(
+				&row.seriesID,
+				&row.bucketTS,
+				&row.count,
+				&row.sum,
+				&row.min,
+				&row.max,
+				&row.last,
+				&row.sketchBlob,
+			); scanErr != nil {
+				return 0, fmt.Errorf("scan metric_buckets_10s for %s: %w", day, scanErr)
+			}
+			if boundErr := validateRowDayBounds(row); boundErr != nil {
+				return 0, boundErr
+			}
+			if foldErr := acc1m.addRow(row, emitMinute); foldErr != nil {
+				return 0, foldErr
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return 0, fmt.Errorf("iterate metric_buckets_10s for %s: %w", day, err)
+		}
+		if err := rows.Close(); err != nil {
+			return 0, fmt.Errorf("close metric_buckets_10s rows for %s: %w", day, err)
+		}
+		if err := acc1m.flush(emitMinute); err != nil {
+			return 0, err
+		}
+		if err := acc.flush(emitBucket); err != nil {
+			return 0, err
+		}
+		return acc1m.sketchDecodeFails + acc.sketchDecodeFails, nil
+	}
+
+	rows, err := sourceDB.QueryContext(ctx, partitiondb.ReadMinuteBucketsForDay)
+	if err != nil {
+		return 0, fmt.Errorf("read metric_buckets_1m for %s: %w", day, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		var row metricBucketRow
+		if scanErr := rows.Scan(
+			&row.seriesID,
+			&row.bucketTS,
+			&row.count,
+			&row.sum,
+			&row.min,
+			&row.max,
+			&row.last,
+			&row.sketchBlob,
+		); scanErr != nil {
+			return 0, fmt.Errorf("scan metric_buckets_1m for %s: %w", day, scanErr)
+		}
+		if boundErr := validateRowDayBounds(row); boundErr != nil {
+			return 0, boundErr
+		}
+		if foldErr := acc.addRow(row, emitBucket); foldErr != nil {
+			return 0, foldErr
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate metric_buckets_1m for %s: %w", day, err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("close metric_buckets_1m rows for %s: %w", day, err)
+	}
+	if err := acc.flush(emitBucket); err != nil {
+		return 0, err
+	}
+	return acc.sketchDecodeFails, nil
 }
 
 type seriesSnapshotDetails struct {
@@ -375,7 +540,42 @@ func rollupMinutesToCoarseTierWithDetails(
 	day string,
 	builtAt time.Time,
 ) (coarseRollupBuildResult, error) {
-	if _, err := validateCoarseRollupInputs(resolution, day); err != nil {
+	return buildCoarseRollupFromSource(
+		ctx,
+		sourceDB,
+		destination,
+		metaReadDB,
+		resolution,
+		day,
+		coarseRollupSource1m,
+		builtAt,
+		coarsePartialCheckConfig{},
+	)
+}
+
+type coarsePartialCheckConfig struct {
+	enforce      bool
+	allowPartial bool
+	now          time.Time
+	periodKey    string
+	dayAvailable func(day string) bool
+}
+
+var errPartialCoarseBucketRefused = errors.New("partial coarse bucket requires --allow-partial")
+
+func buildCoarseRollupFromSource(
+	ctx context.Context,
+	sourceDB *sql.DB,
+	destination *sql.DB,
+	metaReadDB *sql.DB,
+	resolution config.MetricResolution,
+	day string,
+	sourceKind coarseRollupSourceKind,
+	builtAt time.Time,
+	partialCfg coarsePartialCheckConfig,
+) (coarseRollupBuildResult, error) {
+	dayStart, err := validateCoarseRollupInputs(resolution, day)
+	if err != nil {
 		return coarseRollupBuildResult{}, err
 	}
 	if sourceDB == nil {
@@ -391,6 +591,9 @@ func rollupMinutesToCoarseTierWithDetails(
 		builtAt = time.Now().UTC()
 	} else {
 		builtAt = builtAt.UTC()
+	}
+	if sourceKind == "" {
+		sourceKind = coarseRollupSource1m
 	}
 
 	tx, err := destination.BeginTx(ctx, nil)
@@ -408,12 +611,6 @@ func rollupMinutesToCoarseTierWithDetails(
 		return coarseRollupBuildResult{skipped: true}, nil
 	}
 
-	rows, err := sourceDB.QueryContext(ctx, partitiondb.ReadMinuteBucketsForDay)
-	if err != nil {
-		return coarseRollupBuildResult{}, fmt.Errorf("read metric_buckets_1m for %s: %w", day, err)
-	}
-	defer func() { _ = rows.Close() }()
-
 	writeBucketStmt, err := tx.PrepareContext(ctx, rollupdb.WriteCoarseBucket)
 	if err != nil {
 		return coarseRollupBuildResult{}, fmt.Errorf("prepare coarse bucket insert for %s/%s: %w", resolution.Name, day, err)
@@ -424,11 +621,20 @@ func rollupMinutesToCoarseTierWithDetails(
 		result      coarseRollupBuildResult
 		seriesBytes = make(map[int64]int64)
 		acc         = newCoarseBucketAccumulator(resolution.Seconds)
+		partialByTS = make(map[int64]string)
+		dayEnd      = dayStart.AddDate(0, 0, 1)
 	)
 
 	emitBucket := func(seriesID, coarseTS int64, agg *coarseBucketAgg) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if partialCfg.enforce {
+			if _, seen := partialByTS[coarseTS]; !seen {
+				if isPartial, reason := checkCoarseBucketPartial(resolution, partialCfg.now, coarseTS, partialCfg.dayAvailable); isPartial {
+					partialByTS[coarseTS] = reason
+				}
+			}
 		}
 		var (
 			blob        any
@@ -455,37 +661,24 @@ func rollupMinutesToCoarseTierWithDetails(
 		return nil
 	}
 
-	for rows.Next() {
-		if err := ctx.Err(); err != nil {
-			return coarseRollupBuildResult{}, err
-		}
-		var row metricBucketRow
-		if scanErr := rows.Scan(
-			&row.seriesID,
-			&row.bucketTS,
-			&row.count,
-			&row.sum,
-			&row.min,
-			&row.max,
-			&row.last,
-			&row.sketchBlob,
-		); scanErr != nil {
-			return coarseRollupBuildResult{}, fmt.Errorf("scan metric_buckets_1m for %s: %w", day, scanErr)
-		}
-		if foldErr := acc.addRow(row, emitBucket); foldErr != nil {
-			return coarseRollupBuildResult{}, foldErr
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return coarseRollupBuildResult{}, fmt.Errorf("iterate metric_buckets_1m for %s: %w", day, err)
-	}
-	if err := rows.Close(); err != nil {
-		return coarseRollupBuildResult{}, fmt.Errorf("close metric_buckets_1m rows for %s: %w", day, err)
-	}
-	if err := acc.flush(emitBucket); err != nil {
+	decodeFails, err := streamSourceBucketsIntoCoarseAccumulator(ctx, sourceDB, day, dayStart, dayEnd, sourceKind, acc, emitBucket)
+	if err != nil {
 		return coarseRollupBuildResult{}, err
 	}
-	result.sketchDecodeFails = acc.sketchDecodeFails
+	result.sketchDecodeFails = decodeFails
+
+	if partialCfg.enforce {
+		result.partialBuckets = finalizePartialBuckets(resolution, partialCfg.periodKey, day, dayStart, dayEnd, partialCfg.now, partialByTS)
+		if len(result.partialBuckets) > 0 && !partialCfg.allowPartial {
+			return result, fmt.Errorf(
+				"%w: %s/%s has %d partial bucket(s) (%s)",
+				errPartialCoarseBucketRefused,
+				resolution.Name, day,
+				len(result.partialBuckets),
+				formatPartialBucketList(result.partialBuckets),
+			)
+		}
+	}
 
 	if len(seriesBytes) > 0 {
 		seriesIDs := make([]int64, 0, len(seriesBytes))
@@ -535,72 +728,28 @@ func rollupMinutesToCoarseTierWithDetails(
 			}
 		}()
 
-		lookupSeries := func(seriesID int64) (seriesSnapshotDetails, bool, error) {
-			if metaStmt != nil {
-				var d seriesSnapshotDetails
-				scanErr := metaStmt.QueryRowContext(ctx, seriesID).Scan(
-					&d.projectID, &d.name, &d.metricType, &d.unit, &d.service, &d.serverID,
-					&d.environment, &d.release, &d.attrsCanonical, &d.attrsHash, &d.firstSeenTs, &d.lastSeenTs,
-				)
-				if scanErr == nil {
-					return d, true, nil
-				}
-				if !errors.Is(scanErr, sql.ErrNoRows) {
-					return seriesSnapshotDetails{}, false, fmt.Errorf("lookup meta.db metric_series %d: %w", seriesID, scanErr)
-				}
-			}
-
-			if !sourceHasSeriesInit {
-				tables, tblErr := listPartitionTables(ctx, sourceDB)
-				if tblErr != nil {
-					return seriesSnapshotDetails{}, false, tblErr
-				}
-				sourceHasSeries = tables["metric_series"]
-				if sourceHasSeries {
-					var srcPrepErr error
-					sourceStmt, srcPrepErr = sourceDB.PrepareContext(ctx, partitiondb.ReadSeriesSnapshot)
-					if srcPrepErr != nil {
-						return seriesSnapshotDetails{}, false, fmt.Errorf("prepare source metric_series lookup: %w", srcPrepErr)
-					}
-				}
-				sourceHasSeriesInit = true
-			}
-			if !sourceHasSeries || sourceStmt == nil {
-				return seriesSnapshotDetails{}, false, nil
-			}
-			var d seriesSnapshotDetails
-			scanErr := sourceStmt.QueryRowContext(ctx, seriesID).Scan(
-				&d.projectID, &d.name, &d.metricType, &d.unit, &d.service, &d.serverID,
-				&d.environment, &d.release, &d.attrsCanonical, &d.attrsHash, &d.firstSeenTs, &d.lastSeenTs,
-			)
-			if errors.Is(scanErr, sql.ErrNoRows) {
-				return seriesSnapshotDetails{}, false, nil
-			}
-			if scanErr != nil {
-				return seriesSnapshotDetails{}, false, fmt.Errorf("lookup source metric_series %d: %w", seriesID, scanErr)
-			}
-			return d, true, nil
-		}
-
 		projectDeltas := make(map[string]int64)
 		for _, seriesID := range seriesIDs {
-			details, found, lookupErr := lookupSeries(seriesID)
+			details, found, lookupErr := lookupVerifiedSeriesSnapshot(
+				ctx,
+				metaStmt,
+				sourceDB,
+				&sourceStmt,
+				&sourceHasSeriesInit,
+				&sourceHasSeries,
+				resolution.Name,
+				day,
+				seriesID,
+			)
 			if lookupErr != nil {
 				return coarseRollupBuildResult{}, lookupErr
 			}
 			if !found {
+				result.missingSeriesIDs = append(result.missingSeriesIDs, seriesID)
 				continue
 			}
 			if existing, hasExisting := existingSnapshots[seriesID]; hasExisting {
-				if existing.ProjectID != details.projectID ||
-					existing.Name != details.name ||
-					existing.MetricType != details.metricType ||
-					existing.Unit != details.unit ||
-					existing.Service != details.service ||
-					existing.ServerID != details.serverID ||
-					existing.Environment != details.environment ||
-					existing.Release != details.release ||
-					existing.AttrsCanonical != details.attrsCanonical {
+				if !seriesDetailsMatchCoarseSnapshot(details, existing) {
 					return coarseRollupBuildResult{}, fmt.Errorf(
 						"%w in %s/%s for series_id=%d: incoming project=%q name=%q conflicts with existing coarse snapshot project=%q name=%q",
 						errCoarseSeriesIdentityConflict,
@@ -641,7 +790,7 @@ func rollupMinutesToCoarseTierWithDetails(
 	if _, err := rollupQ.RecordSourceDay(ctx, rollupdb.RecordSourceDayParams{
 		Day:              day,
 		BuiltAtTs:        builtAt.Unix(),
-		SourceResolution: rollupSourceResolution1m,
+		SourceResolution: string(sourceKind),
 	}); err != nil {
 		return coarseRollupBuildResult{}, fmt.Errorf("record rollup_source_days (%s/%s): %w", resolution.Name, day, err)
 	}
@@ -651,6 +800,118 @@ func rollupMinutesToCoarseTierWithDetails(
 		return coarseRollupBuildResult{}, fmt.Errorf("commit coarse rollup (%s/%s): %w", resolution.Name, day, err)
 	}
 	return result, nil
+}
+
+func seriesSnapshotDetailsMatch(a, b seriesSnapshotDetails) bool {
+	return a.projectID == b.projectID &&
+		a.name == b.name &&
+		a.metricType == b.metricType &&
+		a.unit == b.unit &&
+		a.service == b.service &&
+		a.serverID == b.serverID &&
+		a.environment == b.environment &&
+		a.release == b.release &&
+		a.attrsCanonical == b.attrsCanonical
+}
+
+func seriesDetailsMatchCoarseSnapshot(details seriesSnapshotDetails, existing rollupdb.ListCoarseSeriesSnapshotsRow) bool {
+	return existing.ProjectID == details.projectID &&
+		existing.Name == details.name &&
+		existing.MetricType == details.metricType &&
+		existing.Unit == details.unit &&
+		existing.Service == details.service &&
+		existing.ServerID == details.serverID &&
+		existing.Environment == details.environment &&
+		existing.Release == details.release &&
+		existing.AttrsCanonical == details.attrsCanonical
+}
+
+// lookupVerifiedSeriesSnapshot resolves series_id from meta.db and the source
+// partition's metric_series snapshot. When both hold a row for series_id, all
+// nine identity fields must agree; otherwise errCoarseSeriesIdentityConflict is
+// returned so archived buckets can never be attributed to a different project
+// or series after series_id reuse.
+func lookupVerifiedSeriesSnapshot(
+	ctx context.Context,
+	metaStmt *sql.Stmt,
+	sourceDB *sql.DB,
+	sourceStmt **sql.Stmt,
+	sourceHasSeriesInit *bool,
+	sourceHasSeries *bool,
+	resolutionName, day string,
+	seriesID int64,
+) (seriesSnapshotDetails, bool, error) {
+	var (
+		metaDetails seriesSnapshotDetails
+		hasMeta     bool
+	)
+	if metaStmt != nil {
+		scanErr := metaStmt.QueryRowContext(ctx, seriesID).Scan(
+			&metaDetails.projectID, &metaDetails.name, &metaDetails.metricType, &metaDetails.unit,
+			&metaDetails.service, &metaDetails.serverID, &metaDetails.environment, &metaDetails.release,
+			&metaDetails.attrsCanonical, &metaDetails.attrsHash, &metaDetails.firstSeenTs, &metaDetails.lastSeenTs,
+		)
+		switch {
+		case scanErr == nil:
+			hasMeta = true
+		case !errors.Is(scanErr, sql.ErrNoRows):
+			return seriesSnapshotDetails{}, false, fmt.Errorf("lookup meta.db metric_series %d: %w", seriesID, scanErr)
+		}
+	}
+
+	if !*sourceHasSeriesInit {
+		tables, tblErr := listPartitionTables(ctx, sourceDB)
+		if tblErr != nil {
+			return seriesSnapshotDetails{}, false, tblErr
+		}
+		*sourceHasSeries = tables["metric_series"]
+		if *sourceHasSeries {
+			srcPrep, srcPrepErr := sourceDB.PrepareContext(ctx, partitiondb.ReadSeriesSnapshot)
+			if srcPrepErr != nil {
+				return seriesSnapshotDetails{}, false, fmt.Errorf("prepare source metric_series lookup: %w", srcPrepErr)
+			}
+			*sourceStmt = srcPrep
+		}
+		*sourceHasSeriesInit = true
+	}
+
+	var (
+		sourceDetails seriesSnapshotDetails
+		hasSource     bool
+	)
+	if *sourceHasSeries && *sourceStmt != nil {
+		scanErr := (*sourceStmt).QueryRowContext(ctx, seriesID).Scan(
+			&sourceDetails.projectID, &sourceDetails.name, &sourceDetails.metricType, &sourceDetails.unit,
+			&sourceDetails.service, &sourceDetails.serverID, &sourceDetails.environment, &sourceDetails.release,
+			&sourceDetails.attrsCanonical, &sourceDetails.attrsHash, &sourceDetails.firstSeenTs, &sourceDetails.lastSeenTs,
+		)
+		switch {
+		case scanErr == nil:
+			hasSource = true
+		case !errors.Is(scanErr, sql.ErrNoRows):
+			return seriesSnapshotDetails{}, false, fmt.Errorf("lookup source metric_series %d: %w", seriesID, scanErr)
+		}
+	}
+
+	if hasMeta && hasSource {
+		if !seriesSnapshotDetailsMatch(metaDetails, sourceDetails) {
+			return seriesSnapshotDetails{}, false, fmt.Errorf(
+				"%w in %s/%s for series_id=%d: source snapshot project=%q name=%q conflicts with meta.db project=%q name=%q",
+				errCoarseSeriesIdentityConflict,
+				resolutionName, day, seriesID,
+				sourceDetails.projectID, sourceDetails.name,
+				metaDetails.projectID, metaDetails.name,
+			)
+		}
+		return metaDetails, true, nil
+	}
+	if hasMeta {
+		return metaDetails, true, nil
+	}
+	if hasSource {
+		return sourceDetails, true, nil
+	}
+	return seriesSnapshotDetails{}, false, nil
 }
 
 // hasRollupSourceDay checks read-only whether day is already recorded in the

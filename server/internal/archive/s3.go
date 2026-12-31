@@ -44,11 +44,13 @@ type PresignedURL struct {
 	ExpiresAt time.Time
 }
 
-// Archiver uploads sealed daily partitions and attachments to cold storage, downloads partitions for offline querying,
-// and issues presigned URLs so clients transfer original debug files directly to and from object storage.
+// Archiver uploads sealed daily partitions, coarse rollup partitions, and attachments
+// to cold storage, downloads partitions for offline querying or backfill, and issues
+// presigned URLs so clients transfer original debug files directly to and from object storage.
 type Archiver interface {
 	UploadPartition(ctx context.Context, day, dbPath string) error
 	UploadAttachments(ctx context.Context, day, attachDir string) error
+	UploadRollup(ctx context.Context, resolutionName, periodKey, dbPath string) error
 	DownloadPartition(ctx context.Context, day, dstPath string) error
 	PresignPutDebugFile(ctx context.Context, debugID string, expiry time.Duration) (PresignedURL, error)
 	PresignGetDebugFile(ctx context.Context, objectKey string, expiry time.Duration) (PresignedURL, error)
@@ -208,13 +210,71 @@ func (a *S3Archiver) UploadAttachments(ctx context.Context, day, attachDir strin
 	return a.putFile(ctx, key, tmpPath, "application/zstd")
 }
 
+// UploadRollup compresses a sealed coarse rollup SQLite database with zstd and
+// uploads it to S3 under the rollups/<resolutionName>/<periodKey>.db.zst prefix.
+func (a *S3Archiver) UploadRollup(ctx context.Context, resolutionName, periodKey, dbPath string) error {
+	if err := validateRollupKeySegment("resolution", resolutionName); err != nil {
+		return err
+	}
+	if err := validateRollupKeySegment("period", periodKey); err != nil {
+		return err
+	}
+
+	tmpFile, err := os.CreateTemp("", "observe-rollup-*.db.zst")
+	if err != nil {
+		return fmt.Errorf("create temp compressed rollup: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	compressStart := time.Now()
+	if err := CompressFile(dbPath, tmpPath); err != nil {
+		return err
+	}
+	if a.compressDurationMs != nil {
+		a.compressDurationMs.Observe(float64(time.Since(compressStart)) / float64(time.Millisecond))
+	}
+
+	key := a.objectKey("rollups", resolutionName, periodKey+".db.zst")
+	return a.putFile(ctx, key, tmpPath, "application/zstd")
+}
+
 // DownloadPartition downloads a daily archived partition from S3 to dstPath.
 // If dstPath ends with ".zst", the compressed file is written directly; otherwise it is decompressed.
-func (a *S3Archiver) DownloadPartition(ctx context.Context, day, dstPath string) (retErr error) {
+func (a *S3Archiver) DownloadPartition(ctx context.Context, day, dstPath string) error {
 	if strings.TrimSpace(day) == "" {
 		return errors.New("partition day is required")
 	}
 	key := a.objectKey("partitions", day+".db.zst")
+	return a.downloadObject(ctx, key, fmt.Sprintf("partition %q", day), dstPath)
+}
+
+// DownloadRollup downloads an archived coarse rollup partition from S3 to dstPath.
+// If dstPath ends with ".zst", the compressed file is written directly; otherwise it is decompressed.
+func (a *S3Archiver) DownloadRollup(ctx context.Context, resolutionName, periodKey, dstPath string) error {
+	if err := validateRollupKeySegment("resolution", resolutionName); err != nil {
+		return err
+	}
+	if err := validateRollupKeySegment("period", periodKey); err != nil {
+		return err
+	}
+	key := a.objectKey("rollups", resolutionName, periodKey+".db.zst")
+	return a.downloadObject(ctx, key, fmt.Sprintf("rollup %q/%q", resolutionName, periodKey), dstPath)
+}
+
+func validateRollupKeySegment(label, value string) error {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || trimmed != value {
+		return fmt.Errorf("rollup %s is required and must not contain surrounding whitespace", label)
+	}
+	if strings.ContainsAny(trimmed, "/\\") || strings.Contains(trimmed, "..") {
+		return fmt.Errorf("invalid rollup %s %q", label, value)
+	}
+	return nil
+}
+
+func (a *S3Archiver) downloadObject(ctx context.Context, key, label, dstPath string) error {
 	targetURL := a.objectURL(key)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
@@ -225,13 +285,13 @@ func (a *S3Archiver) DownloadPartition(ctx context.Context, day, dstPath string)
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("download partition %q: %w", day, err)
+		return fmt.Errorf("download %s: %w", label, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("download partition %q: unexpected status %d: %s", day, resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("download %s: unexpected status %d: %s", label, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
@@ -249,7 +309,7 @@ func (a *S3Archiver) DownloadPartition(ctx context.Context, day, dstPath string)
 	}()
 
 	if _, err := io.Copy(tmpFile, resp.Body); err != nil {
-		return fmt.Errorf("write downloaded partition %q: %w", day, err)
+		return fmt.Errorf("write downloaded %s: %w", label, err)
 	}
 	if err := tmpFile.Close(); err != nil {
 		return fmt.Errorf("close downloaded temp file: %w", err)
@@ -257,7 +317,7 @@ func (a *S3Archiver) DownloadPartition(ctx context.Context, day, dstPath string)
 
 	if strings.HasSuffix(strings.ToLower(dstPath), ".zst") {
 		if err := os.Rename(tmpPath, dstPath); err != nil {
-			return fmt.Errorf("move downloaded partition to %q: %w", dstPath, err)
+			return fmt.Errorf("move downloaded %s to %q: %w", label, dstPath, err)
 		}
 		return nil
 	}

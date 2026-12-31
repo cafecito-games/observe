@@ -186,6 +186,37 @@ func (s *Store) loadArchiveManifest(ctx context.Context) map[string]manifestStat
 	return result
 }
 
+type rollupManifestKey struct {
+	resolutionName string
+	periodKey      string
+}
+
+type rollupManifestStatus struct {
+	sealed   bool
+	uploaded bool
+}
+
+func (s *Store) loadRollupManifest(ctx context.Context) map[rollupManifestKey]rollupManifestStatus {
+	result := make(map[rollupManifestKey]rollupManifestStatus)
+	if s.metaReadDB == nil {
+		return result
+	}
+	rows, err := metadb.New(s.metaReadDB).LoadRollupManifest(ctx)
+	if err != nil {
+		return result
+	}
+	for _, row := range rows {
+		result[rollupManifestKey{
+			resolutionName: row.ResolutionName,
+			periodKey:      row.PeriodKey,
+		}] = rollupManifestStatus{
+			sealed:   row.SealedAt > 0,
+			uploaded: row.UploadedAt > 0,
+		}
+	}
+	return result
+}
+
 func dirSizeBytes(root string) int64 {
 	var total int64
 	_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {

@@ -132,6 +132,7 @@ func (app *cliApp) newRootCommand() *cobra.Command {
 	root.AddCommand(
 		app.newServeCommand(),
 		app.newArchiveCommand(),
+		app.newRollupCommand(),
 		app.newVersionCommand(),
 	)
 

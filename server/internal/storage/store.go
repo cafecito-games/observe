@@ -23,6 +23,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/rollupdb"
 	"github.com/cafecito-games/observe/server/internal/selfmetrics"
 )
 
@@ -175,9 +176,16 @@ type Store struct {
 	logSearchMaxSliceSize     int
 	readOnly                  bool
 	archiveMode               bool
+	archiveCoarse             bool
+	archiveResolution         config.MetricResolution
+	archivePeriodStart        time.Time
+	archivePeriodEnd          time.Time
 	archiveDay                string
 	archivePath               string
 	tempCleanup               string
+	metaTempCleanup           func()
+
+	dirLock *dataDirLock
 
 	metaWriteMu     sync.Mutex
 	maintenanceMu   sync.Mutex
@@ -362,27 +370,37 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		return nil, fmt.Errorf("restrict data directory permissions: %w", err)
 	}
 
+	dirLock, err := acquireDataDirLock(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+
 	metaPath := filepath.Join(cfg.DataDir, "meta.db")
 	metaWriteDB, err := openWriterDB(metaPath)
 	if err != nil {
+		_ = dirLock.release()
 		return nil, fmt.Errorf("open meta writer db: %w", err)
 	}
 	if chmodErr := os.Chmod(metaPath, 0o600); chmodErr != nil {
 		_ = metaWriteDB.Close()
+		_ = dirLock.release()
 		return nil, fmt.Errorf("restrict meta.db permissions: %w", chmodErr)
 	}
 	if _, err := metaWriteDB.Exec(metaSchemaSQL); err != nil {
 		_ = metaWriteDB.Close()
+		_ = dirLock.release()
 		return nil, fmt.Errorf("initialize meta schema: %w", err)
 	}
 	if _, err := ensureDevicePushColumns(metaWriteDB); err != nil {
 		_ = metaWriteDB.Close()
+		_ = dirLock.release()
 		return nil, fmt.Errorf("migrate devices schema: %w", err)
 	}
 
 	metaReadDB, err := openReaderDB(metaPath, false)
 	if err != nil {
 		_ = metaWriteDB.Close()
+		_ = dirLock.release()
 		return nil, fmt.Errorf("open meta reader db: %w", err)
 	}
 
@@ -392,6 +410,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		projectByID:       make(map[string]config.ProjectConfig, len(projects)),
 		projectBySlug:     make(map[string]config.ProjectConfig, len(projects)),
 		startedAt:         time.Now().UTC(),
+		dirLock:           dirLock,
 		metaWriteDB:       metaWriteDB,
 		metaReadDB:        metaReadDB,
 		writeDBs:          make(map[string]*sql.DB),
@@ -443,6 +462,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 	if err := store.preloadSeriesCache(); err != nil {
 		_ = metaReadDB.Close()
 		_ = metaWriteDB.Close()
+		_ = dirLock.release()
 		return nil, fmt.Errorf("preload metric_series cache: %w", err)
 	}
 	store.logger().Info("preloaded metric series cache",
@@ -501,8 +521,90 @@ func (s *Store) lifetimeContext() (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
-// OpenArchive opens a standalone .db or .db.zst daily partition archive in read-only mode
-// for offline CLI and TUI queries. Any decompressed temporary file is removed on Close.
+// OpenReadOnly opens an existing data directory strictly read-only for dry-run
+// previews without creating directories, creating meta.db.lock, tightening
+// permissions, running schema migrations, or starting background goroutines.
+// It still refuses to open if another live writer currently holds the data
+// directory's write lock.
+func OpenReadOnly(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Option) (*Store, error) {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		cfg.DataDir = config.DefaultDataDir
+	}
+	if cfg.RetentionDays <= 0 {
+		cfg.RetentionDays = config.DefaultRetentionDays
+	}
+	if cfg.MaxSeriesPerProject <= 0 {
+		cfg.MaxSeriesPerProject = config.DefaultMaxSeriesPerProject
+	}
+	if cfg.MaxQueryWindow <= 0 {
+		cfg.MaxQueryWindow = cfg.EffectiveMaxQueryWindow()
+	}
+
+	if err := checkDataDirLock(cfg.DataDir); err != nil {
+		return nil, err
+	}
+
+	var (
+		metaReadDB      *sql.DB
+		metaTempCleanup func()
+	)
+	metaPath := filepath.Join(cfg.DataDir, "meta.db")
+	if _, statErr := os.Stat(metaPath); statErr == nil {
+		opened, cleanup, openErr := openZeroMutationReadDB(metaPath)
+		if openErr != nil {
+			return nil, fmt.Errorf("open meta reader db: %w", openErr)
+		}
+		metaReadDB = opened
+		metaTempCleanup = cleanup
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat meta.db: %w", statErr)
+	}
+
+	store := &Store{
+		cfg:                      cfg,
+		projects:                 slices.Clone(projects),
+		projectByID:              make(map[string]config.ProjectConfig, len(projects)),
+		projectBySlug:            make(map[string]config.ProjectConfig, len(projects)),
+		startedAt:                time.Now().UTC(),
+		readOnly:                 true,
+		metaReadDB:               metaReadDB,
+		metaTempCleanup:          metaTempCleanup,
+		warnedRollupPaths:        make(map[string]struct{}),
+		readDBs:                  make(map[string]*readPartitionHandle),
+		readOpenInflight:         make(map[string]*readPartitionOpenCall),
+		readPartGen:              make(map[string]uint64),
+		maxOpenReadParts:         effectiveMaxOpenReadPartsForConfig(cfg),
+		subscribers:              make(map[int64]chan model.LogRecord),
+		sdkDiscards:              make(map[sdkDiscardKey]int64),
+		sealDurationMs:           selfmetrics.NewDistribution(nil),
+		retentionPruned:          selfmetrics.NewLabeledCounter(),
+		spanMetricsDerived:       selfmetrics.NewLabeledCounter(),
+		spanMetricsDropped:       selfmetrics.NewLabeledCounter(),
+		rollupBuildDurationMs:    selfmetrics.NewLabeledDistribution(nil),
+		rollupRowsWritten:        selfmetrics.NewLabeledCounter(),
+		rollupSketchDecodeFailed: selfmetrics.NewLabeledCounter(),
+		projectUsage:             newProjectUsageTracker(),
+		usageWarmup:              newProjectUsageWarmupState(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(store)
+		}
+	}
+	for _, project := range projects {
+		store.projectByID[project.ID] = project
+		if project.Slug != "" {
+			store.projectBySlug[project.Slug] = project
+		}
+	}
+	store.projectUsage.markUnavailable(errProjectUsageWarmupSkipped)
+	store.usageWarmup.fail(errProjectUsageWarmupSkipped)
+	return store, nil
+}
+
+// OpenArchive opens a standalone .db or .db.zst daily or coarse rollup
+// partition archive in read-only mode for offline CLI and TUI queries. Any
+// decompressed temporary file is removed on Close or on any open error.
 func OpenArchive(path string) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("archive path is required")
@@ -513,6 +615,11 @@ func OpenArchive(path string) (*Store, error) {
 
 	dbPath := path
 	var tempCleanup string
+	cleanupTemp := func() {
+		if tempCleanup != "" {
+			_ = os.Remove(tempCleanup)
+		}
+	}
 	if strings.HasSuffix(strings.ToLower(path), ".zst") {
 		tmpFile, err := os.CreateTemp("", "observe-archive-*.db")
 		if err != nil {
@@ -521,7 +628,7 @@ func OpenArchive(path string) (*Store, error) {
 		tempCleanup = tmpFile.Name()
 		_ = tmpFile.Close()
 		if err := archive.DecompressFile(path, tempCleanup); err != nil {
-			_ = os.Remove(tempCleanup)
+			cleanupTemp()
 			return nil, fmt.Errorf("decompress archive %q: %w", path, err)
 		}
 		dbPath = tempCleanup
@@ -529,26 +636,69 @@ func OpenArchive(path string) (*Store, error) {
 
 	readDB, err := openReaderDB(dbPath, true)
 	if err != nil {
-		if tempCleanup != "" {
-			_ = os.Remove(tempCleanup)
-		}
+		cleanupTemp()
 		return nil, fmt.Errorf("open archive sqlite %q: %w", path, err)
+	}
+
+	tables, err := listPartitionTables(context.Background(), readDB)
+	if err != nil {
+		_ = readDB.Close()
+		cleanupTemp()
+		return nil, fmt.Errorf("inspect archive sqlite %q tables: %w", path, err)
+	}
+
+	isCoarseCandidate := tables["rollup_meta"] ||
+		((tables["metric_buckets"] || tables["rollup_source_days"]) && !tables["metric_buckets_10s"] && !tables["metric_buckets_1m"])
+	if isCoarseCandidate {
+		res, periodKey, periodStart, periodEnd, metaErr := validateArchiveRollupMeta(context.Background(), readDB, path)
+		if metaErr != nil {
+			_ = readDB.Close()
+			cleanupTemp()
+			return nil, metaErr
+		}
+
+		handle := &readPartitionHandle{
+			day:      periodKey,
+			path:     dbPath,
+			db:       readDB,
+			lastUsed: 1,
+		}
+		store := &Store{
+			startedAt:          time.Now().UTC(),
+			readOnly:           true,
+			archiveMode:        true,
+			archiveCoarse:      true,
+			archiveResolution:  res,
+			archivePeriodStart: periodStart,
+			archivePeriodEnd:   periodEnd,
+			archiveDay:         periodKey,
+			archivePath:        dbPath,
+			tempCleanup:        tempCleanup,
+			projectByID:        make(map[string]config.ProjectConfig),
+			projectBySlug:      make(map[string]config.ProjectConfig),
+			readDBs:            map[string]*readPartitionHandle{periodKey: handle},
+			readOpenInflight:   make(map[string]*readPartitionOpenCall),
+			readPartGen:        make(map[string]uint64),
+			maxOpenReadParts:   defaultMaxOpenReadParts,
+			subscribers:        make(map[int64]chan model.LogRecord),
+			projectUsage:       newProjectUsageTracker(),
+			usageWarmup:        newProjectUsageWarmupState(),
+		}
+		store.projectUsage.markUnavailable(errProjectUsageWarmupSkipped)
+		store.usageWarmup.fail(errProjectUsageWarmupSkipped)
+		return store, nil
 	}
 
 	hasSymbolicationCols, err := partitionHasSymbolicationColumns(readDB)
 	if err != nil {
 		_ = readDB.Close()
-		if tempCleanup != "" {
-			_ = os.Remove(tempCleanup)
-		}
+		cleanupTemp()
 		return nil, fmt.Errorf("inspect archive sqlite %q: %w", path, err)
 	}
 	hasTxTimeOrderIndex, hasTxProjectTimeOrderIndex, err := partitionTransactionOrderIndexes(readDB)
 	if err != nil {
 		_ = readDB.Close()
-		if tempCleanup != "" {
-			_ = os.Remove(tempCleanup)
-		}
+		cleanupTemp()
 		return nil, fmt.Errorf("inspect archive sqlite %q indexes: %w", path, err)
 	}
 
@@ -588,12 +738,122 @@ func OpenArchive(path string) (*Store, error) {
 	return store, nil
 }
 
+func validateArchiveRollupMeta(
+	ctx context.Context,
+	db *sql.DB,
+	path string,
+) (res config.MetricResolution, periodKey string, periodStart, periodEnd time.Time, err error) {
+	meta, getErr := rollupdb.New(db).GetRollupMeta(ctx)
+	if getErr != nil {
+		if errors.Is(getErr, sql.ErrNoRows) || strings.Contains(getErr.Error(), "no such table") {
+			return config.MetricResolution{}, "", time.Time{}, time.Time{}, fmt.Errorf("%w in %q", errRollupMetaMissing, path)
+		}
+		return config.MetricResolution{}, "", time.Time{}, time.Time{}, fmt.Errorf("read rollup_meta from %q: %w", path, getErr)
+	}
+
+	res, ok := lookupCoarseResolutionExact(meta.ResolutionName)
+	if !ok || res.Seconds != meta.ResolutionSeconds {
+		return config.MetricResolution{}, "", time.Time{}, time.Time{}, fmt.Errorf(
+			"%w in %q: unsupported resolution %q (%ds)",
+			errRollupMetaMismatch, path, meta.ResolutionName, meta.ResolutionSeconds,
+		)
+	}
+	if meta.SchemaVersion > currentRollupSchemaVersion {
+		return config.MetricResolution{}, "", time.Time{}, time.Time{}, fmt.Errorf(
+			"%w in %q: schema_version %d exceeds supported version %d",
+			errRollupSchemaVersionFuture, path, meta.SchemaVersion, currentRollupSchemaVersion,
+		)
+	}
+	if meta.SchemaVersion <= 0 {
+		return config.MetricResolution{}, "", time.Time{}, time.Time{}, fmt.Errorf(
+			"%w in %q: invalid schema_version %d",
+			errRollupMetaMismatch, path, meta.SchemaVersion,
+		)
+	}
+	if meta.PeriodStartTs <= 0 || meta.PeriodEndTs <= meta.PeriodStartTs {
+		return config.MetricResolution{}, "", time.Time{}, time.Time{}, fmt.Errorf(
+			"%w in %q: invalid period bounds [%d, %d)",
+			errRollupMetaMismatch, path, meta.PeriodStartTs, meta.PeriodEndTs,
+		)
+	}
+
+	periodKey = periodKeyFor(res, time.Unix(meta.PeriodStartTs, 0).UTC())
+	expectedStart, expectedEnd, valid := parseRollupPeriodBounds(res.PartitionPeriod, periodKey)
+	if !valid || meta.PeriodStartTs != expectedStart.Unix() || meta.PeriodEndTs != expectedEnd.Unix() {
+		return config.MetricResolution{}, "", time.Time{}, time.Time{}, fmt.Errorf(
+			"%w in %q: period %q expects [%d, %d), got [%d, %d)",
+			errRollupMetaMismatch, path, periodKey,
+			expectedStart.Unix(), expectedEnd.Unix(),
+			meta.PeriodStartTs, meta.PeriodEndTs,
+		)
+	}
+	return res, periodKey, expectedStart, expectedEnd, nil
+}
+
+// ArchiveDay returns the inferred day or coarse period key when the store was
+// opened via OpenArchive, or empty string for live stores.
+func (s *Store) ArchiveDay() string {
+	if s == nil || !s.archiveMode {
+		return ""
+	}
+	return s.archiveDay
+}
+
+// ArchiveResolution returns the coarse MetricResolution declared by rollup_meta
+// when the store was opened via OpenArchive against a coarse rollup file.
+func (s *Store) ArchiveResolution() (config.MetricResolution, bool) {
+	if s == nil || !s.archiveMode || !s.archiveCoarse {
+		return config.MetricResolution{}, false
+	}
+	return s.archiveResolution, true
+}
+
+// ArchivePeriodBounds returns the half-open UTC [start, end) period bounds
+// declared by rollup_meta for a coarse archive, or the UTC day bounds when a
+// daily archive's filename parses as YYYY-MM-DD.
+func (s *Store) ArchivePeriodBounds() (start, end time.Time, ok bool) {
+	if s == nil || !s.archiveMode {
+		return time.Time{}, time.Time{}, false
+	}
+	if s.archiveCoarse && !s.archivePeriodStart.IsZero() && s.archivePeriodEnd.After(s.archivePeriodStart) {
+		return s.archivePeriodStart, s.archivePeriodEnd, true
+	}
+	if parsed, err := time.Parse(dayLayout, s.archiveDay); err == nil && parsed.Format(dayLayout) == s.archiveDay {
+		dayStart := parsed.UTC()
+		return dayStart, dayStart.AddDate(0, 0, 1), true
+	}
+	return time.Time{}, time.Time{}, false
+}
+
 func inferArchiveDay(path string) string {
 	base := filepath.Base(path)
-	base = strings.TrimSuffix(base, ".zst")
-	base = strings.TrimSuffix(base, ".db")
-	if _, err := time.Parse(dayLayout, base); err == nil {
+	lower := strings.ToLower(base)
+	if strings.HasSuffix(lower, ".zst") {
+		base = base[:len(base)-len(".zst")]
+		lower = strings.ToLower(base)
+	}
+	if strings.HasSuffix(lower, ".db") {
+		base = base[:len(base)-len(".db")]
+	}
+	if parsed, err := time.Parse(dayLayout, base); err == nil && parsed.Format(dayLayout) == base {
 		return base
+	}
+
+	candidate := base
+	if rest, hasPrefix := strings.CutPrefix(candidate, "rollups-"); hasPrefix {
+		for _, res := range config.SupportedCoarseResolutions() {
+			if stripped, ok := strings.CutPrefix(rest, res.Name+"-"); ok {
+				candidate = stripped
+				break
+			}
+		}
+	}
+
+	if parsed, err := time.Parse(rollupMonthLayout, candidate); err == nil && parsed.Format(rollupMonthLayout) == candidate {
+		return candidate
+	}
+	if parsed, err := time.Parse(rollupYearLayout, candidate); err == nil && parsed.Format(rollupYearLayout) == candidate {
+		return candidate
 	}
 	return "archive"
 }
@@ -666,10 +926,19 @@ func (s *Store) Close() error {
 			s.metaWriteMu.Unlock()
 		}
 
+		if s.dirLock != nil {
+			if err := s.dirLock.release(); err != nil {
+				closeErr = errors.Join(closeErr, err)
+			}
+		}
+
 		if s.tempCleanup != "" {
 			if err := os.Remove(s.tempCleanup); err != nil && !errors.Is(err, os.ErrNotExist) {
 				closeErr = errors.Join(closeErr, err)
 			}
+		}
+		if s.metaTempCleanup != nil {
+			s.metaTempCleanup()
 		}
 	})
 	return closeErr

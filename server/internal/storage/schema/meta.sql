@@ -76,6 +76,14 @@ CREATE TABLE IF NOT EXISTS archive_manifest (
     uploaded_at          INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS rollup_manifest (
+    resolution_name TEXT NOT NULL,
+    period_key      TEXT NOT NULL,
+    sealed_at       INTEGER NOT NULL DEFAULT 0,
+    uploaded_at     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (resolution_name, period_key)
+);
+
 CREATE TABLE IF NOT EXISTS enroll_codes (
     code_hash  TEXT PRIMARY KEY,
     label      TEXT NOT NULL DEFAULT '',
