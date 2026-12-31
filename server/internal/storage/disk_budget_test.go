@@ -25,17 +25,27 @@ type stubArchiver struct {
 	mu                 sync.Mutex
 	failPartition      bool
 	failAttachments    bool
+	onUploadPartition  func(ctx context.Context, day string) error
 	uploadedPartitions []string
 	uploadedAttachDays []string
 }
 
-func (a *stubArchiver) UploadPartition(_ context.Context, day, _ string) error {
+func (a *stubArchiver) UploadPartition(ctx context.Context, day, _ string) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.failPartition {
+	fail := a.failPartition
+	hook := a.onUploadPartition
+	a.mu.Unlock()
+	if fail {
 		return errors.New("simulated partition upload failure")
 	}
+	if hook != nil {
+		if err := hook(ctx, day); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
 	a.uploadedPartitions = append(a.uploadedPartitions, day)
+	a.mu.Unlock()
 	return nil
 }
 
@@ -427,4 +437,62 @@ func TestPruneForDiskPressureFlushesQueuedTodayBeforeTouchingCoarseRollups(t *te
 	assert.True(t, os.IsNotExist(err), "yesterday's daily partition must be pruned first once today exists")
 	_, err = os.Stat(store.rollupPartitionPath("1h", "2025-01"))
 	require.NoError(t, err, "coarse rollup partition must survive because pruning yesterday met the target")
+}
+
+func TestRunMaintenanceFlushesTodayQueuedDuringArchivalBeforeTouchingCoarseRollups(t *testing.T) {
+	yesterday := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 30
+		cfg.FlushInterval = time.Hour
+	})
+	ctx := context.Background()
+
+	res1h, ok := config.MetricResolutionByName("1h")
+	require.True(t, ok)
+
+	// Only yesterday exists on disk before RunMaintenance; completed coarse period
+	// 1h/2026-10 is within the 400d retention horizon so retention does not prune it.
+	ingestDayData(t, store, yesterday, 512<<10)
+	seedRollupFileWithPayload(t, store, res1h, "2026-10", 128<<10)
+
+	beforeUsage, err := store.DiskUsageBytes()
+	require.NoError(t, err)
+
+	// Set disk budget well below pre-seal usage (so sealing yesterday's WAL does
+	// not drop usage below MaxDiskBytes) while pruning yesterday (512 KiB
+	// attachment + partition) brings usage well below ResumeDiskBytes even after
+	// today's newly flushed partition is created.
+	store.cfg.MaxDiskBytes = beforeUsage - (128 << 10)
+	store.cfg.ResumeDiskBytes = beforeUsage - (192 << 10)
+
+	// Simulate an envelope for today arriving AFTER RunMaintenance's initial
+	// flush, while yesterday is being uploaded by the archiver.
+	archiver := &stubArchiver{
+		onUploadPartition: func(uploadCtx context.Context, day string) error {
+			if day != "2026-12-09" {
+				return nil
+			}
+			return store.Ingest(uploadCtx, &model.DecodedEnvelope{
+				ProjectID: "1",
+				Logs: []model.LogRecord{{
+					Timestamp: today,
+					ProjectID: "1",
+					Level:     "info",
+					Service:   "gameserver",
+					Body:      "today log queued during yesterday archival",
+				}},
+			})
+		},
+	}
+
+	require.NoError(t, store.RunMaintenance(ctx, today, archiver))
+
+	_, err = os.Stat(store.partitionPath("2026-12-10"))
+	require.NoError(t, err, "today's partition queued during archival must be flushed before disk-pressure pruning")
+	_, err = os.Stat(store.partitionPath("2026-12-09"))
+	assert.True(t, os.IsNotExist(err), "yesterday's daily partition must be pruned first once today exists")
+	_, err = os.Stat(store.rollupPartitionPath("1h", "2026-10"))
+	require.NoError(t, err, "coarse rollup partition must survive because pruning yesterday met ResumeDiskBytes")
 }

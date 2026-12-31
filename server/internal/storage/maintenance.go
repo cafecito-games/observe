@@ -117,7 +117,7 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		if usageErr != nil {
 			errs = append(errs, fmt.Errorf("measure disk usage during maintenance: %w", usageErr))
 		} else if usedBytes >= s.cfg.MaxDiskBytes {
-			_, _, pressureErr := s.pruneForDiskPressureLocked(ctx, now, archiver, s.cfg.EffectiveResumeDiskBytes(), true)
+			_, _, pressureErr := s.pruneForDiskPressureLocked(ctx, now, archiver, s.cfg.EffectiveResumeDiskBytes())
 			if pressureErr != nil {
 				errs = append(errs, pressureErr)
 			}
@@ -144,7 +144,7 @@ func (s *Store) PruneForDiskPressure(ctx context.Context, now time.Time, archive
 	}
 	s.maintenanceMu.Lock()
 	defer s.maintenanceMu.Unlock()
-	return s.pruneForDiskPressureLocked(ctx, now, archiver, targetBytes, false)
+	return s.pruneForDiskPressureLocked(ctx, now, archiver, targetBytes)
 }
 
 func (s *Store) pruneForDiskPressureLocked(
@@ -152,7 +152,6 @@ func (s *Store) pruneForDiskPressureLocked(
 	now time.Time,
 	archiver archive.Archiver,
 	targetBytes int64,
-	alreadyFlushed bool,
 ) (int, int64, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -168,23 +167,12 @@ func (s *Store) pruneForDiskPressureLocked(
 		return 0, usedBytes, nil
 	}
 
-	flushed := alreadyFlushed
-	ensureFlushed := func() error {
-		if flushed {
-			return nil
-		}
-		if flushErr := s.Flush(ctx); flushErr != nil {
-			return fmt.Errorf("flush before disk pressure prune: %w", flushErr)
-		}
-		flushed = true
-		return nil
-	}
-
-	// Flush pending writes before enumerating daily partitions so any queued
-	// write for today creates its daily file before the daily-vs-coarse floor
-	// decision is made.
-	if flushErr := ensureFlushed(); flushErr != nil {
-		return 0, usedBytes, flushErr
+	// Always flush pending writes before enumerating daily partitions so any
+	// envelope queued since an earlier maintenance flush (for example during
+	// archival of yesterday's partition) creates today's daily file before the
+	// daily-vs-coarse floor decision is made.
+	if flushErr := s.Flush(ctx); flushErr != nil {
+		return 0, usedBytes, fmt.Errorf("flush before disk pressure prune: %w", flushErr)
 	}
 	usedBytes, err = s.DiskUsageBytes()
 	if err != nil {
@@ -221,10 +209,6 @@ func (s *Store) pruneForDiskPressureLocked(
 
 			status := manifest[day]
 			if archiver != nil && (!status.partitionUploaded || !status.attachmentsUploaded) {
-				if flushErr := ensureFlushed(); flushErr != nil {
-					errs = append(errs, flushErr)
-					break
-				}
 				sealErrs, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
 				errs = append(errs, sealErrs...)
 			}
@@ -233,10 +217,6 @@ func (s *Store) pruneForDiskPressureLocked(
 				continue
 			}
 
-			if flushErr := ensureFlushed(); flushErr != nil {
-				errs = append(errs, flushErr)
-				break
-			}
 			if pruneErr := s.pruneDay(day); pruneErr != nil {
 				errs = append(errs, fmt.Errorf("prune day %q under disk pressure: %w", day, pruneErr))
 				continue
@@ -266,10 +246,6 @@ func (s *Store) pruneForDiskPressureLocked(
 				return pruned, usedBytes, ctx.Err()
 			}
 			if usedBytes < targetBytes {
-				break
-			}
-			if flushErr := ensureFlushed(); flushErr != nil {
-				errs = append(errs, flushErr)
 				break
 			}
 			if pruneErr := s.pruneRollupPeriod(candidate.resolutionName, candidate.periodKey); pruneErr != nil {
