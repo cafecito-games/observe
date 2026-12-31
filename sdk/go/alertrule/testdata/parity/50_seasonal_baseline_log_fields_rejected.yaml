@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: sb-log-fields
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    levels: [error]
+    period: 24h
+    periods: 4
+    band_percent: 25

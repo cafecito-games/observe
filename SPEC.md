@@ -17,7 +17,7 @@ Observe is a minimal, cheap-to-run, single-binary observability server, CLI, and
 - **Low infrastructure footprint**: runs comfortably on a single `$5/mo` 1 GB RAM VM (or `$12/mo` 2 GB RAM VM, or a local home server), strictly isolated from production application databases.
 - **CLI + TUI first (no custom Web UI):** Cobra CLI with universal `--json`, strict `stdout`/`stderr` separation, `observe send` for smoke testing and demos, and `observe describe --json` schema introspection, paired with a pure-Go interactive TUI (`observe tui` / `observe top`) featuring high-resolution Unicode Braille charts and live log tailing.
 - **Grafana-ready without building a frontend:** Built-in Prometheus (`/prom/api/v1/*`) and Loki (`/loki/api/v1/*`) compatible read endpoints let you point Grafana at Observe anytime over a private network without maintaining a custom web app.
-- **Discord alerting via `vox`**: declarative metric-threshold, log-rate, new-issue, absence (dead-man), and percent-change alert rules delivered in-process over Discord's REST API through the `github.com/cafecito-games/vox` client library, so alerting needs no external binary and works in the distroless container image.
+- **Discord alerting via `vox`**: declarative metric-threshold, log-rate, new-issue, absence (dead-man), percent-change, and seasonal-baseline alert rules delivered in-process over Discord's REST API through the `github.com/cafecito-games/vox` client library, so alerting needs no external binary and works in the distroless container image.
 - **Privacy by default**: strip client IP addresses on ingest (`strip_ip: true`) before persistence.
 
 ### Non-Goals (v1)

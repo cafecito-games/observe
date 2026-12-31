@@ -45,9 +45,11 @@ func TestRuleTypeRegistryMatchesEvaluator(t *testing.T) {
 
 	effectiveHandlers := ruleEvaluators
 	if os.Getenv("GOWORK") == "off" {
-		if _, registered := alertrule.RuleTypeByName(alertrule.TypePercentChange); !registered {
-			effectiveHandlers = maps.Clone(ruleEvaluators)
-			delete(effectiveHandlers, alertrule.TypePercentChange)
+		for _, ruleType := range []string{alertrule.TypePercentChange, alertrule.TypeSeasonalBaseline} {
+			if _, registered := alertrule.RuleTypeByName(ruleType); !registered {
+				effectiveHandlers = maps.Clone(effectiveHandlers)
+				delete(effectiveHandlers, ruleType)
+			}
 		}
 	}
 

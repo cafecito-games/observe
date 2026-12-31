@@ -415,7 +415,7 @@ func TestAlertsSubmitEvaluateNotifyAndPrune(t *testing.T) {
 			"--file", examplePath,
 		)
 		require.NoError(t, exampleValidateRunErr, "validate alerts.example.yaml failed; stderr:\n%s", exampleValidateErr)
-		assert.Contains(t, exampleValidateOut, `Valid rule set "game-server" (13 rules)`)
+		assert.Contains(t, exampleValidateOut, `Valid rule set "game-server" (14 rules)`)
 
 		dryRunOut, dryRunErr, dryRunRunErr := runObserveCLI(t, ctx, observeBin,
 			"alerts", "submit",
@@ -437,6 +437,7 @@ func TestAlertsSubmitEvaluateNotifyAndPrune(t *testing.T) {
 			"http-route-error-rate",
 			"http-route-latency-p95",
 			"http-route-latency-regression",
+			"http-route-traffic-seasonal",
 			"new-unhandled-exception",
 			"observe-alert-notifier-failed",
 			"observe-archive-sync-failed",

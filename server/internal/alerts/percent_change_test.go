@@ -735,13 +735,65 @@ func TestEvaluator_PercentChangeRetentionWarning(t *testing.T) {
 	assert.Contains(t, logBuf.String(), "beyond-retention-rule")
 	assert.Contains(t, logBuf.String(), "exceeds store retention")
 
-	t.Run("storage.Store warns when lag exceeds raw daily retention even with coarse rollups enabled", func(t *testing.T) {
+	t.Run("storage.Store with default coarse tiers does not emit false retention warning for lag 672h", func(t *testing.T) {
 		t.Parallel()
 
 		st, err := storage.Open(config.StorageConfig{
 			DataDir:       t.TempDir(),
 			RetentionDays: 14,
 			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = st.Close() })
+
+		var wantMaxTierDays int
+		for _, tier := range config.DefaultMetricRollupTiers() {
+			if tier.RetentionDays > wantMaxTierDays {
+				wantMaxTierDays = tier.RetentionDays
+			}
+		}
+		assert.Equal(t, 14*24*time.Hour, st.EffectiveLogRetention())
+		assert.Equal(t, time.Duration(wantMaxTierDays)*24*time.Hour, st.EffectiveMetricRetention())
+
+		var storeLogBuf bytes.Buffer
+		storeLogger := slog.New(slog.NewTextHandler(&storeLogBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		storeNotifier := &recordingNotifier{}
+		storeEval := NewEvaluator(
+			config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+				ID:            "lag-within-coarse-tier-retention",
+				Type:          alertrule.TypePercentChange,
+				Project:       "game",
+				Metric:        "http.duration_ms",
+				Agg:           "p99",
+				Window:        time.Hour,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(672 * time.Hour),
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			}}},
+			st,
+			st,
+			NewSingleNotifierRegistry(storeNotifier),
+			WithClock(func() time.Time { return now }),
+			WithLogger(storeLogger),
+		)
+
+		require.NoError(t, storeEval.EvaluateOnce(ctx))
+		assert.Empty(t, storeNotifier.snapshot())
+		assert.NotContains(t, storeLogBuf.String(), "exceeds store retention")
+		assert.NotContains(t, storeLogBuf.String(), "lag-within-coarse-tier-retention")
+	})
+
+	t.Run("storage.Store warns when coarse rollups are disabled and lag exceeds hot retention", func(t *testing.T) {
+		t.Parallel()
+
+		st, err := storage.Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			RetentionDays: 14,
+			FlushInterval: 20 * time.Millisecond,
+			MetricRollups: config.MetricRollupsConfig{
+				Enabled: new(false),
+			},
 		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = st.Close() })
@@ -761,7 +813,7 @@ func TestEvaluator_PercentChangeRetentionWarning(t *testing.T) {
 				Agg:           "p99",
 				Window:        time.Hour,
 				Baseline:      alertrule.BaselineLag,
-				Lag:           new(720 * time.Hour),
+				Lag:           new(672 * time.Hour),
 				Op:            ">",
 				ChangePercent: new(float64(50)),
 			}}},

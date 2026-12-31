@@ -481,6 +481,16 @@ func (s *Server) registerSelfMetrics() {
 		return s.queryRequests.Samples("observe.query.requests", "")
 	})
 
+	// Stage 5: Alert submission warnings (for example, lookback exceeding retention).
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              "observe.alerts.submit_warnings",
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Alert rule submission warnings by rule type and reason.",
+		AllowedAttributes: []string{"rule_type", "reason"},
+	}, func() []selfmetrics.Sample {
+		return s.alertSubmitWarnings.Samples("observe.alerts.submit_warnings", "")
+	})
+
 	// Stage 5: Alert evaluation health.
 	if s.evaluator != nil {
 		s.evaluator.RegisterSelfMetrics(reg)

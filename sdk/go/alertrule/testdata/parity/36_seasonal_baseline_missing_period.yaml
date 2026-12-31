@@ -1,0 +1,8 @@
+ruleset: oakhaven-server
+rules:
+  - id: sb-missing-period
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    periods: 4
+    band_percent: 25

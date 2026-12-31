@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,8 +45,10 @@ func extractMarkedYAML(t *testing.T, doc, startMarker, endMarker string) string 
 
 func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	if os.Getenv("GOWORK") == "off" {
-		if _, registered := alertrule.RuleTypeByName(alertrule.TypePercentChange); !registered {
-			t.Skip("percent_change rule type is not registered in the pinned sdk/go module during GOWORK=off")
+		for _, ruleType := range []string{alertrule.TypePercentChange, alertrule.TypeSeasonalBaseline} {
+			if _, registered := alertrule.RuleTypeByName(ruleType); !registered {
+				t.Skipf("%s rule type is not registered in the pinned sdk/go module during GOWORK=off", ruleType)
+			}
 		}
 	}
 
@@ -57,9 +60,9 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	require.NoError(t, ruleSet.Validate([]string{"game-alerts", "infra-critical"}))
 
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 13)
+	assert.Len(t, ruleSet.Rules, 14)
 
-	seenTypes := make(map[string]bool, 5)
+	seenTypes := make(map[string]bool, 6)
 	seenNotifiers := make(map[string]bool, 2)
 	seenSelfTelemetryIDs := make(map[string]bool, 6)
 	rulesByID := make(map[string]config.AlertRuleEntry, len(ruleSet.Rules))
@@ -76,6 +79,7 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.True(t, seenTypes["new_issue"], "example alerts.yaml must include a new_issue rule")
 	assert.True(t, seenTypes["absence"], "example alerts.yaml must include an absence rule")
 	assert.True(t, seenTypes["percent_change"], "example alerts.yaml must include a percent_change rule")
+	assert.True(t, seenTypes["seasonal_baseline"], "example alerts.yaml must include a seasonal_baseline rule")
 	assert.True(t, seenNotifiers["game-alerts"], "example alerts.yaml must exercise the default notify destination")
 	assert.True(t, seenNotifiers["infra-critical"], "example alerts.yaml must exercise a per-rule notify override")
 	assert.True(t, seenSelfTelemetryIDs["observe-archive-sync-failed"], "example alerts.yaml must include an archive sync failure rule")
@@ -116,6 +120,28 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.Equal(t, int64(20), *percentChangeRule.MinBaselineSamples)
 	require.NotNil(t, percentChangeRule.Floor)
 	assert.InDelta(t, 50.0, *percentChangeRule.Floor, 1e-9)
+
+	seasonalRule, hasSeasonalRule := rulesByID["http-route-traffic-seasonal"]
+	require.True(t, hasSeasonalRule, "example alerts.yaml must include a seasonal_baseline rule")
+	assert.Equal(t, alertrule.TypeSeasonalBaseline, seasonalRule.Type)
+	assert.Equal(t, config.SpanCallsMetricName, seasonalRule.Metric)
+	assert.Equal(t, "sum", seasonalRule.Agg)
+	require.NotNil(t, seasonalRule.Period)
+	assert.Equal(t, 168*time.Hour, *seasonalRule.Period)
+	require.NotNil(t, seasonalRule.Periods)
+	assert.Equal(t, 4, *seasonalRule.Periods)
+	require.NotNil(t, seasonalRule.BaselineAgg)
+	assert.Equal(t, alertrule.BaselineAggMedian, *seasonalRule.BaselineAgg)
+	require.NotNil(t, seasonalRule.BandPercent)
+	assert.InDelta(t, 30.0, *seasonalRule.BandPercent, 1e-9)
+	require.NotNil(t, seasonalRule.MinPeriods)
+	assert.Equal(t, 3, *seasonalRule.MinPeriods)
+	require.NotNil(t, seasonalRule.MinSamples)
+	assert.Equal(t, int64(20), *seasonalRule.MinSamples)
+	require.NotNil(t, seasonalRule.MinBaselineSamples)
+	assert.Equal(t, int64(20), *seasonalRule.MinBaselineSamples)
+	require.NotNil(t, seasonalRule.Floor)
+	assert.InDelta(t, 50.0, *seasonalRule.Floor, 1e-9)
 
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
 	require.NoError(t, err)

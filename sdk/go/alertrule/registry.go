@@ -167,6 +167,31 @@ var (
 			DefaultWindow: DefaultWindow,
 			Validate:      ValidatePercentChangeRule,
 		},
+		{
+			Name:           TypeSeasonalBaseline,
+			RequiredFields: []string{"id", "type", "metric", "agg", "period", "periods"},
+			OptionalFields: []string{
+				"severity",
+				"project",
+				"window",
+				"where",
+				"group_by",
+				"baseline_agg",
+				"band_percent",
+				"band_absolute",
+				"min_periods",
+				"min_samples",
+				"min_baseline_samples",
+				"floor",
+				"for",
+				"repeat_interval",
+				"notify_resolved",
+				"notify",
+				"mention_role_id",
+			},
+			DefaultWindow: DefaultWindow,
+			Validate:      ValidateSeasonalBaselineRule,
+		},
 	}
 
 	ruleTypeByName map[string]RuleTypeSpec

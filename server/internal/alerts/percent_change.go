@@ -22,6 +22,10 @@ import (
 // from amplifying floating-point noise or emitting non-finite percent changes.
 const percentChangeDivisionGuard = 1e-12
 
+func isZeroBaseline(baseline float64) bool {
+	return baseline == 0 || math.Abs(baseline) < percentChangeDivisionGuard
+}
+
 type percentChangeStatus int
 
 const (
@@ -94,7 +98,7 @@ func computePercentChangeDecision(
 		return decision
 	}
 
-	if baseline.value == 0 || math.Abs(baseline.value) < percentChangeDivisionGuard {
+	if isZeroBaseline(baseline.value) {
 		decision.status = percentChangeZeroBaseline
 		return decision
 	}
@@ -170,7 +174,7 @@ func (e *Evaluator) evaluatePercentChangeLocked(ctx context.Context, rule config
 	}
 
 	isMetricForm := rule.Metric != "" || rule.Agg != ""
-	e.warnIfLookbackExceedsRetention(rule.ID, isMetricForm, totalLookback, baselineFrom)
+	e.warnIfLookbackExceedsRetention(rule, totalLookback, baselineFrom)
 
 	minSamples, minBaselineSamples, floor := resolvePercentChangeGuards(rule)
 	changeBound := *rule.ChangePercent
@@ -190,22 +194,79 @@ func (e *Evaluator) evaluatePercentChangeLocked(ctx context.Context, rule config
 	)
 }
 
-func (e *Evaluator) warnIfLookbackExceedsRetention(ruleID string, isMetricForm bool, totalLookback time.Duration, baselineFrom time.Time) {
-	effectiveRetention := e.logRetention
-	source := "logs"
-	if isMetricForm {
-		effectiveRetention = e.metricRetention
+// CheckLookbackExceedsRetention checks whether rule's total baseline lookback
+// exceeds the applicable effective retention horizon (metrics or logs).
+// Lookback-vs-retention overruns are advisory warnings rather than rejections.
+func CheckLookbackExceedsRetention(rule config.AlertRuleEntry, metricRetention, logRetention time.Duration) (lookback, effectiveRetention time.Duration, source string, exceeds bool) {
+	window := rule.Window
+	if window <= 0 {
+		window = alertrule.DefaultWindow
+	}
+
+	switch rule.Type {
+	case alertrule.TypePercentChange:
+		switch rule.Baseline {
+		case alertrule.BaselinePrevious:
+			if window > math.MaxInt64/2 {
+				lookback = math.MaxInt64
+			} else {
+				lookback = 2 * window
+			}
+		case alertrule.BaselineLag:
+			if rule.Lag == nil || *rule.Lag <= 0 {
+				return 0, 0, "", false
+			}
+			lag := *rule.Lag
+			if lag > math.MaxInt64-window {
+				lookback = math.MaxInt64
+			} else {
+				lookback = lag + window
+			}
+		default:
+			return 0, 0, "", false
+		}
+		if rule.Metric != "" || rule.Agg != "" {
+			source = "metrics"
+			effectiveRetention = metricRetention
+		} else {
+			source = "logs"
+			effectiveRetention = logRetention
+		}
+	case alertrule.TypeSeasonalBaseline:
+		if rule.Period == nil || *rule.Period <= 0 || rule.Periods == nil || *rule.Periods < 1 {
+			return 0, 0, "", false
+		}
+		period := *rule.Period
+		periods := *rule.Periods
+		if period > (math.MaxInt64-window)/time.Duration(periods) {
+			lookback = math.MaxInt64
+		} else {
+			lookback = time.Duration(periods)*period + window
+		}
 		source = "metrics"
+		effectiveRetention = metricRetention
+	default:
+		return 0, 0, "", false
 	}
-	if effectiveRetention > 0 && totalLookback > effectiveRetention {
-		e.logger.Warn("percent_change baseline lookback exceeds store retention; rule may be structurally inert",
-			"rule_id", ruleID,
-			"source", source,
-			"lookback", totalLookback.String(),
-			"effective_retention", effectiveRetention.String(),
-			"baseline_from", baselineFrom.UTC().Format(time.RFC3339),
-		)
+
+	exceeds = effectiveRetention > 0 && lookback > effectiveRetention
+	return lookback, effectiveRetention, source, exceeds
+}
+
+func (e *Evaluator) warnIfLookbackExceedsRetention(rule config.AlertRuleEntry, totalLookback time.Duration, baselineFrom time.Time) {
+	_, effectiveRetention, source, exceeds := CheckLookbackExceedsRetention(rule, e.metricRetention, e.logRetention)
+	if !exceeds {
+		return
 	}
+	e.recordEvaluationWarning(rule.Type, evalWarningRetentionExceeded)
+	e.logger.Warn(fmt.Sprintf("%s baseline lookback exceeds store retention; rule may be structurally inert", rule.Type),
+		"rule_id", rule.ID,
+		"rule_type", rule.Type,
+		"source", source,
+		"lookback", totalLookback.String(),
+		"effective_retention", effectiveRetention.String(),
+		"baseline_from", baselineFrom.UTC().Format(time.RFC3339),
+	)
 }
 
 type metricQueryWithOptionsBackend interface {

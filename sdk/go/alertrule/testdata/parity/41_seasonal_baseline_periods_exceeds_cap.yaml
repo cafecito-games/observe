@@ -1,0 +1,9 @@
+ruleset: oakhaven-server
+rules:
+  - id: sb-periods-cap
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    period: 24h
+    periods: 13
+    band_percent: 25

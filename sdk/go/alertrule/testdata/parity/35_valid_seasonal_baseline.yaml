@@ -1,0 +1,43 @@
+ruleset: oakhaven-server
+project: oakhaven
+notify: game-alerts
+
+rules:
+  - id: weekly-traffic-band-percent
+    type: seasonal_baseline
+    severity: warning
+    metric: span.calls
+    agg: sum
+    window: 1h
+    where:
+      span.op: http.server
+    group_by:
+      - span.route
+    period: 168h
+    periods: 4
+    baseline_agg: median
+    band_percent: 30
+    min_periods: 3
+    min_samples: 20
+    min_baseline_samples: 20
+    floor: 50
+  - id: daily-latency-band-absolute
+    type: seasonal_baseline
+    severity: critical
+    metric: game.tick.duration_ms
+    agg: p95
+    window: 15m
+    period: 24h
+    periods: 7
+    baseline_agg: avg
+    band_absolute: 10
+    min_samples: 0
+    min_baseline_samples: 0
+    floor: 0
+  - id: minimal-defaults-seasonal
+    type: seasonal_baseline
+    metric: game.players
+    agg: avg
+    period: 24h
+    periods: 4
+    band_percent: 25
