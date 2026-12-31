@@ -160,6 +160,13 @@ type QueryOptions struct {
 	// comparison window [from-(to-from), from) never overlaps points at From.
 	ExclusiveTo bool
 
+	// StrictBucketBounds restricts metric scans to stored buckets whose start
+	// timestamps lie inside the requested window ([From, To) when ExclusiveTo
+	// is true, or [From, To] when false), rounding unaligned lower and
+	// exclusive upper bounds upward to the serving bucket width instead of
+	// flooring From down into an earlier bucket.
+	StrictBucketBounds bool
+
 	// Budget, when non-nil, charges matched series and materialized points to a
 	// shared batch meter so work stops as soon as any aggregate limit is crossed.
 	Budget *QueryBudget

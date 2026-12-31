@@ -26,8 +26,9 @@ import (
 )
 
 type recordedMetricCall struct {
-	query       model.MetricQuery
-	exclusiveTo bool
+	query              model.MetricQuery
+	exclusiveTo        bool
+	strictBucketBounds bool
 }
 
 type seasonalRecordingBackend struct {
@@ -39,7 +40,7 @@ type seasonalRecordingBackend struct {
 
 func (b *seasonalRecordingBackend) QueryMetrics(_ context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
 	b.mu.Lock()
-	b.calls = append(b.calls, recordedMetricCall{query: query, exclusiveTo: false})
+	b.calls = append(b.calls, recordedMetricCall{query: query, exclusiveTo: false, strictBucketBounds: false})
 	fn := b.fn
 	b.mu.Unlock()
 	if fn == nil {
@@ -50,7 +51,11 @@ func (b *seasonalRecordingBackend) QueryMetrics(_ context.Context, query model.M
 
 func (b *seasonalRecordingBackend) QueryMetricsWithOptions(_ context.Context, query model.MetricQuery, opts model.QueryOptions) (*model.MetricQueryResult, error) {
 	b.mu.Lock()
-	b.calls = append(b.calls, recordedMetricCall{query: query, exclusiveTo: opts.ExclusiveTo})
+	b.calls = append(b.calls, recordedMetricCall{
+		query:              query,
+		exclusiveTo:        opts.ExclusiveTo,
+		strictBucketBounds: opts.StrictBucketBounds,
+	})
 	fn := b.fn
 	b.mu.Unlock()
 	if fn == nil {
@@ -171,6 +176,84 @@ func TestComputeSeasonalBaselineDecision(t *testing.T) {
 			wantDeviation: 25,
 			wantBaseline:  100,
 			wantUsable:    4,
+		},
+		{
+			name:    "band_percent exact +7% boundary (107 vs 100) does not falsely breach from float rounding",
+			current: metricWindowSample{value: 107, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 100, hasValue: true, samples: 20},
+				{value: 100, hasValue: true, samples: 20},
+				{value: 100, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(3, 3, alertrule.BaselineAggMedian, seasonalBandPercent, 7, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: false,
+			wantHasDev:    true,
+			wantDeviation: 7,
+			wantBaseline:  100,
+			wantUsable:    3,
+		},
+		{
+			name:    "band_percent exact -7% boundary (93 vs 100) does not falsely breach from float rounding",
+			current: metricWindowSample{value: 93, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 100, hasValue: true, samples: 20},
+				{value: 100, hasValue: true, samples: 20},
+				{value: 100, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(3, 3, alertrule.BaselineAggMedian, seasonalBandPercent, 7, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: false,
+			wantHasDev:    true,
+			wantDeviation: -7,
+			wantBaseline:  100,
+			wantUsable:    3,
+		},
+		{
+			name:    "band_percent exact +14% boundary (114 vs 100) does not falsely breach",
+			current: metricWindowSample{value: 114, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 100, hasValue: true, samples: 20},
+				{value: 100, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(2, 2, alertrule.BaselineAggAvg, seasonalBandPercent, 14, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: false,
+			wantHasDev:    true,
+			wantDeviation: 14,
+			wantBaseline:  100,
+			wantUsable:    2,
+		},
+		{
+			name:    "band_percent just outside +7% boundary (107.0001 vs 100) breaches",
+			current: metricWindowSample{value: 107.0001, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 100, hasValue: true, samples: 20},
+				{value: 100, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(2, 2, alertrule.BaselineAggMedian, seasonalBandPercent, 7, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: true,
+			wantHasDev:    true,
+			wantDeviation: 7.0001,
+			wantBaseline:  100,
+			wantUsable:    2,
+		},
+		{
+			name:    "band_percent large values use overflow-safe fallback cleanly",
+			current: metricWindowSample{value: 1.5e307, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 1e307, hasValue: true, samples: 20},
+				{value: 1e307, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(2, 2, alertrule.BaselineAggMedian, seasonalBandPercent, 25, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: true,
+			wantHasDev:    true,
+			wantDeviation: 50,
+			wantBaseline:  1e307,
+			wantUsable:    2,
+			wantDelta:     1e295,
 		},
 		{
 			name:    "band_percent avg over even count (4)",
@@ -471,19 +554,21 @@ func TestEvaluator_SeasonalBaselineWindowArithmeticAndExclusivity(t *testing.T) 
 			calls := backend.snapshotCalls()
 			require.Len(t, calls, 1+tc.periods)
 
-			// Call 0: current window [now-window, now], omits RawOnly, inclusive To.
+			// Call 0: current window [now-window, now), omits RawOnly, sets strict half-open bounds.
 			assert.False(t, calls[0].query.RawOnly, "current read must omit RawOnly")
-			assert.False(t, calls[0].exclusiveTo, "current read must not set ExclusiveTo")
+			assert.True(t, calls[0].exclusiveTo, "current read must set ExclusiveTo for symmetric bucket counts")
+			assert.True(t, calls[0].strictBucketBounds, "current read must set StrictBucketBounds")
 			assert.Equal(t, now.Add(-tc.window), calls[0].query.From)
 			assert.Equal(t, now, calls[0].query.To)
 			assert.Equal(t, tc.window, calls[0].query.Step)
 
-			// Calls 1..periods: baseline windows shifted by -k*period, omitting RawOnly and setting ExclusiveTo.
+			// Calls 1..periods: baseline windows shifted by -k*period, omitting RawOnly and setting strict half-open bounds.
 			for k := 1; k <= tc.periods; k++ {
 				call := calls[k]
 				offset := time.Duration(k) * tc.period
 				assert.False(t, call.query.RawOnly, "period %d baseline read must omit RawOnly", k)
 				assert.True(t, call.exclusiveTo, "period %d baseline read must set ExclusiveTo", k)
+				assert.True(t, call.strictBucketBounds, "period %d baseline read must set StrictBucketBounds", k)
 				assert.Equal(t, now.Add(-tc.window).Add(-offset), call.query.From, "period %d From mismatch", k)
 				assert.Equal(t, now.Add(-offset), call.query.To, "period %d To mismatch", k)
 				assert.Equal(t, tc.window, call.query.Step, "period %d Step mismatch", k)
@@ -501,8 +586,8 @@ func TestEvaluator_SeasonalBaselineWeeklyShapeBandPercentAndAbsolute(t *testing.
 	runEval := func(t *testing.T, rule config.AlertRuleEntry, currentVal float64, periodVals []float64) ([]Notification, model.AlertState) {
 		t.Helper()
 		backend := &seasonalRecordingBackend{
-			fn: func(query model.MetricQuery, exclusiveTo bool) (*model.MetricQueryResult, error) {
-				if !exclusiveTo {
+			fn: func(query model.MetricQuery, _ bool) (*model.MetricQueryResult, error) {
+				if query.To.Equal(now) {
 					return &model.MetricQueryResult{
 						Name:   query.Name,
 						Series: []model.MetricSeriesResult{makeMetricSeries(query.Name, rule.Agg, currentVal, 25, nil)},
@@ -617,8 +702,8 @@ func TestEvaluator_SeasonalBaselineHistoryShortfallWarningAndSummary(t *testing.
 	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
 
 	backend := &seasonalRecordingBackend{
-		fn: func(query model.MetricQuery, exclusiveTo bool) (*model.MetricQueryResult, error) {
-			if !exclusiveTo {
+		fn: func(query model.MetricQuery, _ bool) (*model.MetricQueryResult, error) {
+			if query.To.Equal(now) {
 				return &model.MetricQueryResult{
 					Name:   query.Name,
 					Series: []model.MetricSeriesResult{makeMetricSeries(query.Name, "sum", 500, 20, nil)},
@@ -698,8 +783,8 @@ func TestEvaluator_SeasonalBaselineResolutionUnavailable(t *testing.T) {
 		t.Parallel()
 
 		backend := &seasonalRecordingBackend{
-			fn: func(query model.MetricQuery, exclusiveTo bool) (*model.MetricQueryResult, error) {
-				if !exclusiveTo {
+			fn: func(query model.MetricQuery, _ bool) (*model.MetricQueryResult, error) {
+				if query.To.Equal(now) {
 					return &model.MetricQueryResult{
 						Name:   query.Name,
 						Series: []model.MetricSeriesResult{makeMetricSeries(query.Name, "avg", 150, 20, nil)},
@@ -771,8 +856,8 @@ func TestEvaluator_SeasonalBaselineResolutionUnavailable(t *testing.T) {
 		t.Parallel()
 
 		backend := &seasonalRecordingBackend{
-			fn: func(query model.MetricQuery, exclusiveTo bool) (*model.MetricQueryResult, error) {
-				if !exclusiveTo {
+			fn: func(query model.MetricQuery, _ bool) (*model.MetricQueryResult, error) {
+				if query.To.Equal(now) {
 					return &model.MetricQueryResult{
 						Name:   query.Name,
 						Series: []model.MetricSeriesResult{makeMetricSeries(query.Name, "avg", 150, 20, nil)},
@@ -838,8 +923,8 @@ func TestEvaluator_SeasonalBaselineReadErrorWritesNoState(t *testing.T) {
 		t.Parallel()
 
 		backend := &seasonalRecordingBackend{
-			fn: func(_ model.MetricQuery, exclusiveTo bool) (*model.MetricQueryResult, error) {
-				if !exclusiveTo {
+			fn: func(query model.MetricQuery, _ bool) (*model.MetricQueryResult, error) {
+				if query.To.Equal(now) {
 					return nil, errors.New("sqlite busy")
 				}
 				return &model.MetricQueryResult{}, nil
@@ -926,8 +1011,8 @@ func TestEvaluator_SeasonalBaselineGroupedPartialPeriodsAndDisappearedGroups(t *
 	phase := 0
 
 	backend := &seasonalRecordingBackend{
-		fn: func(query model.MetricQuery, exclusiveTo bool) (*model.MetricQueryResult, error) {
-			if !exclusiveTo {
+		fn: func(query model.MetricQuery, _ bool) (*model.MetricQueryResult, error) {
+			if query.To.Equal(curTime) {
 				if phase == 0 {
 					return &model.MetricQueryResult{
 						Name: query.Name,
@@ -1297,4 +1382,131 @@ func TestSeasonalBaselineSummaryPrecisionAndPrefix(t *testing.T) {
 	})
 	assert.True(t, strings.HasPrefix(zeroSummary, "Seasonal baseline "))
 	assert.Contains(t, zeroSummary, "percent deviation is undefined against zero baseline")
+}
+
+func TestEvaluator_SeasonalBaselineUnalignedAndAlignedTicksNoFalseFire(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	runCase := func(t *testing.T, evalNow time.Time, sampleOffsets []time.Duration, currentSamples int) ([]Notification, model.AlertState) {
+		t.Helper()
+
+		st, err := storage.Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			RetentionDays: 14,
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = st.Close() })
+
+		var metrics []model.MetricSample
+		for idx, ts := range sampleOffsets {
+			count := 20
+			if idx == len(sampleOffsets)-1 {
+				count = currentSamples
+			}
+			baseTS := evalNow.Add(ts)
+			for i := range count {
+				metrics = append(metrics, model.MetricSample{
+					Timestamp: baseTS.Add(time.Duration(i) * time.Millisecond),
+					ProjectID: "1",
+					Name:      "game.requests.total",
+					Type:      model.MetricTypeCounter,
+					Value:     1,
+				})
+			}
+		}
+		require.NoError(t, st.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    evalNow,
+			Metrics:   metrics,
+		}))
+		require.NoError(t, st.Flush(ctx))
+
+		notifier := &recordingNotifier{}
+		eval := NewEvaluator(
+			config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+				ID:                 "unaligned-seasonal-sum",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Project:            "game",
+				Metric:             "game.requests.total",
+				Agg:                "sum",
+				Window:             time.Minute,
+				Period:             new(time.Minute),
+				Periods:            new(3),
+				BaselineAgg:        new(alertrule.BaselineAggMedian),
+				BandPercent:        new(30.0),
+				MinSamples:         new(int64(10)),
+				MinBaselineSamples: new(int64(10)),
+			}}},
+			st,
+			st,
+			NewSingleNotifierRegistry(notifier),
+			WithClock(func() time.Time { return evalNow }),
+		)
+
+		require.NoError(t, eval.EvaluateOnce(ctx))
+		states, err := st.LoadAlertStates(ctx)
+		require.NoError(t, err)
+		require.Len(t, states, 1)
+		return notifier.snapshot(), states[0]
+	}
+
+	// Repeating identical traffic at second :41 of every minute (11:58:41, 11:59:41, 12:00:41, 12:01:41),
+	// evaluated at unaligned tick 12:01:49 UTC on an unsealed daily partition (10s buckets).
+	t.Run("unaligned tick 12:01:49 does not double-count current bucket", func(t *testing.T) {
+		t.Parallel()
+		evalNow := time.Date(2026, 12, 31, 12, 1, 49, 0, time.UTC)
+		// Offsets relative to 12:01:49 -> 11:58:41, 11:59:41, 12:00:41, 12:01:41
+		offsets := []time.Duration{-3*time.Minute - 8*time.Second, -2*time.Minute - 8*time.Second, -time.Minute - 8*time.Second, -8 * time.Second}
+		events, state := runCase(t, evalNow, offsets, 20)
+		assert.Empty(t, events, "steady repeating traffic must not falsely fire on unaligned evaluation tick")
+		assert.Equal(t, model.AlertStatusOK, state.State)
+		require.NotNil(t, state.LastValue)
+		assert.InDelta(t, 0.0, *state.LastValue, 1e-9)
+	})
+
+	// Repeating identical traffic at exact 10s boundary :40.000, evaluated at exact aligned tick 12:01:40.000 UTC.
+	t.Run("exact aligned tick 12:01:40.000 does not count extra boundary bucket", func(t *testing.T) {
+		t.Parallel()
+		evalNow := time.Date(2026, 12, 31, 12, 1, 40, 0, time.UTC)
+		// 11:57:40, 11:58:40, 11:59:40, 12:00:40, and exact-boundary 12:01:40
+		offsets := []time.Duration{-4 * time.Minute, -3 * time.Minute, -2 * time.Minute, -time.Minute, 0}
+		events, state := runCase(t, evalNow, offsets, 20)
+		assert.Empty(t, events, "steady repeating traffic must not falsely fire on exact aligned tick")
+		assert.Equal(t, model.AlertStatusOK, state.State)
+		require.NotNil(t, state.LastValue)
+		assert.InDelta(t, 0.0, *state.LastValue, 1e-9)
+	})
+
+	// Sub-second unaligned tick 12:01:40.500 UTC with samples at :40.200 of every minute.
+	t.Run("sub-second unaligned tick 12:01:40.500 keeps bucket counts symmetric", func(t *testing.T) {
+		t.Parallel()
+		evalNow := time.Date(2026, 12, 31, 12, 1, 40, 500_000_000, time.UTC)
+		offsets := []time.Duration{
+			-3*time.Minute - 300*time.Millisecond,
+			-2*time.Minute - 300*time.Millisecond,
+			-time.Minute - 300*time.Millisecond,
+			-300 * time.Millisecond,
+		}
+		events, state := runCase(t, evalNow, offsets, 20)
+		assert.Empty(t, events)
+		assert.Equal(t, model.AlertStatusOK, state.State)
+		require.NotNil(t, state.LastValue)
+		assert.InDelta(t, 0.0, *state.LastValue, 1e-9)
+	})
+
+	// Genuine +100% spike at 12:01:41 evaluated at 12:01:49 UTC MUST fire cleanly.
+	t.Run("unaligned tick 12:01:49 fires on genuine spike in live bucket", func(t *testing.T) {
+		t.Parallel()
+		evalNow := time.Date(2026, 12, 31, 12, 1, 49, 0, time.UTC)
+		offsets := []time.Duration{-3*time.Minute - 8*time.Second, -2*time.Minute - 8*time.Second, -time.Minute - 8*time.Second, -8 * time.Second}
+		events, state := runCase(t, evalNow, offsets, 40)
+		require.Len(t, events, 1)
+		assert.Equal(t, TransitionFiring, events[0].Transition)
+		assert.Equal(t, model.AlertStatusFiring, state.State)
+		require.NotNil(t, state.LastValue)
+		assert.InDelta(t, 100.0, *state.LastValue, 1e-9)
+	})
 }

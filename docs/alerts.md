@@ -652,11 +652,12 @@ Sparse-series guards are first-class parts of the contract so low-volume noise c
 
 #### Seasonal alerting with `seasonal_baseline`
 
-`seasonal_baseline` compares the current window (`[now-window, now]`) against a baseline built
+`seasonal_baseline` compares the current window (`[now-window, now)`) against a baseline built
 from the same window shifted back across the last `periods` intervals (`[now-k*period-window,
-now-k*period)` for `k = 1..periods`, using an exclusive upper bound so adjacent windows never
-double-count boundary buckets). Both current and historical reads route through Observe's coarse
-metric rollup tiers (`1h` / `1d`) when available.
+now-k*period)` for `k = 1..periods`, using strict half-open bucket bounds so current and prior
+windows always cover identical bucket counts and never double-count boundary buckets). Both current
+and historical reads route through Observe's coarse metric rollup tiers (`1h` / `1d`) when
+available.
 
 - **Metrics-only (no log form):** unlike `percent_change`, `seasonal_baseline` accepts metric
   rules only (`metric` and `agg` are required, and log selectors `levels`, `service`, `server_id`,

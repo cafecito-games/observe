@@ -619,6 +619,21 @@ func floorToSeconds(timestamp, bucketSec int64) int64 {
 	return timestamp - offset
 }
 
+func ceilTimeToSeconds(t time.Time, bucketSec int64) int64 {
+	sec := t.Unix()
+	if t.Nanosecond() > 0 {
+		sec++
+	}
+	if bucketSec <= 1 {
+		return sec
+	}
+	floor := floorToSeconds(sec, bucketSec)
+	if floor == sec {
+		return sec
+	}
+	return floor + bucketSec
+}
+
 // ResolveMetricQueryStep resolves the effective bucket aggregation step for a
 // metric window using the store's tier routing rules. It satisfies
 // batchmetrics.MetricStepPromoter so batch queries with an omitted step can

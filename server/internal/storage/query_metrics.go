@@ -320,7 +320,12 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 
 			queryFromSec := floorToSeconds(from.Unix(), bucketSec)
 			queryToSec := toSec
-			if opts.ExclusiveTo {
+			if opts.StrictBucketBounds {
+				queryFromSec = ceilTimeToSeconds(from, bucketSec)
+				if opts.ExclusiveTo {
+					queryToSec = ceilTimeToSeconds(to, bucketSec)
+				}
+			} else if opts.ExclusiveTo {
 				queryToSec = floorToSeconds(to.Unix(), bucketSec)
 			}
 

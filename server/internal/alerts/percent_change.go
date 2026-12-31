@@ -26,6 +26,37 @@ func isZeroBaseline(baseline float64) bool {
 	return baseline == 0 || math.Abs(baseline) < percentChangeDivisionGuard
 }
 
+// computeRelativePercentChange computes ((current - baseline) / |baseline|) * 100
+// while multiplying before dividing when safe from overflow so exact integer
+// percentage changes (such as 107 vs 100 = 7%) do not incur IEEE 754 drift.
+func computeRelativePercentChange(current, baseline float64) (float64, bool) {
+	absBase := math.Abs(baseline)
+	diff := current - baseline
+	scaled := diff * 100
+	var pct float64
+	if !math.IsInf(scaled, 0) {
+		pct = scaled / absBase
+	} else {
+		pct = (diff / absBase) * 100
+	}
+	if math.IsNaN(pct) || math.IsInf(pct, 0) {
+		return 0, false
+	}
+	return pct, true
+}
+
+// exceedsPercentBand evaluates |((current - baseline) / |baseline|) * 100| > bandBound
+// using scaled multiplication when overflow-free so exact boundaries (for
+// example 107 or 93 against 100 with band_percent=7) remain non-breaching.
+func exceedsPercentBand(current, baseline, bandBound, deviation float64) bool {
+	lhs := math.Abs(current-baseline) * 100
+	rhs := bandBound * math.Abs(baseline)
+	if !math.IsInf(lhs, 0) && !math.IsInf(rhs, 0) && !math.IsNaN(lhs) && !math.IsNaN(rhs) {
+		return lhs > rhs
+	}
+	return math.Abs(deviation) > bandBound
+}
+
 type percentChangeStatus int
 
 const (
@@ -103,8 +134,8 @@ func computePercentChangeDecision(
 		return decision
 	}
 
-	change := ((current.value - baseline.value) / math.Abs(baseline.value)) * 100
-	if math.IsNaN(change) || math.IsInf(change, 0) {
+	change, ok := computeRelativePercentChange(current.value, baseline.value)
+	if !ok {
 		decision.status = percentChangeNonFiniteChange
 		return decision
 	}
@@ -275,7 +306,10 @@ type metricQueryWithOptionsBackend interface {
 
 func (e *Evaluator) queryMetricsExclusiveTo(ctx context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
 	if optBackend, ok := e.backend.(metricQueryWithOptionsBackend); ok {
-		return optBackend.QueryMetricsWithOptions(ctx, query, model.QueryOptions{ExclusiveTo: true})
+		return optBackend.QueryMetricsWithOptions(ctx, query, model.QueryOptions{
+			ExclusiveTo:        true,
+			StrictBucketBounds: true,
+		})
 	}
 	return e.backend.QueryMetrics(ctx, query)
 }
@@ -344,7 +378,7 @@ func (e *Evaluator) evaluatePercentChangeMetricsLocked(
 	floor float64,
 	now time.Time,
 ) error {
-	currentResult, err := e.backend.QueryMetrics(ctx, model.MetricQuery{
+	currentResult, err := e.queryMetricsExclusiveTo(ctx, model.MetricQuery{
 		Project:      rule.Project,
 		Name:         rule.Metric,
 		From:         currentFrom,

@@ -128,6 +128,20 @@ func TestComputePercentChangeDecision(t *testing.T) {
 			wantChange:    0,
 		},
 		{
+			name:          "exact +7 percent boundary (107 vs 100) does not falsely breach > 7",
+			current:       metricWindowSample{value: 107, hasValue: true, samples: 10},
+			baseline:      metricWindowSample{value: 100, hasValue: true, samples: 10},
+			op:            ">",
+			bound:         7,
+			minSamples:    10,
+			minBaseline:   10,
+			floor:         0,
+			wantStatus:    percentChangeEvaluated,
+			wantBreaching: false,
+			wantHasChange: true,
+			wantChange:    7,
+		},
+		{
 			name:          "current sample shortfall suppresses breach",
 			current:       metricWindowSample{value: 45, hasValue: true, samples: 3},
 			baseline:      metricWindowSample{value: 20, hasValue: true, samples: 20},
@@ -1403,6 +1417,71 @@ func TestEvaluator_PercentChangeBaselineExcludesCurrentWindowBoundaryBucket(t *t
 	require.Len(t, states, 1)
 	assert.Equal(t, model.AlertStatusOK, states[0].State)
 	assert.Contains(t, states[0].LastMessage, "baseline (previous 1m0s) unavailable with 0 samples")
+
+	t.Run("unaligned tick 12:01:49 keeps current and previous bucket counts symmetric", func(t *testing.T) {
+		t.Parallel()
+
+		st2, err := storage.Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			RetentionDays: 14,
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = st2.Close() })
+
+		unalignedNow := time.Date(2026, 12, 31, 12, 1, 49, 0, time.UTC)
+		var unalignedSamples []model.MetricSample
+		for _, ts := range []time.Time{
+			time.Date(2026, 12, 31, 12, 0, 41, 0, time.UTC),
+			time.Date(2026, 12, 31, 12, 1, 41, 0, time.UTC),
+		} {
+			for i := range 20 {
+				unalignedSamples = append(unalignedSamples, model.MetricSample{
+					Timestamp: ts.Add(time.Duration(i) * time.Millisecond),
+					ProjectID: "1",
+					Name:      "game.requests.total",
+					Type:      model.MetricTypeCounter,
+					Value:     1,
+				})
+			}
+		}
+		require.NoError(t, st2.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    unalignedNow,
+			Metrics:   unalignedSamples,
+		}))
+		require.NoError(t, st2.Flush(ctx))
+
+		n2 := &recordingNotifier{}
+		eval2 := NewEvaluator(
+			config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+				ID:                 "unaligned-percent-change-sum",
+				Type:               alertrule.TypePercentChange,
+				Project:            "game",
+				Metric:             "game.requests.total",
+				Agg:                "sum",
+				Window:             time.Minute,
+				Baseline:           alertrule.BaselinePrevious,
+				Op:                 ">",
+				ChangePercent:      new(30.0),
+				MinSamples:         new(int64(10)),
+				MinBaselineSamples: new(int64(10)),
+			}}},
+			st2,
+			st2,
+			NewSingleNotifierRegistry(n2),
+			WithClock(func() time.Time { return unalignedNow }),
+		)
+
+		require.NoError(t, eval2.EvaluateOnce(ctx))
+		assert.Empty(t, n2.snapshot())
+		stStates, err := st2.LoadAlertStates(ctx)
+		require.NoError(t, err)
+		require.Len(t, stStates, 1)
+		assert.Equal(t, model.AlertStatusOK, stStates[0].State)
+		require.NotNil(t, stStates[0].LastValue)
+		assert.InDelta(t, 0.0, *stStates[0].LastValue, 1e-9)
+	})
 }
 
 func TestEvaluator_PercentChangeTruncatedLogPaginationFailsClosed(t *testing.T) {

@@ -280,14 +280,18 @@ func computeSeasonalBaselineDecision(
 			decision.status = seasonalBaselineZeroBaseline
 			return decision
 		}
-		deviation = ((current.value - baseline) / math.Abs(baseline)) * 100
+		var ok bool
+		deviation, ok = computeRelativePercentChange(current.value, baseline)
+		if !ok {
+			decision.status = seasonalBaselineNonFiniteDeviation
+			return decision
+		}
 	case seasonalBandAbsolute:
 		deviation = current.value - baseline
-	}
-
-	if math.IsNaN(deviation) || math.IsInf(deviation, 0) {
-		decision.status = seasonalBaselineNonFiniteDeviation
-		return decision
+		if math.IsNaN(deviation) || math.IsInf(deviation, 0) {
+			decision.status = seasonalBaselineNonFiniteDeviation
+			return decision
+		}
 	}
 	decision.deviation = &deviation
 
@@ -297,7 +301,12 @@ func computeSeasonalBaselineDecision(
 	}
 
 	decision.status = seasonalBaselineEvaluated
-	decision.breaching = math.Abs(deviation) > cfg.bandBound
+	switch cfg.bandMode {
+	case seasonalBandPercent:
+		decision.breaching = exceedsPercentBand(current.value, baseline, cfg.bandBound, deviation)
+	case seasonalBandAbsolute:
+		decision.breaching = math.Abs(deviation) > cfg.bandBound
+	}
 	return decision
 }
 
@@ -309,7 +318,7 @@ func (e *Evaluator) evaluateSeasonalBaselineLocked(ctx context.Context, rule con
 
 	e.warnIfLookbackExceedsRetention(rule, cfg.totalLookback, cfg.oldestFrom)
 
-	currentResult, err := e.backend.QueryMetrics(ctx, model.MetricQuery{
+	currentResult, err := e.queryMetricsExclusiveTo(ctx, model.MetricQuery{
 		Project:      rule.Project,
 		Name:         rule.Metric,
 		From:         cfg.currentFrom,
