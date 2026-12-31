@@ -164,6 +164,7 @@ private enum DistributionMappingFixtures {
           "name": "game.tick.duration_ms",
           "from": "2026-12-09T20:41:39Z",
           "to": "2026-12-09T21:01:39Z",
+          "resolution": 60000000000,
           "series": [
             {
               "type": "distribution",
@@ -193,15 +194,18 @@ private enum DistributionMappingFixtures {
         """
 
     static let emptyJSON = """
-        {"name":"game.tick.duration_ms","from":"2026-12-09T20:41:39Z","to":"2026-12-09T21:01:39Z","series":[]}
+        {"name":"game.tick.duration_ms","from":"2026-12-09T20:41:39Z",
+         "to":"2026-12-09T21:01:39Z","resolution":60000000000,"series":[]}
         """
 
     static let blankNameJSON = """
-        {"name":" ","from":"2026-12-09T20:41:39Z","to":"2026-12-09T21:01:39Z","series":[]}
+        {"name":" ","from":"2026-12-09T20:41:39Z",
+         "to":"2026-12-09T21:01:39Z","resolution":60000000000,"series":[]}
         """
 
     static let reversedWindowJSON = """
-        {"name":"tick","from":"2026-12-09T21:01:39Z","to":"2026-12-09T20:41:39Z","series":[]}
+        {"name":"tick","from":"2026-12-09T21:01:39Z",
+         "to":"2026-12-09T20:41:39Z","resolution":60000000000,"series":[]}
         """
 
     static func wrap(seriesBody: String) -> String {
@@ -210,6 +214,7 @@ private enum DistributionMappingFixtures {
           "name": "game.tick.duration_ms",
           "from": "2026-12-09T20:41:39Z",
           "to": "2026-12-09T21:01:39Z",
+          "resolution": 60000000000,
           "series": [\(seriesBody)]
         }
         """

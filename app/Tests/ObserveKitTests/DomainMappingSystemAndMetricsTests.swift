@@ -328,6 +328,7 @@ private enum SystemMetricsFixtures {
           "from": "2026-12-07T11:00:00.123456789Z",
           "to": "2026-12-07T12:00:00Z",
           "step": 60000000000,
+          "resolution": 60000000000,
           "series": [
             {
               "name": "game.tick.duration_ms", "type": "distribution", "unit": "millisecond",
@@ -346,11 +347,13 @@ private enum SystemMetricsFixtures {
         """
 
     static let zeroStepMetricQueryJSON = """
-        {"name":"tick","from":"2026-12-07T11:00:00Z","to":"2026-12-07T12:00:00Z","step":0,"series":[]}
+        {"name":"tick","from":"2026-12-07T11:00:00Z","to":"2026-12-07T12:00:00Z",
+         "step":0,"resolution":60000000000,"series":[]}
         """
 
     static let reversedRangeMetricQueryJSON = """
-        {"name":"tick","from":"2026-12-07T12:00:00Z","to":"2026-12-07T11:00:00Z","step":10000000000,"series":[]}
+        {"name":"tick","from":"2026-12-07T12:00:00Z","to":"2026-12-07T11:00:00Z",
+         "step":10000000000,"resolution":10000000000,"series":[]}
         """
 
     static let logPageJSON = """

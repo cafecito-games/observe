@@ -160,6 +160,7 @@ private enum BoxPlotDecodingJSONFixtures {
           "name": "api.latency",
           "from": "2026-12-08T00:00:00Z",
           "to": "2026-12-08T00:01:00Z",
+          "resolution": 10000000000,
           "series": [
             {
               "type": "distribution",
@@ -180,6 +181,7 @@ private enum BoxPlotDecodingJSONFixtures {
           "name": "api.latency",
           "from": "2026-12-08T00:00:00Z",
           "to": "2026-12-08T00:01:00Z",
+          "resolution": 10000000000,
           "series": [
             {
               "type": "distribution",
