@@ -159,7 +159,7 @@ func (s *Store) deleteMetricsLocked(
 			}
 		}
 
-		if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, matchedByID, allDays, reconciledDays, hasFrom, fromSec, hasTo, toSec, true, nil, result); err != nil {
+		if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, matchedByID, allDays, reconciledDays, hasFrom, fromSec, hasTo, toSec, true, nil, nil, result); err != nil {
 			return nil, err
 		}
 
@@ -261,11 +261,17 @@ func (s *Store) deleteMetricsLocked(
 		}
 	}
 
-	if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, matchedByID, allDays, nil, hasFrom, fromSec, hasTo, toSec, false, remainingAfterDaily, result); err != nil {
+	if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, matchedByID, allDays, nil, hasFrom, fromSec, hasTo, toSec, false, remainingAfterDaily, surviving, result); err != nil {
 		return nil, err
 	}
 
-	if err := s.findSeriesWithSurvivingCoarsePoints(ctx, remainingAfterDaily, matchedByID, surviving, hasFrom, fromSec, hasTo, toSec, false); err != nil {
+	remainingAfterNonOverlapping := make([]int64, 0, len(remainingAfterDaily))
+	for _, id := range remainingAfterDaily {
+		if !surviving[id] {
+			remainingAfterNonOverlapping = append(remainingAfterNonOverlapping, id)
+		}
+	}
+	if err := s.findSeriesWithSurvivingCoarsePoints(ctx, remainingAfterNonOverlapping, matchedByID, surviving, hasFrom, fromSec, hasTo, toSec, false); err != nil {
 		return nil, err
 	}
 	toPrune := make([]int64, 0, len(matchedIDs))

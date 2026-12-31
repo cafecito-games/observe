@@ -720,6 +720,7 @@ func (s *Store) deleteMetricsCoarsePass(
 	toSec int64,
 	dryRun bool,
 	remainingAfterDaily []int64,
+	surviving map[int64]bool,
 	result *model.MetricDeleteResult,
 ) error {
 	tiers := s.cfg.EffectiveMetricRollupTiers()
@@ -777,7 +778,9 @@ func (s *Store) deleteMetricsCoarsePass(
 	}
 
 	// Pre-validate every non-overlapping coarse period that series-pruning
-	// survival checks will inspect before applying any coarse mutations.
+	// survival checks will inspect (including metric_buckets readability)
+	// before applying any coarse mutations, recording non-overlapping survivors
+	// in the same pass.
 	if len(remainingAfterDaily) > 0 {
 		for _, tier := range tiers {
 			allPeriods, err := s.listRollupPeriods(tier.Resolution.Name)
@@ -792,8 +795,20 @@ func (s *Store) deleteMetricsCoarsePass(
 					continue
 				}
 				if err := s.withReadRollupPartition(tier.Resolution, periodKey, func(db *sql.DB) error {
-					_, idErr := verifyCoarseSeriesIdentities(ctx, db, tier.Resolution.Name, periodKey, matchedByID, remainingAfterDaily)
-					return idErr
+					if _, idErr := verifyCoarseSeriesIdentities(ctx, db, tier.Resolution.Name, periodKey, matchedByID, remainingAfterDaily); idErr != nil {
+						return idErr
+					}
+					queries := rollupdb.New(db)
+					for _, id := range remainingAfterDaily {
+						present, queryErr := queries.HasAnyCoarseBucketForSeries(ctx, id)
+						if queryErr != nil {
+							return queryErr
+						}
+						if present > 0 && surviving != nil {
+							surviving[id] = true
+						}
+					}
+					return nil
 				}); err != nil {
 					return fmt.Errorf("validate coarse rollup %q/%q: %w", tier.Resolution.Name, periodKey, err)
 				}

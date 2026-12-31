@@ -1323,11 +1323,17 @@ func TestDeleteMetricsCoarseReusedSeriesIDIdentityConflictFailsClosed(t *testing
 	require.Equal(t, origSeriesID, reusedID, "expected SQLite to reuse deleted series_id")
 	require.NoError(t, store2.Close())
 
-	// 3. Re-enable rollups and attempt to delete project B's series:
-	// both dry-run and live MUST fail closed on identity conflict and leave project A's coarse buckets untouched.
+	// 3. Re-enable rollups, run maintenance to attempt sealing project B's day
+	// into the same coarse files (which must fail closed without overwriting
+	// project A's metric_series snapshot), and attempt to delete project B's
+	// series: both maintenance and delete (dry-run + live) MUST fail closed on
+	// identity conflict and leave project A's coarse buckets untouched.
 	store3, err := Open(enabledCfg, testProjects(), WithoutProjectUsageWarmup())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store3.Close()) })
+
+	maintErr := store3.RunMaintenance(ctx, day2.Add(24*time.Hour), nil)
+	require.ErrorIs(t, maintErr, errCoarseSeriesIdentityConflict)
 
 	_, err = store3.DeleteMetrics(ctx, model.MetricDeleteFilter{
 		Project: "game-client",
@@ -1421,6 +1427,90 @@ func TestDeleteMetricsCoarseUnreadableNonOverlappingPeriodFailsBeforeWrites(t *t
 	require.Error(t, err)
 
 	// Both overlapping periods (Nov 1h and yearly 1d) must remain completely untouched.
+	novAfter, err := os.ReadFile(novPath)
+	require.NoError(t, err)
+	yearAfter, err := os.ReadFile(yearPath)
+	require.NoError(t, err)
+	assert.Equal(t, novBefore, novAfter)
+	assert.Equal(t, yearBefore, yearAfter)
+	assert.Len(t, readAllCoarseBuckets(t, reopened, res1h, "2026-11"), 1)
+	assert.Len(t, readAllCoarseBuckets(t, reopened, res1d, "2026"), 2)
+}
+
+func TestDeleteMetricsCoarseCorruptNonOverlappingMetricBucketsFailsBeforeWrites(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	res1h := mustCoarseRes(t, "1h")
+	res1d := mustCoarseRes(t, "1d")
+
+	cfg := config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       7,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       100 * time.Millisecond,
+	}
+
+	novDay := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	decDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	pruneNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	store, err := Open(cfg, testProjects())
+	require.NoError(t, err)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    novDay,
+		Metrics: []model.MetricSample{
+			{Timestamp: novDay, ProjectID: "game-server", Name: "corruptbucket.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+			{Timestamp: decDay, ProjectID: "game-server", Name: "corruptbucket.metric", Type: model.MetricTypeCounter, Value: 20, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, novDay.Add(24*time.Hour), nil))
+	require.NoError(t, store.RunMaintenance(ctx, decDay.Add(24*time.Hour), nil))
+	require.NoError(t, store.RunMaintenance(ctx, pruneNow, nil))
+	require.NoError(t, store.Close())
+
+	novPath := filepath.Join(dataDir, "rollups", "1h", "2026-11.db")
+	decPath := filepath.Join(dataDir, "rollups", "1h", "2026-12.db")
+	yearPath := filepath.Join(dataDir, "rollups", "1d", "2026.db")
+
+	// Drop metric_buckets in December's 1h file while leaving rollup_meta and
+	// metric_series valid and readable.
+	decDB, err := openWriterDB(decPath)
+	require.NoError(t, err)
+	_, err = decDB.ExecContext(ctx, `DROP TABLE metric_buckets; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;`)
+	require.NoError(t, err)
+	require.NoError(t, decDB.Close())
+
+	novBefore, err := os.ReadFile(novPath)
+	require.NoError(t, err)
+	yearBefore, err := os.ReadFile(yearPath)
+	require.NoError(t, err)
+
+	reopened, err := Open(cfg, testProjects(), WithoutProjectUsageWarmup())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+
+	novFilter := model.MetricDeleteFilter{
+		Project: "game-server",
+		Name:    "corruptbucket.metric",
+		From:    time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 11, 30, 23, 59, 59, 0, time.UTC),
+	}
+	dryNov := novFilter
+	dryNov.DryRun = true
+
+	_, err = reopened.DeleteMetrics(ctx, dryNov)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "metric_buckets")
+
+	_, err = reopened.DeleteMetrics(ctx, novFilter)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "metric_buckets")
+
+	// Overlapping periods (Nov 1h and yearly 1d) must remain completely untouched.
 	novAfter, err := os.ReadFile(novPath)
 	require.NoError(t, err)
 	yearAfter, err := os.ReadFile(yearPath)
