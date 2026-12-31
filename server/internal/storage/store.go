@@ -186,6 +186,12 @@ type Store struct {
 	partWriteMu sync.Mutex
 	writeDBs    map[string]*sql.DB
 
+	rollupWriteMu  sync.Mutex
+	rollupWriteDBs map[string]*sql.DB
+
+	warnedRollupPathsMu sync.Mutex
+	warnedRollupPaths   map[string]struct{}
+
 	// Counts of sealed partitions repacked, and of the repacks that failed and
 	// were skipped so the seal could still complete.
 	sealCompactions       atomic.Int64
@@ -321,6 +327,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 	}
 
 	partitionsDir := filepath.Join(cfg.DataDir, "partitions")
+	rollupsDir := filepath.Join(cfg.DataDir, "rollups")
 	attachmentsDir := filepath.Join(cfg.DataDir, "attachments")
 	symcachesDir := filepath.Join(cfg.DataDir, "symcaches")
 	if err := ensurePrivateDir(cfg.DataDir); err != nil {
@@ -328,6 +335,9 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 	}
 	if err := ensurePrivateDir(partitionsDir); err != nil {
 		return nil, fmt.Errorf("create partitions directory: %w", err)
+	}
+	if err := ensurePrivateDir(rollupsDir); err != nil {
+		return nil, fmt.Errorf("create rollups directory: %w", err)
 	}
 	if err := ensurePrivateDir(attachmentsDir); err != nil {
 		return nil, fmt.Errorf("create attachments directory: %w", err)
@@ -366,20 +376,22 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 	}
 
 	store := &Store{
-		cfg:              cfg,
-		projects:         slices.Clone(projects),
-		projectByID:      make(map[string]config.ProjectConfig, len(projects)),
-		projectBySlug:    make(map[string]config.ProjectConfig, len(projects)),
-		startedAt:        time.Now().UTC(),
-		metaWriteDB:      metaWriteDB,
-		metaReadDB:       metaReadDB,
-		writeDBs:         make(map[string]*sql.DB),
-		readDBs:          make(map[string]*readPartitionHandle),
-		readOpenInflight: make(map[string]*readPartitionOpenCall),
-		readPartGen:      make(map[string]uint64),
-		maxOpenReadParts: effectiveMaxOpenReadPartsForRetention(cfg.RetentionDays),
-		seriesCache:      make(map[seriesKey]int64),
-		seriesPerProj:    make(map[string]int),
+		cfg:               cfg,
+		projects:          slices.Clone(projects),
+		projectByID:       make(map[string]config.ProjectConfig, len(projects)),
+		projectBySlug:     make(map[string]config.ProjectConfig, len(projects)),
+		startedAt:         time.Now().UTC(),
+		metaWriteDB:       metaWriteDB,
+		metaReadDB:        metaReadDB,
+		writeDBs:          make(map[string]*sql.DB),
+		rollupWriteDBs:    make(map[string]*sql.DB),
+		warnedRollupPaths: make(map[string]struct{}),
+		readDBs:           make(map[string]*readPartitionHandle),
+		readOpenInflight:  make(map[string]*readPartitionOpenCall),
+		readPartGen:       make(map[string]uint64),
+		maxOpenReadParts:  effectiveMaxOpenReadPartsForConfig(cfg),
+		seriesCache:       make(map[seriesKey]int64),
+		seriesPerProj:     make(map[string]int),
 
 		seriesMetaByID:      make(map[int64]*seriesMeta),
 		seriesMetaByName:    make(map[seriesNameKey][]*seriesMeta),
@@ -452,7 +464,9 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		// while sparing every caller on a fresh data directory a window in
 		// which accounting is briefly unavailable.
 		if days, listErr := store.listPartitionDays(); listErr == nil && len(days) == 0 {
-			<-store.usageWarmupDone
+			if coarse, coarseErr := store.listAllKnownRollupPeriods(); coarseErr == nil && len(coarse) == 0 {
+				<-store.usageWarmupDone
+			}
 		}
 	}
 
@@ -604,6 +618,16 @@ func (s *Store) Close() error {
 			delete(s.writeDBs, day)
 		}
 		s.partWriteMu.Unlock()
+
+		// Close coarse rollup writer DBs.
+		s.rollupWriteMu.Lock()
+		for key, db := range s.rollupWriteDBs {
+			if err := db.Close(); err != nil {
+				closeErr = errors.Join(closeErr, err)
+			}
+			delete(s.rollupWriteDBs, key)
+		}
+		s.rollupWriteMu.Unlock()
 
 		// Close reader partition DBs.
 		s.partReadMu.Lock()
@@ -796,6 +820,39 @@ func effectiveMaxOpenReadPartsForRetention(retentionDays int) int {
 	return limit
 }
 
+func coarsePeriodBudget(tiers []config.ResolvedMetricTier) int {
+	total := 0
+	for _, tier := range tiers {
+		if tier.RetentionDays <= 0 {
+			continue
+		}
+		switch tier.Resolution.PartitionPeriod {
+		case config.PeriodMonth:
+			total += (tier.RetentionDays+29)/30 + 1
+		case config.PeriodYear:
+			total += (tier.RetentionDays+364)/365 + 1
+		case config.PeriodDay:
+			total += tier.RetentionDays + 1
+		}
+	}
+	return total
+}
+
+func effectiveMaxOpenReadPartsForConfig(cfg config.StorageConfig) int {
+	retentionDays := cfg.RetentionDays
+	if retentionDays <= 0 {
+		retentionDays = config.DefaultRetentionDays
+	}
+	limit := defaultMaxOpenReadParts
+	if needed := retentionDays + 2 + coarsePeriodBudget(cfg.EffectiveMetricRollupTiers()); needed > limit {
+		limit = needed
+	}
+	if limit > maxAutoOpenReadParts {
+		limit = maxAutoOpenReadParts
+	}
+	return limit
+}
+
 func (s *Store) effectiveMaxOpenReadParts() int {
 	if s.maxOpenReadParts > 0 {
 		return s.maxOpenReadParts
@@ -827,7 +884,7 @@ func (s *Store) withReadPartition(day string, fn func(db *sql.DB) error) error {
 }
 
 func (s *Store) withReadPartitionHandle(day string, fn func(handle *readPartitionHandle) error) error {
-	for range 2 {
+	for range maxReadHandleAcquireAttempts {
 		handle, err := s.getOrOpenReadPartition(day)
 		if err != nil {
 			if errors.Is(err, errPartitionNotReady) {

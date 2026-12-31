@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/archive"
@@ -86,6 +87,8 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 			}
 		}
 	}
+
+	errs = append(errs, s.pruneExpiredRollupTiers(ctx, now)...)
 
 	if prunedCodes, pruneErr := s.pruneExpiredCodesAt(ctx, now); pruneErr != nil {
 		errs = append(errs, fmt.Errorf("prune expired enroll_codes: %w", pruneErr))
@@ -169,9 +172,6 @@ func (s *Store) pruneForDiskPressureLocked(
 	if err != nil {
 		return 0, usedBytes, err
 	}
-	if len(days) <= minDiskPressureRetainedDays {
-		return 0, usedBytes, nil
-	}
 	// Process oldest days first.
 	slices.Reverse(days)
 
@@ -193,52 +193,211 @@ func (s *Store) pruneForDiskPressureLocked(
 		return nil
 	}
 
-	for _, day := range days {
-		if ctx.Err() != nil {
-			return pruned, usedBytes, ctx.Err()
-		}
-		if usedBytes < targetBytes || remainingDays <= minDiskPressureRetainedDays {
-			break
-		}
-		if day >= today {
-			continue
-		}
+	if len(days) > minDiskPressureRetainedDays {
+		for _, day := range days {
+			if ctx.Err() != nil {
+				return pruned, usedBytes, ctx.Err()
+			}
+			if usedBytes < targetBytes || remainingDays <= minDiskPressureRetainedDays {
+				break
+			}
+			if day >= today {
+				continue
+			}
 
-		status := manifest[day]
-		if archiver != nil && (!status.partitionUploaded || !status.attachmentsUploaded) {
+			status := manifest[day]
+			if archiver != nil && (!status.partitionUploaded || !status.attachmentsUploaded) {
+				if flushErr := ensureFlushed(); flushErr != nil {
+					errs = append(errs, flushErr)
+					break
+				}
+				sealErrs, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
+				errs = append(errs, sealErrs...)
+			}
+
+			if s.cfg.Archive.RequireBeforeDelete && !status.partitionUploaded {
+				continue
+			}
+
 			if flushErr := ensureFlushed(); flushErr != nil {
 				errs = append(errs, flushErr)
 				break
 			}
-			sealErrs, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
-			errs = append(errs, sealErrs...)
-		}
+			if pruneErr := s.pruneDay(day); pruneErr != nil {
+				errs = append(errs, fmt.Errorf("prune day %q under disk pressure: %w", day, pruneErr))
+				continue
+			}
+			s.recordRetentionPruned("partition", 1)
+			pruned++
+			remainingDays--
 
-		if s.cfg.Archive.RequireBeforeDelete && !status.partitionUploaded {
-			continue
+			updatedBytes, measureErr := s.DiskUsageBytes()
+			if measureErr != nil {
+				errs = append(errs, measureErr)
+				break
+			}
+			usedBytes = updatedBytes
 		}
+	}
 
-		if flushErr := ensureFlushed(); flushErr != nil {
-			errs = append(errs, flushErr)
-			break
-		}
-		if pruneErr := s.pruneDay(day); pruneErr != nil {
-			errs = append(errs, fmt.Errorf("prune day %q under disk pressure: %w", day, pruneErr))
-			continue
-		}
-		s.recordRetentionPruned("partition", 1)
-		pruned++
-		remainingDays--
+	// Coarse rollup partitions are only candidates after every prunable daily
+	// partition has been removed and the minimum daily partition floor is
+	// reached, then pruned oldest-period-first across all tiers.
+	if ctx.Err() == nil && usedBytes >= targetBytes && remainingDays <= minDiskPressureRetainedDays {
+		candidates, collectErrs := s.collectDiskPressureRollupCandidates(ctx, now)
+		errs = append(errs, collectErrs...)
 
-		updatedBytes, measureErr := s.DiskUsageBytes()
-		if measureErr != nil {
-			errs = append(errs, measureErr)
-			break
+		for _, candidate := range candidates {
+			if ctx.Err() != nil {
+				return pruned, usedBytes, ctx.Err()
+			}
+			if usedBytes < targetBytes {
+				break
+			}
+			if flushErr := ensureFlushed(); flushErr != nil {
+				errs = append(errs, flushErr)
+				break
+			}
+			if pruneErr := s.pruneRollupPeriod(candidate.resolutionName, candidate.periodKey); pruneErr != nil {
+				errs = append(errs, fmt.Errorf(
+					"prune rollup %q/%q under disk pressure: %w",
+					candidate.resolutionName, candidate.periodKey, pruneErr,
+				))
+				continue
+			}
+			s.recordRetentionPruned("rollup_"+candidate.resolutionName, 1)
+			pruned++
+
+			updatedBytes, measureErr := s.DiskUsageBytes()
+			if measureErr != nil {
+				errs = append(errs, measureErr)
+				break
+			}
+			usedBytes = updatedBytes
 		}
-		usedBytes = updatedBytes
 	}
 
 	return pruned, usedBytes, errors.Join(errs...)
+}
+
+type coarsePruneCandidate struct {
+	resolutionName string
+	periodKey      string
+	periodStartTs  int64
+	periodEndTs    int64
+}
+
+func (s *Store) pruneExpiredRollupTiers(ctx context.Context, now time.Time) []error {
+	var errs []error
+	nowUTC := now.UTC()
+	nowUnix := nowUTC.Unix()
+
+	for _, tier := range s.cfg.EffectiveMetricRollupTiers() {
+		if tier.RetentionDays <= 0 {
+			continue
+		}
+		periods, err := s.listRollupPeriods(tier.Resolution.Name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list rollup periods for %q: %w", tier.Resolution.Name, err))
+			continue
+		}
+		tierCutoff := nowUTC.Truncate(24*time.Hour).AddDate(0, 0, -tier.RetentionDays)
+
+		for _, periodKey := range periods {
+			if ctx.Err() != nil {
+				errs = append(errs, ctx.Err())
+				return errs
+			}
+			meta, found, metaErr := s.inspectRollupMeta(ctx, tier.Resolution, periodKey)
+			if metaErr != nil {
+				errs = append(errs, fmt.Errorf("inspect rollup %q/%q: %w", tier.Resolution.Name, periodKey, metaErr))
+				continue
+			}
+			if !found {
+				continue
+			}
+			if meta.PeriodEndTs <= 0 || meta.PeriodEndTs <= meta.PeriodStartTs {
+				s.logger().Warn("skipping coarse rollup prune due to invalid period bounds",
+					"path", s.rollupPartitionPath(tier.Resolution.Name, periodKey),
+					"resolution", tier.Resolution.Name,
+					"period", periodKey,
+					"period_start_ts", meta.PeriodStartTs,
+					"period_end_ts", meta.PeriodEndTs,
+				)
+				continue
+			}
+			if meta.PeriodEndTs > nowUnix {
+				continue
+			}
+			periodEnd := time.Unix(meta.PeriodEndTs, 0).UTC()
+			if !periodEnd.After(tierCutoff) {
+				if pruneErr := s.pruneRollupPeriod(tier.Resolution.Name, periodKey); pruneErr != nil {
+					errs = append(errs, fmt.Errorf("prune rollup %q/%q: %w", tier.Resolution.Name, periodKey, pruneErr))
+				} else {
+					s.recordRetentionPruned("rollup_"+tier.Resolution.Name, 1)
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func (s *Store) collectDiskPressureRollupCandidates(ctx context.Context, now time.Time) ([]coarsePruneCandidate, []error) {
+	var (
+		candidates []coarsePruneCandidate
+		errs       []error
+	)
+	nowUnix := now.UTC().Unix()
+
+	for _, tier := range s.cfg.EffectiveMetricRollupTiers() {
+		periods, err := s.listRollupPeriods(tier.Resolution.Name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list rollup periods for %q under disk pressure: %w", tier.Resolution.Name, err))
+			continue
+		}
+		for _, periodKey := range periods {
+			if ctx.Err() != nil {
+				return nil, append(errs, ctx.Err())
+			}
+			meta, found, metaErr := s.inspectRollupMeta(ctx, tier.Resolution, periodKey)
+			if metaErr != nil {
+				errs = append(errs, fmt.Errorf("inspect rollup %q/%q under disk pressure: %w", tier.Resolution.Name, periodKey, metaErr))
+				continue
+			}
+			if !found {
+				continue
+			}
+			if meta.PeriodEndTs <= 0 || meta.PeriodEndTs <= meta.PeriodStartTs || meta.PeriodEndTs > nowUnix {
+				continue
+			}
+			candidates = append(candidates, coarsePruneCandidate{
+				resolutionName: tier.Resolution.Name,
+				periodKey:      periodKey,
+				periodStartTs:  meta.PeriodStartTs,
+				periodEndTs:    meta.PeriodEndTs,
+			})
+		}
+	}
+
+	slices.SortFunc(candidates, func(a, b coarsePruneCandidate) int {
+		if a.periodEndTs != b.periodEndTs {
+			if a.periodEndTs < b.periodEndTs {
+				return -1
+			}
+			return 1
+		}
+		if a.periodStartTs != b.periodStartTs {
+			if a.periodStartTs < b.periodStartTs {
+				return -1
+			}
+			return 1
+		}
+		if cmp := strings.Compare(a.resolutionName, b.resolutionName); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.periodKey, b.periodKey)
+	})
+	return candidates, errs
 }
 
 func (s *Store) sealAndArchiveDay(

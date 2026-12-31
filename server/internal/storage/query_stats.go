@@ -89,8 +89,9 @@ func (s *Store) Stats(ctx context.Context) (*model.ServerStats, error) {
 }
 
 // DiskUsageBytes returns the total bytes currently occupied by the store's
-// metadata database, daily partitions (including active write-ahead logs), and
-// attachments directory, using the same accounting as Stats.TotalDiskBytes.
+// metadata database, daily partitions (including active write-ahead logs),
+// coarse rollup partitions, and attachments directory, using the same
+// accounting as Stats.TotalDiskBytes.
 func (s *Store) DiskUsageBytes() (int64, error) {
 	totalBytes, _, err := s.measureDiskUsage(false, nil)
 	return totalBytes, err
@@ -128,6 +129,7 @@ func (s *Store) measureDiskUsage(includePartitions bool, manifest map[string]man
 		totalBytes += info.Size()
 	}
 	totalBytes += dirSizeBytes(filepath.Join(s.cfg.DataDir, "attachments"))
+	totalBytes += dirSizeBytes(filepath.Join(s.cfg.DataDir, "rollups"))
 
 	var partitions []model.PartitionInfo
 	if includePartitions {

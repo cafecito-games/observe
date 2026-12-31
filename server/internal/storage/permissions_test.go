@@ -7,6 +7,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -89,10 +90,19 @@ func TestOpenCreatesPrivateStoreUnderPermissiveUmask(t *testing.T) {
 		t.Cleanup(func() { _ = store.Close() })
 
 		ingestOneOfEverything(t, store)
+
+		res1h, ok := config.MetricResolutionByName("1h")
+		require.True(t, ok)
+		require.NoError(t, store.withWriteRollupPartition(res1h, "2026-11", func(_ *sql.DB) error {
+			return nil
+		}))
 	})
 
 	requirePrivate(t, dataDir, privateDirMode)
 	requirePrivate(t, filepath.Join(dataDir, "partitions"), privateDirMode)
+	requirePrivate(t, filepath.Join(dataDir, "rollups"), privateDirMode)
+	requirePrivate(t, filepath.Join(dataDir, "rollups", "1h"), privateDirMode)
+	requirePrivate(t, filepath.Join(dataDir, "rollups", "1h", "2026-11.db"), privateFileMode)
 	requirePrivate(t, filepath.Join(dataDir, "attachments"), privateDirMode)
 	requirePrivate(t, filepath.Join(dataDir, "meta.db"), privateFileMode)
 
@@ -114,6 +124,11 @@ func TestOpenTightensPreexistingPermissiveStore(t *testing.T) {
 		}, testProjects())
 		require.NoError(t, err)
 		ingestOneOfEverything(t, store)
+		res1h, ok := config.MetricResolutionByName("1h")
+		require.True(t, ok)
+		require.NoError(t, store.withWriteRollupPartition(res1h, "2026-11", func(_ *sql.DB) error {
+			return nil
+		}))
 		require.NoError(t, store.Close())
 
 		require.NoError(t, filepath.WalkDir(dataDir, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -127,6 +142,8 @@ func TestOpenTightensPreexistingPermissiveStore(t *testing.T) {
 			return nil
 		}))
 		requirePrivate(t, filepath.Join(dataDir, "meta.db"), 0o644)
+		requirePrivate(t, filepath.Join(dataDir, "rollups"), 0o755)
+		requirePrivate(t, filepath.Join(dataDir, "rollups", "1h", "2026-11.db"), 0o644)
 
 		reopened, err := Open(config.StorageConfig{
 			DataDir:             dataDir,

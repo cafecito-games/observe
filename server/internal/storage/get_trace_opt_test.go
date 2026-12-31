@@ -140,12 +140,24 @@ func TestReadPartitionCacheScalesWithRetentionAndConcurrentOpen(t *testing.T) {
 	assert.Equal(t, 32, effectiveMaxOpenReadPartsForRetention(30))
 	assert.Equal(t, maxAutoOpenReadParts, effectiveMaxOpenReadPartsForRetention(180))
 
+	disabled := false
+	assert.Equal(t, 32, effectiveMaxOpenReadPartsForConfig(config.StorageConfig{
+		RetentionDays: 30,
+		MetricRollups: config.MetricRollupsConfig{Enabled: &disabled},
+	}))
+	assert.Equal(t, 51, effectiveMaxOpenReadPartsForConfig(config.StorageConfig{
+		RetentionDays: 30,
+	}))
+	assert.Equal(t, maxAutoOpenReadParts, effectiveMaxOpenReadPartsForConfig(config.StorageConfig{
+		RetentionDays: 180,
+	}))
+
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
 		cfg.FlushInterval = time.Hour
 	})
 
-	assert.Equal(t, 32, store.effectiveMaxOpenReadParts())
+	assert.Equal(t, effectiveMaxOpenReadPartsForConfig(store.cfg), store.effectiveMaxOpenReadParts())
 
 	ctx := context.Background()
 	const traceID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
