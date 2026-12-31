@@ -353,11 +353,12 @@ type ServerConfig struct {
 
 // StorageConfig configures SQLite partitioning, retention, and optional S3 archival.
 type StorageConfig struct {
-	DataDir             string        `yaml:"data_dir"`
-	RetentionDays       int           `yaml:"retention_days"`
-	MaxSeriesPerProject int           `yaml:"max_series_per_project"`
-	FlushInterval       time.Duration `yaml:"flush_interval"`
-	Archive             ArchiveConfig `yaml:"archive"`
+	DataDir             string              `yaml:"data_dir"`
+	RetentionDays       int                 `yaml:"retention_days"`
+	MetricRollups       MetricRollupsConfig `yaml:"metric_rollups"`
+	MaxSeriesPerProject int                 `yaml:"max_series_per_project"`
+	FlushInterval       time.Duration       `yaml:"flush_interval"`
+	Archive             ArchiveConfig       `yaml:"archive"`
 
 	// CompactOnSeal repacks a daily partition when it is sealed, reclaiming the
 	// space that ingest's random-order inserts leave in half-filled b-tree
@@ -865,6 +866,9 @@ func Parse(data []byte, lookupEnv func(string) string) (*Config, error) {
 	if err := validateSpanMetricsYAML(data); err != nil {
 		return nil, err
 	}
+	if err := validateMetricRollupsYAML(data); err != nil {
+		return nil, err
+	}
 	var cfg Config
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	decoder.KnownFields(true)
@@ -966,6 +970,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Storage.RetentionDays <= 0 {
 		c.Storage.RetentionDays = DefaultRetentionDays
 	}
+	c.Storage.MetricRollups.applyDefaults(c.Storage.RetentionDays)
 	if c.Storage.MaxSeriesPerProject <= 0 {
 		c.Storage.MaxSeriesPerProject = DefaultMaxSeriesPerProject
 	}
@@ -979,7 +984,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		c.Storage.ResumeDiskBytes = DefaultResumeDiskBytes(c.Storage.MaxDiskBytes)
 	}
 	if c.Storage.MaxQueryWindow <= 0 {
-		c.Storage.MaxQueryWindow = DefaultMaxQueryWindow
+		c.Storage.MaxQueryWindow = c.Storage.EffectiveMaxQueryWindow()
 	}
 	if c.Storage.MaxQueryMatchedSeries <= 0 {
 		c.Storage.MaxQueryMatchedSeries = DefaultMaxQueryMatchedSeries
@@ -1311,6 +1316,8 @@ func (c *Config) Validate() error {
 			errs = append(errs, project.AnomalyQuarantine.validate(fmt.Sprintf("projects[%d] (%s)", index, project.ID))...)
 		}
 	}
+
+	errs = append(errs, c.Storage.MetricRollups.validate(c.Storage.effectiveRetentionDays())...)
 
 	if c.Storage.MaxDiskBytes < 0 {
 		errs = append(errs, errors.New("storage.max_disk_bytes cannot be negative"))

@@ -628,7 +628,7 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 		// Window budget exceeded fails closed.
 		resp, err := store.QueryTraceFacets(ctx, model.TraceFacetQuery{
 			From: base,
-			To:   base.Add(config.DefaultMaxQueryWindow + time.Hour),
+			To:   base.Add(store.cfg.EffectiveMaxQueryWindow() + time.Hour),
 		})
 		require.ErrorIs(t, err, ErrQueryBudgetExceeded)
 		assert.Nil(t, resp)

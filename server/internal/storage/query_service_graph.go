@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/partitiondb"
 )
@@ -43,10 +42,7 @@ type graphScan struct {
 
 // QueryServiceGraph aggregates direct cross-service calls from retained transactions.
 func (s *Store) QueryServiceGraph(ctx context.Context, q model.ServiceGraphQuery) (*model.ServiceGraph, error) {
-	window := s.cfg.MaxQueryWindow
-	if window <= 0 {
-		window = config.DefaultMaxQueryWindow
-	}
+	window := s.cfg.EffectiveMaxQueryWindow()
 	filter, err := normalizeTraceFilter(traceFilterInput{Project: q.Project, From: q.From, To: q.To}, s.resolveProjectID, s.currentTimeUTC(), window)
 	if err != nil {
 		return nil, err

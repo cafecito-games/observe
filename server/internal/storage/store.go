@@ -296,7 +296,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		cfg.ResumeDiskBytes = config.DefaultResumeDiskBytes(cfg.MaxDiskBytes)
 	}
 	if cfg.MaxQueryWindow <= 0 {
-		cfg.MaxQueryWindow = config.DefaultMaxQueryWindow
+		cfg.MaxQueryWindow = cfg.EffectiveMaxQueryWindow()
 	}
 	if cfg.MaxQueryMatchedSeries <= 0 {
 		cfg.MaxQueryMatchedSeries = config.DefaultMaxQueryMatchedSeries

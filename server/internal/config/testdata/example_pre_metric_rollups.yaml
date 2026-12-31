@@ -1,0 +1,521 @@
+server:
+  ingest_addr: ":8080"
+  # Query listener. Keep bound to loopback or a private/Tailscale interface.
+  # Requires a non-empty bearer token via query_token_env (or literal query_token);
+  # set query_auth: none (and omit query_token_env) to explicitly disable auth.
+  query_addr: "127.0.0.1:8081"
+  query_token_env: OBSERVE_QUERY_TOKEN
+  max_envelope_bytes: 20971520
+  max_attachment_bytes: 10485760
+
+  # Public URL a device uses to claim an enrollment code. HTTPS is required:
+  # the claim carries the one-time code and returns a long-lived device bearer
+  # token, so over http an on-path observer learns both. Leave unset to let
+  # `observe enroll --advertise-url` supply it.
+  # advertise_url: https://observe.example.com:8443
+  # Development only; permits an http:// advertise_url on a loopback host.
+  # LAN HTTP stays refused.
+  enrollment_allow_insecure_loopback: false
+
+  # Ingest admission is byte-based, not envelope-count based: a count-bounded
+  # queue of maximum-size envelopes would admit queue_size * max_envelope_bytes
+  # of resident payload. These bound the envelope bytes held between the request
+  # body read and the handoff to storage. Decoded Go records occupy a multiple
+  # of the wire bytes counted here, so leave headroom against available memory.
+  max_inflight_bytes: 134217728         # 128 MiB across all projects
+  max_project_inflight_bytes: 33554432  # 32 MiB per project
+
+  # How long a client may take to deliver a request body. IdleTimeout applies
+  # between requests and ReadHeaderTimeout only to headers, so without this an
+  # unauthenticated peer can hold connections open by trickling a body that
+  # never exceeds the size limit. Only body-carrying methods are affected, so
+  # SSE and the Loki tail WebSocket stream uninterrupted.
+  max_request_body_duration: 60s
+
+  # Simultaneously served ingest connections. Further connections stay in the
+  # kernel backlog instead of each holding a goroutine and read buffers.
+  max_ingest_connections: 512
+  # Browser origins allowed to open the Loki live tail WebSocket. A WebSocket
+  # handshake is not subject to CORS, so this is the only cross-origin control
+  # on that endpoint, and bearer auth cannot stand in for it because
+  # query_auth: none is supported. Empty (the default) accepts same-host origins
+  # and requests that send no Origin header, which is what a server-side Grafana
+  # data source does. Set it only for a real browser client, and never to "*".
+  query_tail_origin_patterns: []
+
+  # Envelope shape limits, applied during decoding. One small compressed
+  # envelope can otherwise expand into millions of decoded records, and
+  # max_attachment_bytes alone does not bound an envelope's attachments in
+  # aggregate.
+  max_envelope_items: 1024
+  max_envelope_records: 20000
+  # Bounds on the JSON structure of one envelope, summed across its items.
+  # These exist because neither the item nor the record count limits decode
+  # memory: turning JSON into Go values costs between roughly 250 and 1000
+  # bytes per node, so a payload made of millions of tiny values expands about
+  # 70x and a 20 MiB envelope could allocate over 1 GiB with every other limit
+  # satisfied. Objects are bounded far tighter than arrays, because a record
+  # batch legitimately arrives as a wide array while real telemetry carries a
+  # handful of attributes per record. Lower max_envelope_json_nodes rather than
+  # max_envelope_bytes to tighten the memory ceiling: it is the structure, not
+  # the size, that costs the memory.
+  max_envelope_json_nodes: 1000000
+  max_envelope_json_object_members: 512
+  max_envelope_json_array_elements: 20000
+  max_envelope_json_depth: 64
+  max_attachments_total_bytes: 20971520
+
+  # When this server is exposed directly on :8080, also set these at the
+  # reverse proxy if you run one: a request-body read timeout at or below
+  # max_request_body_duration, a body size limit at or below
+  # max_envelope_bytes, and a per-connection limit.
+
+  # Optional pre-decode ingest request and wire-byte budgets, enforced BEFORE
+  # reading, decompressing, or decoding request bodies. Omit this block (and
+  # projects[].ingress_limits) to preserve legacy behavior where only
+  # post-decode rate_limits apply.
+  #
+  # Semantics & rollout:
+  # - Budgets and source tables are per-instance in-memory state. Across N
+  #   replicas behind a load balancer, effective cluster-wide limits scale
+  #   linearly with N and retries may land on a different replica unless sticky
+  #   routing is configured.
+  # - trusted_proxies lists reverse-proxy IPs or canonical CIDRs (never /0).
+  #   When omitted or when the TCP peer is not trusted, Forwarded and
+  #   X-Forwarded-For headers are ignored and the direct peer address is used.
+  #   Behind a trusted proxy, the rightmost untrusted hop is selected;
+  #   all-trusted, malformed, or conflicting forwarding headers fail closed to
+  #   the direct peer address. Strip untrusted forwarding headers at your edge
+  #   proxy.
+  # - Rollout: configure trusted_proxies first if behind a proxy, baseline
+  #   traffic via GET /v1/stats (ingest_rejections) and observe.ingest.rejections,
+  #   then enable generous instance/project budgets before tightening per-source
+  #   caps.
+  ingest_ingress:
+    requests_per_sec: 1000
+    requests_burst: 2000
+    bytes_per_sec: 20971520             # 20 MiB/s across all projects
+    bytes_burst: 41943040               # 40 MiB burst
+    # trusted_proxies:
+    #   - "127.0.0.1"
+    #   - "10.0.0.0/8"
+
+storage:
+  data_dir: /var/lib/observe
+  retention_days: 14
+  max_series_per_project: 50000
+  flush_interval: 500ms
+
+  # Repack a daily partition when it is sealed, reclaiming the ~9% of its size
+  # that ingest's random-order inserts leave in half-filled b-tree pages. Off by
+  # default: a repack writes a complete second copy of the partition before
+  # replacing the original, so it needs roughly the partition's own size in free
+  # disk while it runs, at around 200 MB/s. Nothing bounds a partition's size but
+  # the ingest rate, so check what a day actually weighs here before enabling it.
+  compact_on_seal: false
+
+  # Bytes the storage writer queue may hold before Ingest applies backpressure.
+  # The queue's item capacity alone does not bound its memory.
+  max_queued_bytes: 134217728  # 128 MiB
+
+  # Optional disk budget for data_dir (meta.db, daily partitions + WALs, and
+  # attachments). Unset or 0 disables the check, matching how rate limits
+  # default to unlimited. When usage reaches max_disk_bytes, ingest sheds new
+  # envelopes with 429 until usage drops below resume_disk_bytes (defaults to
+  # 95% of max_disk_bytes), while queries, /stats, checkpoints, archival, and
+  # early retention pruning keep running to relieve pressure.
+  # max_disk_bytes: 214748364800     # 200 GiB
+  # resume_disk_bytes: 204010946560  # 95% of max_disk_bytes
+
+  # Query work budgets. Scanning, grouping, and aggregation all happen before a
+  # result limit could take effect, so a request above any of these is refused
+  # with a 400 naming the knob to change rather than served.
+  max_query_window: 2160h           # 90 days
+  max_query_matched_series: 10000
+  # Also bounds the response body, so it is kept inside the first-party client's
+  # own 64 MiB read limit: a point costs up to ~323 bytes with all 11
+  # aggregations requested, so this budget is ~46 MiB. The floor is 129,600,
+  # a 90-day query at a 1-minute step, which max_query_window permits.
+  max_query_points: 150000
+  # Bounds for contextual log facet discovery (GET /v1/logs/facets). Both fail
+  # closed with a 400 query-budget error rather than returning partial counts.
+  max_log_facet_scan_rows: 100000
+  max_log_facet_distinct_values: 10000
+  # Bounds for trace summary and contextual trace facet queries. Exceeding any
+  # budget fails closed rather than returning partial pages or counts.
+  max_trace_scan_rows: 100000
+  max_trace_materialized_traces: 10000
+  max_trace_facet_distinct_values: 10000
+  archive:
+    enabled: false
+    endpoint: https://us-ord-1.linodeobjects.com
+    region: us-ord-1
+    bucket: observe-archive
+    prefix: prod
+    access_key_env: OBSERVE_ARCHIVE_ACCESS_KEY
+    secret_key_env: OBSERVE_ARCHIVE_SECRET_KEY
+    require_before_delete: false
+
+self_telemetry:
+  # Periodically record Observe's own health metrics into the reserved system
+  # project (id "0", slug "observe") so they can be charted and alerted on.
+  # The reserved project exists regardless of enabled.
+  enabled: true
+  # Collection cadence; defaults to 60s and is clamped to a 10s floor
+  # (matching storage's 10-second metric rollup bucket).
+  interval: 60s
+
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys_env: [OBSERVE_KEY_GAME_SERVER]
+    # Optional per-project ingest authentication policy (see docs/ingest-auth.md).
+    # Omitting ingest_policy defaults to "public" (legacy Sentry DSN keys).
+    # Use "private" for trusted backend services on a private network with keys
+    # strictly distinct from query_token, admin_token, public_keys, and upload_keys:
+    # ingest_policy:
+    #   mode: private
+    #   private_keys_env: [OBSERVE_PRIVATE_INGEST_KEY_GAME_SERVER]
+    strip_ip: true
+    # Writer-stage RED metric derivation from decoded root transactions.
+    # Enabled by default when omitted: upgrading Observe starts deriving
+    # span.calls (counter, labeled with span.op, span.outcome, and optional
+    # span.route) and span.duration (distribution in milliseconds, labeled with
+    # span.op and optional span.route) into the standard 10-second metric
+    # accumulators with no config changes. Set enabled: false to opt out.
+    #
+    # Cardinality tradeoff:
+    # - include_server_id defaults to false so derived series scale with
+    #   (span.op, span.route) rather than multiplying across fleet hosts.
+    # - max_routes bounds distinct templated span.route values per
+    #   (project, span.op) before collapsing overflow into __other__ and
+    #   counting observe.storage.span_metrics_dropped{reason=route_budget}
+    #   (default 100; 0 disables span.route entirely). Track active distinct
+    #   routes per project with observe.storage.span_metrics_routes.
+    # - Derived series share storage.max_series_per_project with ingested
+    #   metrics. If the project series budget is exhausted, Observe drops
+    #   derived samples rather than transactions and reports
+    #   observe.storage.span_metrics_dropped{reason=series_budget}.
+    span_metrics:
+      enabled: true
+      include_server_id: false
+      max_routes: 100
+  - id: "2"
+    slug: game-client
+    public_keys_env: [OBSERVE_KEY_GAME_CLIENT]
+    # Use "signed" to require short-lived Ed25519 JWS credentials
+    # (Authorization: Bearer <token>, typ: observe-ingest+jwt) with no DSN fallback.
+    # public_keys becomes optional once mode is "signed" or "private":
+    # ingest_policy:
+    #   mode: signed
+    #   audience: observe-ingest
+    #   max_token_ttl: 15m
+    #   clock_skew: 30s
+    #   issuers:
+    #     - id: auth.example.com
+    #       keys:
+    #         - kid: 2026-q4
+    #           public_key_env: OBSERVE_ISSUER_KEY_2026_Q4
+    #
+    # Optional bounded per-subject and per-session ingestion quotas (requires
+    # ingest_policy.mode: "signed"). Subject buckets key on (iss, project_id, sub)
+    # and persist across token renewal, kid rotation, and multiple sessions;
+    # session buckets key on (iss, project_id, sub, sid). Over-quota subjects are
+    # shed with HTTP 429 (subject_quota / session_quota) before debiting shared
+    # projects[].rate_limits, while shared ingress_limits and rate_limits remain
+    # authoritative ceilings across all subjects. Quotas and bounded tables are
+    # enforced in-process per replica and scale linearly with replica count.
+    # subject_quotas:
+    #   requests_per_sec: 10           # optional; 0 = unlimited
+    #   requests_burst: 20             # optional; defaults to 10 * requests_per_sec
+    #   bytes_per_sec: 262144          # optional; 0 = unlimited (wire bytes/sec)
+    #   bytes_burst: 524288            # optional; defaults to 10 * bytes_per_sec
+    #   metrics_per_sec: 100           # optional; 0 = unlimited (10s burst)
+    #   logs_per_sec: 50               # optional; 0 = unlimited (10s burst)
+    #   events_per_min: 30             # optional; 0 = unlimited (1m burst)
+    #   items_per_sec: 200             # optional; 0 = unlimited (10s burst)
+    #   session_requests_per_sec: 5    # optional; 0 = unlimited (must be <= requests_per_sec)
+    #   session_requests_burst: 10     # optional; defaults to 10 * session_requests_per_sec
+    #   session_bytes_per_sec: 131072  # optional; 0 = unlimited (wire bytes/sec)
+    #   session_bytes_burst: 262144    # optional; defaults to 10 * session_bytes_per_sec
+    #   session_metrics_per_sec: 50    # optional; 0 = unlimited (10s burst)
+    #   session_logs_per_sec: 25       # optional; 0 = unlimited (10s burst)
+    #   session_events_per_min: 15     # optional; 0 = unlimited (1m burst)
+    #   session_items_per_sec: 100     # optional; 0 = unlimited (10s burst)
+    #   require_session: false         # when true, signed tokens without sid fail with 403
+    #   max_subjects: 10000            # default 10000 when any subject budget is set
+    #   max_sessions: 10000            # default 10000 when any session budget is set
+    #   idle_ttl: 15m                  # default 15m when any subject or session budget is set
+    #
+    # Optional per-project incident controls (see docs/public-ingress.md and
+    # docs/ingest-auth.md). Enforced before reading request bodies with zero
+    # impact on Query API reads or sibling projects, and reversible without
+    # deleting data or rotating keys:
+    # - paused: suspends all ingest writes for this project (public, signed, or
+    #   private) with HTTP 503, Retry-After, and X-Sentry-Rate-Limits
+    #   (project_paused).
+    # - pause_until / pause_reason: require paused: true; pause_until is an
+    #   RFC3339 auto-resume timestamp (already-expired values remain valid on
+    #   restart), pause_reason is <= 128 bytes with no control characters.
+    # - blocked_subjects: requires ingest_policy.mode: signed; temporarily
+    #   blocks verified (issuer, subject) senders with HTTP 403 (sender_blocked)
+    #   until the required RFC3339 until timestamp. Issuer must match a
+    #   configured ingest_policy.issuers[].id; duplicate (issuer, subject) rules
+    #   fail closed at startup.
+    # incident_control:
+    #   paused: false
+    #   pause_until: "2026-12-12T00:00:00Z"
+    #   pause_reason: "incident-42"
+    #   blocked_subjects:
+    #     - issuer: auth.example.com
+    #       subject: "user-12345"
+    #       until: "2026-12-12T01:00:00Z"
+    #       reason: "client-loop"
+    # Optional CI credential for debug-file publication only. It can upload a
+    # symcache and issue/confirm the original-file presigned PUT for this
+    # project, but cannot read telemetry or use any other write API. Repeat the
+    # same key under multiple projects only when one CI principal owns all of
+    # them.
+    # upload_keys_env: [OBSERVE_UPLOAD_KEY_GAME_CLIENT]
+    # Optional per-project allowlist of canonical Sentry envelope categories.
+    # Valid exact lowercase values: trace_metric, log, event, attachment,
+    # feedback, transaction, session, client_report.
+    # - Omitted (default): legacy allow-all (unrecognized items are ignored).
+    # - Explicit empty list ([]): deny-all, rejecting every envelope (including
+    #   empty 0-item envelopes) with HTTP 403.
+    # - Wire aliases: legacy user_report items and Sentry v2 feedback events
+    #   (type: event with payload type: feedback) map to canonical feedback.
+    # - Dependent attachments: attachment is never implicitly allowed by event
+    #   or feedback; list attachment explicitly if clients upload attachments.
+    # - Enforcement is atomic: any envelope containing a disallowed or unknown
+    #   item is rejected with HTTP 403 (category_disallowed) before storage or
+    #   attachment persistence.
+    # Rollout: inspect observed item kinds on a project before restricting a
+    # public client project (for example, to metrics-only below).
+    # allowed_categories:
+    #   - trace_metric
+    strip_ip: true
+    # Optional pre-decode request and wire-byte budgets for public clients,
+    # applied before reading, decompression, or decoding. Streaming reads are
+    # charged incrementally when Content-Length is omitted/chunked.
+    #
+    # Shared NAT / CGNAT note: per-source budgets key on client IP (or direct
+    # peer IP when trusted_proxies is unset). Many users behind a corporate NAT,
+    # campus, or mobile CGNAT share one source bucket — size source_* budgets
+    # for shared NAT concurrency rather than a single device.
+    #
+    # Bounded source state: at most max_sources active sources are tracked in
+    # memory per project. Entries expire after source_idle_ttl of inactivity.
+    # If the table fills with active sources, new unknown sources are shed with
+    # HTTP 429 (ingress_source_table_full) + Retry-After / X-Sentry-Rate-Limits
+    # rather than evicting tracked active sources.
+    ingress_limits:
+      requests_per_sec: 200
+      requests_burst: 400
+      bytes_per_sec: 4194304            # 4 MiB/s project wire cap
+      bytes_burst: 8388608              # 8 MiB burst
+      source_requests_per_sec: 10
+      source_requests_burst: 30
+      source_bytes_per_sec: 262144      # 256 KiB/s per source
+      source_bytes_burst: 1048576       # 1 MiB burst per source
+      max_sources: 10000
+      source_idle_ttl: 15m
+    # Optional per-project metric schema and series cardinality contract.
+    # Omit to keep legacy unvalidated metric ingestion. When configured:
+    # - strict defaults to true: undeclared metric names and malformed
+    #   trace_metric items (unknown JSON fields, empty names, unknown kinds,
+    #   non-finite values, unparseable timestamps) reject the entire batch
+    #   atomically with HTTP 400 (metric_contract_violation). Set strict: false
+    #   during initial rollout to validate declared metrics while letting
+    #   undeclared metrics pass through.
+    # - Tag maps are canonicalized independent of key order so equivalent tag
+    #   orderings share one series identity.
+    # - Per-metric max_series caps distinct series within fixed aligned
+    #   series_window intervals (default 24h) before persistent storage
+    #   allocation. When full, batches introducing new series are rejected
+    #   atomically with HTTP 429 (metric_series_quota) while existing series
+    #   remain accepted. storage.max_series_per_project remains the persistent
+    #   project-wide ceiling across all windows in meta.db.
+    metric_contract:
+      strict: true
+      max_past_age: 24h
+      max_future_skew: 5m
+      series_window: 24h
+      metrics:
+        - name: "client.fps"
+          kind: "distribution" # counter | gauge | distribution
+          min: 0
+          max: 1000
+          max_past_age: 1h
+          max_future_skew: 2m
+          max_tags: 8
+          max_tag_value_length: 64
+          allow_unknown_tags: false
+          allowed_tags:
+            platform: ["ios", "android", "web", "desktop"]
+            release: [] # empty slice permits any value up to max_tag_value_length
+          max_series: 500
+    # Optional per-project rule-based anomaly detection and bounded scrubbed
+    # quarantine storage. Omit to preserve legacy ingestion unchanged.
+    # - Roll out in mode: observe first to establish baselines and inspect
+    #   observe.ingest.anomalies_detected{project_id, outcome="observed"} before
+    #   switching to mode: isolate.
+    # - Baseline warm-up: until a rule accumulates min_baseline_samples normal
+    #   observations (completed windows for rate_rules; samples for
+    #   distribution_rules), traffic reports outcome="insufficient_baseline" and
+    #   is never flagged or quarantined. Once established, flagged batches do not
+    #   poison the baseline.
+    # - In mode: isolate, suspect envelopes return HTTP 202 ({"status":"quarantined"}),
+    #   are excluded atomically from normal partitions, metric_series, queries, and
+    #   alerts, and are stored scrubbed (no IPs, credentials, or raw attachment
+    #   bytes) in meta.db under max_quarantine_bytes and ttl for authorized
+    #   inspection via GET /v1/quarantine. If quarantine storage is full or
+    #   unavailable, suspect batches are dropped fail-closed with HTTP 429
+    #   (quarantine_budget_exhausted) and never leak into normal rollups or alerts.
+    anomaly_quarantine:
+      mode: observe
+      baseline_window: 30m
+      min_baseline_samples: 20
+      max_quarantine_bytes: 16777216    # 16 MiB per-project scrubbed quarantine cap
+      ttl: 24h
+      rate_rules:
+        - category: trace_metric
+          window: 1m
+          max_multiplier: 5.0
+          min_absolute_rate: 100
+      distribution_rules:
+        - metric: "client.fps"
+          max_z_score: 4.0
+          min_stddev: 1.0
+          max_ratio_to_baseline_mean: 3.0
+          min_ratio_to_baseline_mean: 0.2
+  - id: "3"
+    slug: web-app
+    public_keys_env: [OBSERVE_KEY_WEB_APP]
+    strip_ip: true
+    allowed_origins:
+      - "https://example.com"
+      - "https://www.example.com"
+    # Optional per-project queue budget held across both the HTTP ingest queue
+    # and the asynchronous SQLite writer queue until flush completes, preventing
+    # one public project from stalling unrelated trusted projects. Zero/omitted
+    # fields default to unlimited.
+    queue_budget:
+      max_queued_bytes: 16777216        # 16 MiB (must be <= storage.max_queued_bytes)
+      max_outstanding_envelopes: 256    # must be <= server.queue_size
+    # Optional per-project retained storage quota measured in logical retained
+    # bytes across daily SQLite partitions (logs, events, feedback,
+    # transactions, sessions, metric buckets) plus exact attachment payload
+    # bytes. Physical disk usage is higher than logical bytes due to SQLite
+    # B-tree pages, secondary indexes, FTS5 full-text indexes, active WAL/SHM
+    # files, free pages before compaction, and meta.db (typically 1.5x-3x).
+    # Leave headroom by keeping the sum of project storage quotas below ~50-65%
+    # of storage.max_disk_bytes; storage.max_disk_bytes remains the
+    # authoritative physical disk guard across all projects.
+    storage_quota:
+      max_retained_bytes: 21474836480     # 20 GiB logical retained cap
+      resume_retained_bytes: 20401094656  # defaults to 95% of max_retained_bytes
+  - id: "4"
+    slug: admin-api
+    public_keys_env: [OBSERVE_KEY_ADMIN_API]
+    strip_ip: true
+    # Optional per-project ingestion budgets; every field defaults to
+    # unlimited. Per-second budgets carry a burst capacity of 10 seconds of
+    # sustained rate, and a batch costing more than that capacity is refused
+    # rather than admitted against a full bucket.
+    rate_limits:
+      metrics_per_sec: 2000
+      logs_per_sec: 1000
+      events_per_min: 600
+      # Envelope wire bytes, which is what bounds attachment, feedback,
+      # transaction, session, and client report volume: those item types have
+      # no dedicated per-category bucket.
+      bytes_per_sec: 2097152
+      # Total decoded records across every item category.
+      items_per_sec: 5000
+
+alerts:
+  eval_interval: 15s
+  notifier:
+    type: vox
+    mode: webhook
+    webhook_url_env: DISCORD_WEBHOOK_URL
+  # To route alerts to multiple named destinations — including Apple Push
+  # Notification service (APNs) across multiple app bundle IDs (iOS and macOS) —
+  # replace singular `notifier:` with `notifiers:` (see docs/alerts.md):
+  #
+  # notifiers:
+  #   discord-alerts:
+  #     type: vox
+  #     mode: webhook
+  #     webhook_url_env: DISCORD_WEBHOOK_URL
+  #     default: true
+  #   apple-push:
+  #     type: apns
+  #     key_id: ABC123DEF0
+  #     team_id: TEAM987654
+  #     # Resolve the apns-topic header per enrolled device platform.
+  #     # Single-value `bundle_id:` / `topic:` remains supported as the `ios`
+  #     # default (including for pre-upgrade device rows).
+  #     topics:
+  #       ios: com.cafecito.observe
+  #       macos: com.cafecito.observe.mac
+  #     signing_key_env: APNS_SIGNING_KEY
+  rules:
+    - id: gameserver-tick-overrun-p99
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: game.tick.duration_ms
+      agg: p99
+      window: 1m
+      where:
+        service: gameserver
+      group_by:
+        - server_id
+      op: ">"
+      threshold: 45
+      for: 2m
+      repeat_interval: 30m
+      notify_resolved: true
+
+    - id: gameserver-heartbeat-failures
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: game.session.heartbeat_consecutive_failures
+      agg: max
+      window: 1m
+      group_by:
+        - server_id
+      op: ">"
+      threshold: 0
+      for: 1m
+      repeat_interval: 30m
+      notify_resolved: true
+
+    - id: gameserver-outbox-refused
+      type: metric_threshold
+      severity: critical
+      project: game-server
+      metric: game.outbox.enqueue_refused
+      agg: sum
+      window: 5m
+      group_by:
+        - server_id
+      op: ">"
+      threshold: 0
+      for: 0s
+      repeat_interval: 15m
+      notify_resolved: true
+
+    - id: gameserver-silent-node-1
+      type: absence
+      severity: critical
+      project: game-server
+      metric: game.players
+      where:
+        server_id: node-1
+      for: 2m
+      repeat_interval: 30m
+      notify_resolved: true
