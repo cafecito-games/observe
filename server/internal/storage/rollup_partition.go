@@ -444,6 +444,30 @@ func (s *Store) withWriteRollupPartitionUsage(
 	periodKey string,
 	fn func(db *sql.DB) (map[string]int64, error),
 ) error {
+	return s.withWriteRollupPartitionInternal(res, periodKey, true, fn)
+}
+
+// withExistingWriteRollupPartition opens an existing coarse rollup partition
+// for (res, periodKey) and invokes fn while holding rollupWriteMu. Missing
+// files return nil without creating directories or files; existing files whose
+// rollup_meta is missing, mismatched, or from a newer schema version are
+// refused without modification.
+func (s *Store) withExistingWriteRollupPartition(
+	res config.MetricResolution,
+	periodKey string,
+	fn func(db *sql.DB) error,
+) error {
+	return s.withWriteRollupPartitionInternal(res, periodKey, false, func(db *sql.DB) (map[string]int64, error) {
+		return nil, fn(db)
+	})
+}
+
+func (s *Store) withWriteRollupPartitionInternal(
+	res config.MetricResolution,
+	periodKey string,
+	createIfMissing bool,
+	fn func(db *sql.DB) (map[string]int64, error),
+) error {
 	if s.readOnly {
 		return ErrReadOnly
 	}
@@ -472,10 +496,6 @@ func (s *Store) withWriteRollupPartitionUsage(
 		key := rollupHandleKey(canonicalRes.Name, periodKey)
 		db, exists := s.rollupWriteDBs[key]
 		if !exists {
-			if err := ensurePrivateDir(s.rollupTierDir(canonicalRes.Name)); err != nil {
-				return fmt.Errorf("create rollup tier directory %q: %w", canonicalRes.Name, err)
-			}
-
 			path := s.rollupPartitionPath(canonicalRes.Name, periodKey)
 			ctx := context.Background()
 			createdNew := false
@@ -483,6 +503,12 @@ func (s *Store) withWriteRollupPartitionUsage(
 			_, statErr := os.Stat(path)
 			switch {
 			case errors.Is(statErr, os.ErrNotExist):
+				if !createIfMissing {
+					return nil
+				}
+				if err := ensurePrivateDir(s.rollupTierDir(canonicalRes.Name)); err != nil {
+					return fmt.Errorf("create rollup tier directory %q: %w", canonicalRes.Name, err)
+				}
 				s.rollupLifecycleMu.Lock()
 				createErr := s.createNewRollupPartitionFile(ctx, canonicalRes, periodStart, periodEnd, path)
 				if createErr == nil {

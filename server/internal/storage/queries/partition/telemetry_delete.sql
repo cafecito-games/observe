@@ -7,6 +7,14 @@ FROM metric_buckets_10s
 WHERE series_id = ? AND bucket_ts >= ? AND bucket_ts < ?
 ORDER BY bucket_ts ASC;
 
+-- name: SurvivingMinuteBuckets :many
+SELECT bucket_ts, count, sum, min, max, last, sketch
+FROM metric_buckets_1m
+WHERE series_id = sqlc.arg('series_id')
+  AND bucket_ts >= sqlc.arg('start_ts')
+  AND bucket_ts < sqlc.arg('end_ts')
+ORDER BY bucket_ts ASC;
+
 -- name: DeleteMinuteBucket :execresult
 DELETE FROM metric_buckets_1m WHERE series_id = ? AND bucket_ts = ?;
 

@@ -26,8 +26,11 @@ const deleteSQLChunkSize = 500
 
 // DeleteMetrics deletes metric buckets matching filter within a single project,
 // rebuilds any partially-affected 1-minute rollups from surviving 10-second
-// buckets, and prunes matched series from metric_series (and in-memory caches)
-// when they have zero remaining points across all partitions.
+// buckets, reconciles configured coarse rollup tiers (rebuilding from surviving
+// 1-minute buckets when possible and destroying unrebuildable buckets
+// fail-closed), and prunes matched series from metric_series (and in-memory
+// caches) when they have zero remaining points across all daily and coarse
+// partitions.
 func (s *Store) DeleteMetrics(ctx context.Context, filter model.MetricDeleteFilter) (*model.MetricDeleteResult, error) {
 	if s.readOnly {
 		return nil, ErrReadOnly
@@ -138,9 +141,8 @@ func (s *Store) deleteMetricsLocked(
 					dayTouched = day10s > 0 || day1m > 0
 					return countErr
 				}
-				var affected1m int64
-				day1m, affected1m, countErr = countDeleted1mRollupsInRange(ctx, db, matchedIDs, hasFrom, fromSec, hasTo, toSec)
-				dayTouched = day10s > 0 || affected1m > 0
+				day1m, _, countErr = countDeleted1mRollupsInRange(ctx, db, matchedIDs, hasFrom, fromSec, hasTo, toSec)
+				dayTouched = day10s > 0 || day1m > 0
 				return countErr
 			})
 			if partErr != nil {
@@ -151,6 +153,10 @@ func (s *Store) deleteMetricsLocked(
 				result.Buckets10sDeleted += day10s
 				result.Buckets1mDeleted += day1m
 			}
+		}
+
+		if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, allDays, hasFrom, fromSec, hasTo, toSec, true, result); err != nil {
+			return nil, err
 		}
 
 		surviving, err := s.findSeriesWithSurvivingPoints(ctx, allDays, matchedIDs, hasFrom, fromSec, hasTo, toSec, true)
@@ -170,6 +176,30 @@ func (s *Store) deleteMetricsLocked(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var (
+			preview10s       int64
+			preview1mDeleted int64
+		)
+		previewErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var countErr error
+			preview10s, countErr = countMetricBucketsInRange(ctx, db, "metric_buckets_10s", matchedIDs, hasFrom, fromSec, hasTo, toSec)
+			if countErr != nil {
+				return countErr
+			}
+			if !hasFrom && !hasTo {
+				preview1mDeleted, countErr = countMetricBucketsInRange(ctx, db, "metric_buckets_1m", matchedIDs, false, 0, false, 0)
+				return countErr
+			}
+			preview1mDeleted, _, countErr = countDeleted1mRollupsInRange(ctx, db, matchedIDs, hasFrom, fromSec, hasTo, toSec)
+			return countErr
+		})
+		if previewErr != nil {
+			return nil, fmt.Errorf("inspect metrics in partition %q: %w", day, previewErr)
+		}
+		if preview10s == 0 && preview1mDeleted == 0 {
+			continue
+		}
+
 		var day10s, day1m int64
 		var dayTouched bool
 		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
@@ -211,6 +241,10 @@ func (s *Store) deleteMetricsLocked(
 			result.Buckets10sDeleted += day10s
 			result.Buckets1mDeleted += day1m
 		}
+	}
+
+	if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, allDays, hasFrom, fromSec, hasTo, toSec, false, result); err != nil {
+		return nil, err
 	}
 
 	surviving, err := s.findSeriesWithSurvivingPoints(ctx, allDays, matchedIDs, false, 0, false, 0, false)
@@ -944,10 +978,7 @@ func buildTelemetryDeleteWhere(projectID, environment, release, service string, 
 }
 
 func floorMinuteSec(ts int64) int64 {
-	if ts >= 0 {
-		return (ts / 60) * 60
-	}
-	return ((ts - 59) / 60) * 60
+	return floorToResolution(ts, 60)
 }
 
 func outsideBucketRange(hasFrom bool, fromSec int64, hasTo bool, toSec int64) sq.Or {
@@ -1323,6 +1354,9 @@ func (s *Store) findSeriesWithSurvivingPoints(
 		}
 		remaining = nextRemaining
 	}
+	if err := s.findSeriesWithSurvivingCoarsePoints(ctx, remaining, surviving, hasFrom, fromSec, hasTo, toSec, excludeRange); err != nil {
+		return nil, err
+	}
 	return surviving, nil
 }
 
@@ -1392,6 +1426,9 @@ func (s *Store) pruneSeriesMetadata(ctx context.Context, seriesIDs []int64, allD
 		if partErr != nil {
 			return fmt.Errorf("prune metric_series snapshot in partition %q: %w", day, partErr)
 		}
+	}
+	if err := s.pruneCoarseSeriesMetadata(ctx, seriesIDs); err != nil {
+		return err
 	}
 	return nil
 }
