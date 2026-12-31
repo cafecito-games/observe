@@ -33,6 +33,7 @@ func TestAlertRuleEntrySchemaContract(t *testing.T) {
 	stringSliceType := reflect.TypeFor[[]string]()
 	float64Type := reflect.TypeFor[float64]()
 	float64PtrType := reflect.TypeFor[*float64]()
+	intPtrType := reflect.TypeFor[*int]()
 	int64PtrType := reflect.TypeFor[*int64]()
 	boolType := reflect.TypeFor[bool]()
 
@@ -63,6 +64,12 @@ func TestAlertRuleEntrySchemaContract(t *testing.T) {
 		{name: "MinSamples", typ: int64PtrType, yamlTag: "min_samples", hasJSON: true, jsonTag: ",omitempty"},
 		{name: "MinBaselineSamples", typ: int64PtrType, yamlTag: "min_baseline_samples", hasJSON: true, jsonTag: ",omitempty"},
 		{name: "Floor", typ: float64PtrType, yamlTag: "floor", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "Period", typ: durationPtrType, yamlTag: "period", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "Periods", typ: intPtrType, yamlTag: "periods", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "BaselineAgg", typ: stringType, yamlTag: "baseline_agg", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "BandPercent", typ: float64PtrType, yamlTag: "band_percent", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "BandAbsolute", typ: float64PtrType, yamlTag: "band_absolute", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "MinPeriods", typ: intPtrType, yamlTag: "min_periods", hasJSON: true, jsonTag: ",omitempty"},
 	}
 
 	entryType := reflect.TypeFor[alertrule.AlertRuleEntry]()
@@ -116,6 +123,11 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 		minSamples := int64(20)
 		minBaselineSamples := int64(15)
 		floor := 5.5
+		period := 168 * time.Hour
+		periods := 4
+		bandPercent := 50.0
+		bandAbsolute := 25.5
+		minPeriods := 3
 		input := alertrule.AlertRuleEntry{
 			ID:                 "tick-overrun-p99",
 			Type:               alertrule.TypeMetricThreshold,
@@ -143,6 +155,12 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 			MinSamples:         &minSamples,
 			MinBaselineSamples: &minBaselineSamples,
 			Floor:              &floor,
+			Period:             &period,
+			Periods:            &periods,
+			BaselineAgg:        alertrule.BaselineAggAvg,
+			BandPercent:        &bandPercent,
+			BandAbsolute:       &bandAbsolute,
+			MinPeriods:         &minPeriods,
 		}
 
 		raw, err := json.Marshal(input)
@@ -177,6 +195,12 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 		assert.Equal(t, float64(20), wire["MinSamples"])
 		assert.Equal(t, float64(15), wire["MinBaselineSamples"])
 		assert.Equal(t, 5.5, wire["Floor"])
+		assert.Equal(t, float64((168 * time.Hour).Nanoseconds()), wire["Period"])
+		assert.Equal(t, float64(4), wire["Periods"])
+		assert.Equal(t, "avg", wire["BaselineAgg"])
+		assert.Equal(t, 50.0, wire["BandPercent"])
+		assert.Equal(t, 25.5, wire["BandAbsolute"])
+		assert.Equal(t, float64(3), wire["MinPeriods"])
 
 		var decoded alertrule.AlertRuleEntry
 		require.NoError(t, json.Unmarshal(raw, &decoded))
@@ -188,16 +212,22 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 
 		zeroDuration := time.Duration(0)
 		zeroFloat := 0.0
-		zeroInt := int64(0)
+		zeroInt := int(0)
+		zeroInt64 := int64(0)
 		input := alertrule.AlertRuleEntry{
 			ID:                 "zero-guards",
 			Type:               alertrule.TypePercentChange,
 			Baseline:           alertrule.BaselinePrevious,
 			Lag:                &zeroDuration,
 			ChangePercent:      &zeroFloat,
-			MinSamples:         &zeroInt,
-			MinBaselineSamples: &zeroInt,
+			MinSamples:         &zeroInt64,
+			MinBaselineSamples: &zeroInt64,
 			Floor:              &zeroFloat,
+			Period:             &zeroDuration,
+			Periods:            &zeroInt,
+			BandPercent:        &zeroFloat,
+			BandAbsolute:       &zeroFloat,
+			MinPeriods:         &zeroInt,
 		}
 
 		raw, err := json.Marshal(input)
@@ -210,11 +240,21 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 		assert.Contains(t, wire, "MinSamples")
 		assert.Contains(t, wire, "MinBaselineSamples")
 		assert.Contains(t, wire, "Floor")
+		assert.Contains(t, wire, "Period")
+		assert.Contains(t, wire, "Periods")
+		assert.Contains(t, wire, "BandPercent")
+		assert.Contains(t, wire, "BandAbsolute")
+		assert.Contains(t, wire, "MinPeriods")
 		assert.Equal(t, float64(0), wire["Lag"])
 		assert.Equal(t, float64(0), wire["ChangePercent"])
 		assert.Equal(t, float64(0), wire["MinSamples"])
 		assert.Equal(t, float64(0), wire["MinBaselineSamples"])
 		assert.Equal(t, float64(0), wire["Floor"])
+		assert.Equal(t, float64(0), wire["Period"])
+		assert.Equal(t, float64(0), wire["Periods"])
+		assert.Equal(t, float64(0), wire["BandPercent"])
+		assert.Equal(t, float64(0), wire["BandAbsolute"])
+		assert.Equal(t, float64(0), wire["MinPeriods"])
 
 		var decoded alertrule.AlertRuleEntry
 		require.NoError(t, json.Unmarshal(raw, &decoded))
@@ -223,11 +263,21 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 		require.NotNil(t, decoded.MinSamples)
 		require.NotNil(t, decoded.MinBaselineSamples)
 		require.NotNil(t, decoded.Floor)
+		require.NotNil(t, decoded.Period)
+		require.NotNil(t, decoded.Periods)
+		require.NotNil(t, decoded.BandPercent)
+		require.NotNil(t, decoded.BandAbsolute)
+		require.NotNil(t, decoded.MinPeriods)
 		assert.Equal(t, time.Duration(0), *decoded.Lag)
 		assert.Equal(t, 0.0, *decoded.ChangePercent)
 		assert.Equal(t, int64(0), *decoded.MinSamples)
 		assert.Equal(t, int64(0), *decoded.MinBaselineSamples)
 		assert.Equal(t, 0.0, *decoded.Floor)
+		assert.Equal(t, time.Duration(0), *decoded.Period)
+		assert.Equal(t, 0, *decoded.Periods)
+		assert.Equal(t, 0.0, *decoded.BandPercent)
+		assert.Equal(t, 0.0, *decoded.BandAbsolute)
+		assert.Equal(t, 0, *decoded.MinPeriods)
 	})
 
 	t.Run("minimal rule omits empty optional fields but keeps ID and Type", func(t *testing.T) {
@@ -320,19 +370,29 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 		assert.Equal(t, alertrule.DefaultRepeatInterval, rules[6].RepeatInterval)
 		assert.Equal(t, time.Duration(0), rules[6].Window)
 
-		// Existing rule types leave percent_change fields unset.
+		// Existing rule types leave percent_change and seasonal_baseline fields unset.
 		assert.Nil(t, rules[0].Lag)
 		assert.Nil(t, rules[0].MinSamples)
 		assert.Nil(t, rules[0].MinBaselineSamples)
 		assert.Nil(t, rules[0].Floor)
+		assert.Nil(t, rules[0].Period)
+		assert.Nil(t, rules[0].Periods)
+		assert.Empty(t, rules[0].BaselineAgg)
+		assert.Nil(t, rules[0].BandPercent)
+		assert.Nil(t, rules[0].BandAbsolute)
+		assert.Nil(t, rules[0].MinPeriods)
 		assert.Nil(t, rules[1].MinSamples)
 		assert.Nil(t, rules[1].MinBaselineSamples)
+		assert.Empty(t, rules[1].BaselineAgg)
 		assert.Nil(t, rules[2].MinSamples)
 		assert.Nil(t, rules[2].MinBaselineSamples)
+		assert.Empty(t, rules[2].BaselineAgg)
 		assert.Nil(t, rules[3].MinSamples)
 		assert.Nil(t, rules[3].MinBaselineSamples)
+		assert.Empty(t, rules[3].BaselineAgg)
 		assert.Nil(t, rules[6].MinSamples)
 		assert.Nil(t, rules[6].MinBaselineSamples)
+		assert.Empty(t, rules[6].BaselineAgg)
 
 		// Second pass must be a no-op.
 		alertrule.ApplyDefaults(rules)
@@ -466,11 +526,159 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 		assert.Equal(t, int64(-7), *rules[4].MinBaselineSamples)
 	})
 
+	t.Run("seasonal_baseline defaults, explicit zero opt-out, negative preservation, and idempotency", func(t *testing.T) {
+		t.Parallel()
+
+		weekly := 168 * time.Hour
+		negPeriod := -time.Hour
+		fourPeriods := 4
+		negPeriods := -2
+		threeMinPeriods := 3
+		negMinPeriods := -1
+		bandPct := 50.0
+		negBandPct := -10.0
+		explicitFloor := 5.0
+		negFloor := -2.0
+		zero := int64(0)
+		negSamples := int64(-3)
+		negBaselineSamples := int64(-7)
+		explicitSamples := int64(25)
+		explicitBaselineSamples := int64(50)
+
+		rules := []alertrule.AlertRuleEntry{
+			{
+				ID:          "sb-defaults-a",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      &weekly,
+				Periods:     &fourPeriods,
+				BandPercent: &bandPct,
+			},
+			{
+				ID:          "sb-defaults-b",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      &weekly,
+				Periods:     &fourPeriods,
+				BandPercent: &bandPct,
+			},
+			{
+				ID:                 "sb-zero-optout",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Metric:             "http.duration_ms",
+				Agg:                "p95",
+				Period:             &weekly,
+				Periods:            &fourPeriods,
+				BandPercent:        &bandPct,
+				MinSamples:         &zero,
+				MinBaselineSamples: &zero,
+			},
+			{
+				ID:                 "sb-explicit",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Severity:           "critical",
+				Metric:             "http.duration_ms",
+				Agg:                "p95",
+				Window:             time.Hour,
+				Period:             &weekly,
+				Periods:            &fourPeriods,
+				BaselineAgg:        alertrule.BaselineAggAvg,
+				BandPercent:        &bandPct,
+				MinPeriods:         &threeMinPeriods,
+				MinSamples:         &explicitSamples,
+				MinBaselineSamples: &explicitBaselineSamples,
+				Floor:              &explicitFloor,
+				RepeatInterval:     15 * time.Minute,
+			},
+			{
+				ID:                 "sb-negative-and-invalid-agg",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Metric:             "http.duration_ms",
+				Agg:                "p95",
+				Window:             -time.Second,
+				Period:             &negPeriod,
+				Periods:            &negPeriods,
+				BaselineAgg:        "mean",
+				BandPercent:        &negBandPct,
+				MinPeriods:         &negMinPeriods,
+				MinSamples:         &negSamples,
+				MinBaselineSamples: &negBaselineSamples,
+				Floor:              &negFloor,
+			},
+		}
+
+		alertrule.ApplyDefaults(rules)
+
+		// Defaulted seasonal_baseline rule gets window, baseline_agg, and sample guard defaults.
+		assert.Equal(t, alertrule.DefaultSeverity, rules[0].Severity)
+		assert.Equal(t, alertrule.DefaultRepeatInterval, rules[0].RepeatInterval)
+		assert.Equal(t, alertrule.DefaultWindow, rules[0].Window)
+		assert.Equal(t, alertrule.DefaultBaselineAgg, rules[0].BaselineAgg)
+		require.NotNil(t, rules[0].MinSamples)
+		require.NotNil(t, rules[0].MinBaselineSamples)
+		assert.Equal(t, alertrule.DefaultMinSamples, *rules[0].MinSamples)
+		assert.Equal(t, alertrule.DefaultMinBaselineSamples, *rules[0].MinBaselineSamples)
+		assert.Nil(t, rules[0].Floor)
+		assert.Nil(t, rules[0].MinPeriods)
+
+		// Defaulted pointers are independent across rules.
+		require.NotNil(t, rules[1].MinSamples)
+		require.NotNil(t, rules[1].MinBaselineSamples)
+		assert.NotSame(t, rules[0].MinSamples, rules[1].MinSamples)
+		assert.NotSame(t, rules[0].MinBaselineSamples, rules[1].MinBaselineSamples)
+
+		// Explicit zero opt-out survives ApplyDefaults.
+		require.NotNil(t, rules[2].MinSamples)
+		require.NotNil(t, rules[2].MinBaselineSamples)
+		assert.Equal(t, int64(0), *rules[2].MinSamples)
+		assert.Equal(t, int64(0), *rules[2].MinBaselineSamples)
+		assert.Equal(t, alertrule.DefaultBaselineAgg, rules[2].BaselineAgg)
+		assert.Equal(t, alertrule.DefaultWindow, rules[2].Window)
+
+		// Explicit values are preserved.
+		assert.Equal(t, "critical", rules[3].Severity)
+		assert.Equal(t, time.Hour, rules[3].Window)
+		assert.Equal(t, 15*time.Minute, rules[3].RepeatInterval)
+		assert.Equal(t, alertrule.BaselineAggAvg, rules[3].BaselineAgg)
+		require.NotNil(t, rules[3].MinPeriods)
+		assert.Equal(t, 3, *rules[3].MinPeriods)
+		assert.Equal(t, int64(25), *rules[3].MinSamples)
+		assert.Equal(t, int64(50), *rules[3].MinBaselineSamples)
+		require.NotNil(t, rules[3].Floor)
+		assert.Equal(t, 5.0, *rules[3].Floor)
+
+		// Negative values and invalid baseline_agg are left intact for validation to reject.
+		assert.Equal(t, -time.Second, rules[4].Window)
+		assert.Equal(t, -time.Hour, *rules[4].Period)
+		assert.Equal(t, -2, *rules[4].Periods)
+		assert.Equal(t, "mean", rules[4].BaselineAgg)
+		assert.Equal(t, -10.0, *rules[4].BandPercent)
+		assert.Equal(t, -1, *rules[4].MinPeriods)
+		assert.Equal(t, int64(-3), *rules[4].MinSamples)
+		assert.Equal(t, int64(-7), *rules[4].MinBaselineSamples)
+		assert.Equal(t, -2.0, *rules[4].Floor)
+
+		// Second pass must be strictly idempotent.
+		alertrule.ApplyDefaults(rules)
+		assert.Equal(t, alertrule.DefaultBaselineAgg, rules[0].BaselineAgg)
+		assert.Equal(t, alertrule.DefaultMinSamples, *rules[0].MinSamples)
+		assert.Equal(t, alertrule.DefaultMinBaselineSamples, *rules[0].MinBaselineSamples)
+		assert.Equal(t, int64(0), *rules[2].MinSamples)
+		assert.Equal(t, int64(0), *rules[2].MinBaselineSamples)
+		assert.Equal(t, alertrule.BaselineAggAvg, rules[3].BaselineAgg)
+		assert.Equal(t, "mean", rules[4].BaselineAgg)
+	})
+
 	t.Run("RuleSetFile.ApplyDefaults propagates top-level fields idempotently", func(t *testing.T) {
 		t.Parallel()
 
 		zero := int64(0)
 		changePct := 50.0
+		weekly := 168 * time.Hour
+		fourPeriods := 4
+		bandPct := 40.0
 		file := alertrule.RuleSetFile{
 			RuleSet: "game-server",
 			Project: "oakhaven",
@@ -487,6 +695,16 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 					Op:            ">",
 					ChangePercent: &changePct,
 					MinSamples:    &zero,
+				},
+				{
+					ID:          "weekly-baseline",
+					Type:        alertrule.TypeSeasonalBaseline,
+					Metric:      "game.tick.duration_ms",
+					Agg:         "p95",
+					Period:      &weekly,
+					Periods:     &fourPeriods,
+					BandPercent: &bandPct,
+					MinSamples:  &zero,
 				},
 			},
 		}
@@ -508,6 +726,15 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 		require.NotNil(t, file.Rules[2].MinBaselineSamples)
 		assert.Equal(t, int64(0), *file.Rules[2].MinSamples)
 		assert.Equal(t, alertrule.DefaultMinBaselineSamples, *file.Rules[2].MinBaselineSamples)
+
+		assert.Equal(t, "oakhaven", file.Rules[3].Project)
+		assert.Equal(t, "game-alerts", file.Rules[3].Notify)
+		assert.Equal(t, alertrule.DefaultWindow, file.Rules[3].Window)
+		assert.Equal(t, alertrule.DefaultBaselineAgg, file.Rules[3].BaselineAgg)
+		require.NotNil(t, file.Rules[3].MinSamples)
+		require.NotNil(t, file.Rules[3].MinBaselineSamples)
+		assert.Equal(t, int64(0), *file.Rules[3].MinSamples)
+		assert.Equal(t, alertrule.DefaultMinBaselineSamples, *file.Rules[3].MinBaselineSamples)
 
 		snapshot := append([]alertrule.AlertRuleEntry(nil), file.Rules...)
 		file.ApplyDefaults()

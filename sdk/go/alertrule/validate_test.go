@@ -1285,3 +1285,856 @@ func TestValidateRules_RejectsPercentChangeFieldsOnExistingRuleTypes(t *testing.
 		assert.Equal(t, want, err.Error())
 	})
 }
+
+func TestValidateSeasonalBaselineRule(t *testing.T) {
+	t.Parallel()
+
+	const label = "alerts.rules[oakhaven-server/weekly-latency]"
+
+	tests := []struct {
+		name     string
+		rule     alertrule.AlertRuleEntry
+		label    string
+		wantErrs []string
+	}{
+		{
+			name: "valid minimal rule with band_percent and omitted defaults",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "weekly-latency",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(168 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label: label,
+		},
+		{
+			name: "valid full rule with band_percent, median, min_periods, guards, filters, and group_by",
+			rule: alertrule.AlertRuleEntry{
+				ID:                 "weekly-latency",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Metric:             "http.duration_ms",
+				Agg:                "p95",
+				Window:             time.Hour,
+				Where:              map[string]string{"env": "prod"},
+				GroupBy:            []string{"route"},
+				Period:             new(168 * time.Hour),
+				Periods:            new(alertrule.MaxSeasonalPeriods),
+				BaselineAgg:        alertrule.BaselineAggMedian,
+				BandPercent:        new(40.0),
+				MinPeriods:         new(3),
+				MinSamples:         new(int64(20)),
+				MinBaselineSamples: new(int64(15)),
+				Floor:              new(10.0),
+			},
+			label: label,
+		},
+		{
+			name: "valid rule with band_absolute and avg baseline_agg",
+			rule: alertrule.AlertRuleEntry{
+				ID:           "daily-traffic",
+				Type:         alertrule.TypeSeasonalBaseline,
+				Metric:       "game.players",
+				Agg:          "avg",
+				Window:       15 * time.Minute,
+				Period:       new(24 * time.Hour),
+				Periods:      new(7),
+				BaselineAgg:  alertrule.BaselineAggAvg,
+				BandAbsolute: new(25.5),
+				MinPeriods:   new(7),
+			},
+			label: label,
+		},
+		{
+			name: "valid single period with period equal to explicit window",
+			rule: alertrule.AlertRuleEntry{
+				ID:           "adjacent-period",
+				Type:         alertrule.TypeSeasonalBaseline,
+				Metric:       "http.duration_ms",
+				Agg:          "avg",
+				Window:       time.Hour,
+				Period:       new(time.Hour),
+				Periods:      new(1),
+				BandAbsolute: new(1.0),
+				MinPeriods:   new(1),
+			},
+			label: label,
+		},
+		{
+			name: "valid period equal to default window when window omitted",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "adjacent-default-window",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "avg",
+				Period:      new(alertrule.DefaultWindow),
+				Periods:     new(2),
+				BandPercent: new(25.0),
+			},
+			label: label,
+		},
+		{
+			name: "valid explicit zero sample guards and zero floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:                 "zero-guards",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Metric:             "http.duration_ms",
+				Agg:                "p99",
+				Period:             new(24 * time.Hour),
+				Periods:            new(4),
+				BandPercent:        new(30.0),
+				MinSamples:         new(int64(0)),
+				MinBaselineSamples: new(int64(0)),
+				Floor:              new(0.0),
+			},
+			label: label,
+		},
+		{
+			name: "rejects missing metric naming metrics-only restriction",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "missing-metric",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: metric is required (seasonal_baseline rules are metrics-only and have no log form)`},
+		},
+		{
+			name: "rejects missing agg naming metrics-only restriction",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "missing-agg",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: agg is required (seasonal_baseline rules are metrics-only and have no log form)`},
+		},
+		{
+			name: "rejects log-only form with levels",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "log-only",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Levels:      []string{"error"},
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label: label,
+			wantErrs: []string{
+				label + `: metric is required (seasonal_baseline rules are metrics-only and have no log form)`,
+				label + `: agg is required (seasonal_baseline rules are metrics-only and have no log form)`,
+				label + `: log fields (levels, service, server_id, q) are not supported for seasonal_baseline rules (metrics-only, no log form)`,
+			},
+		},
+		{
+			name: "rejects log field service alongside metric and agg",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "with-service",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Service:     "api",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: log fields (levels, service, server_id, q) are not supported for seasonal_baseline rules (metrics-only, no log form)`},
+		},
+		{
+			name: "rejects log field server_id alongside metric and agg",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "with-server-id",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				ServerID:    "node-1",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: log fields (levels, service, server_id, q) are not supported for seasonal_baseline rules (metrics-only, no log form)`},
+		},
+		{
+			name: "rejects log field search q alongside metric and agg",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "with-search",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Search:      "timeout",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: log fields (levels, service, server_id, q) are not supported for seasonal_baseline rules (metrics-only, no log form)`},
+		},
+		{
+			name: "rejects op on seasonal_baseline",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "with-op",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Op:          ">",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: op is not supported for seasonal_baseline rules`},
+		},
+		{
+			name: "rejects unset period",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "missing-period",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: period is required`},
+		},
+		{
+			name: "rejects zero period",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "zero-period",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(time.Duration(0)),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: period must be positive`},
+		},
+		{
+			name: "rejects negative period",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-period",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(-time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: period must not be negative`},
+		},
+		{
+			name: "rejects period less than explicit window",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "overlap-explicit",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Window:      time.Hour,
+				Period:      new(30 * time.Minute),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: period (30m0s) must be at least window (1h0m0s) to avoid overlapping baseline`},
+		},
+		{
+			name: "rejects period less than default window when window omitted",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "overlap-default",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(30 * time.Second),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: period (30s) must be at least window (1m0s) to avoid overlapping baseline`},
+		},
+		{
+			name: "does not emit spurious overlap or overflow error when window is negative",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-window",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Window:      -time.Minute,
+				Period:      new(30 * time.Second),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label: label,
+		},
+		{
+			name: "rejects unset periods",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "missing-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: periods is required`},
+		},
+		{
+			name: "rejects zero periods",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "zero-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(0),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: periods must be at least 1`},
+		},
+		{
+			name: "rejects negative periods",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(-3),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: periods must be at least 1`},
+		},
+		{
+			name: "rejects periods above cap",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "too-many-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(alertrule.MaxSeasonalPeriods + 1),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: periods (13) must not exceed 12`},
+		},
+		{
+			name: "rejects lookback duration overflow",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "overflow-lookback",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Window:      time.Hour,
+				Period:      new(time.Duration(math.MaxInt64 / 2)),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: period * periods + window exceeds maximum supported duration`},
+		},
+		{
+			name: "rejects zero min_periods",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "zero-min-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+				MinPeriods:  new(0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: min_periods must be at least 1`},
+		},
+		{
+			name: "rejects negative min_periods",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-min-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+				MinPeriods:  new(-1),
+			},
+			label:    label,
+			wantErrs: []string{label + `: min_periods must be at least 1`},
+		},
+		{
+			name: "rejects min_periods greater than periods",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "min-periods-exceeds-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+				MinPeriods:  new(5),
+			},
+			label:    label,
+			wantErrs: []string{label + `: min_periods (5) must not exceed periods (4)`},
+		},
+		{
+			name: "does not emit spurious min_periods exceeds error when periods is invalid",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "min-periods-with-zero-periods",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(0),
+				BandPercent: new(50.0),
+				MinPeriods:  new(2),
+			},
+			label:    label,
+			wantErrs: []string{label + `: periods must be at least 1`},
+		},
+		{
+			name: "rejects invalid baseline_agg naming both accepted values",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "invalid-baseline-agg",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BaselineAgg: "mean",
+				BandPercent: new(50.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: invalid baseline_agg "mean" (must be "median" or "avg")`},
+		},
+		{
+			name: "rejects neither band_percent nor band_absolute set",
+			rule: alertrule.AlertRuleEntry{
+				ID:      "missing-band",
+				Type:    alertrule.TypeSeasonalBaseline,
+				Metric:  "http.duration_ms",
+				Agg:     "p95",
+				Period:  new(24 * time.Hour),
+				Periods: new(4),
+			},
+			label:    label,
+			wantErrs: []string{label + `: must specify exactly one of band_percent or band_absolute`},
+		},
+		{
+			name: "rejects both band_percent and band_absolute set",
+			rule: alertrule.AlertRuleEntry{
+				ID:           "both-bands",
+				Type:         alertrule.TypeSeasonalBaseline,
+				Metric:       "http.duration_ms",
+				Agg:          "p95",
+				Period:       new(24 * time.Hour),
+				Periods:      new(4),
+				BandPercent:  new(50.0),
+				BandAbsolute: new(10.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: cannot specify both band_percent and band_absolute`},
+		},
+		{
+			name: "rejects zero band_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "zero-band-percent",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(0.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_percent must be positive`},
+		},
+		{
+			name: "rejects negative zero band_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-zero-band-percent",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(math.Copysign(0, -1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_percent must be positive`},
+		},
+		{
+			name: "rejects negative band_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-band-percent",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(-5.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_percent must be positive`},
+		},
+		{
+			name: "rejects NaN band_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "nan-band-percent",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(math.NaN()),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_percent must be a finite number`},
+		},
+		{
+			name: "rejects Inf band_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "inf-band-percent",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(math.Inf(1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_percent must be a finite number`},
+		},
+		{
+			name: "rejects zero band_absolute",
+			rule: alertrule.AlertRuleEntry{
+				ID:           "zero-band-absolute",
+				Type:         alertrule.TypeSeasonalBaseline,
+				Metric:       "http.duration_ms",
+				Agg:          "p95",
+				Period:       new(24 * time.Hour),
+				Periods:      new(4),
+				BandAbsolute: new(0.0),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_absolute must be positive`},
+		},
+		{
+			name: "rejects negative band_absolute",
+			rule: alertrule.AlertRuleEntry{
+				ID:           "neg-band-absolute",
+				Type:         alertrule.TypeSeasonalBaseline,
+				Metric:       "http.duration_ms",
+				Agg:          "p95",
+				Period:       new(24 * time.Hour),
+				Periods:      new(4),
+				BandAbsolute: new(-0.5),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_absolute must be positive`},
+		},
+		{
+			name: "rejects NaN band_absolute",
+			rule: alertrule.AlertRuleEntry{
+				ID:           "nan-band-absolute",
+				Type:         alertrule.TypeSeasonalBaseline,
+				Metric:       "http.duration_ms",
+				Agg:          "p95",
+				Period:       new(24 * time.Hour),
+				Periods:      new(4),
+				BandAbsolute: new(math.NaN()),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_absolute must be a finite number`},
+		},
+		{
+			name: "rejects negative Inf band_absolute",
+			rule: alertrule.AlertRuleEntry{
+				ID:           "neg-inf-band-absolute",
+				Type:         alertrule.TypeSeasonalBaseline,
+				Metric:       "http.duration_ms",
+				Agg:          "p95",
+				Period:       new(24 * time.Hour),
+				Periods:      new(4),
+				BandAbsolute: new(math.Inf(-1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: band_absolute must be a finite number`},
+		},
+		{
+			name: "rejects negative min_samples",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-min-samples",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+				MinSamples:  new(int64(-1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: min_samples must not be negative`},
+		},
+		{
+			name: "rejects negative min_baseline_samples",
+			rule: alertrule.AlertRuleEntry{
+				ID:                 "neg-min-baseline-samples",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Metric:             "http.duration_ms",
+				Agg:                "p95",
+				Period:             new(24 * time.Hour),
+				Periods:            new(4),
+				BandPercent:        new(50.0),
+				MinBaselineSamples: new(int64(-1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: min_baseline_samples must not be negative`},
+		},
+		{
+			name: "rejects negative floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "neg-floor",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+				Floor:       new(-0.01),
+			},
+			label:    label,
+			wantErrs: []string{label + `: floor must not be negative`},
+		},
+		{
+			name: "rejects NaN floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "nan-floor",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Period:      new(24 * time.Hour),
+				Periods:     new(4),
+				BandPercent: new(50.0),
+				Floor:       new(math.NaN()),
+			},
+			label:    label,
+			wantErrs: []string{label + `: floor must be a finite number`},
+		},
+		{
+			name: "empty label omits prefix cleanly",
+			rule: alertrule.AlertRuleEntry{
+				ID:          "unlabeled",
+				Type:        alertrule.TypeSeasonalBaseline,
+				Metric:      "http.duration_ms",
+				Agg:         "p95",
+				Periods:     new(4),
+				BandPercent: new(50.0),
+			},
+			label:    "",
+			wantErrs: []string{`period is required`},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			errs := alertrule.ValidateSeasonalBaselineRule(tc.rule, tc.label)
+			if len(tc.wantErrs) == 0 {
+				assert.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, len(tc.wantErrs))
+			for index, want := range tc.wantErrs {
+				assert.Equal(t, want, errs[index].Error())
+			}
+		})
+	}
+
+	t.Run("deterministic multi-error ordering", func(t *testing.T) {
+		t.Parallel()
+
+		broken := alertrule.AlertRuleEntry{
+			ID:                 "broken",
+			Type:               alertrule.TypeSeasonalBaseline,
+			Levels:             []string{"error"},
+			Op:                 ">",
+			Period:             new(-time.Minute),
+			Periods:            new(alertrule.MaxSeasonalPeriods + 1),
+			MinPeriods:         new(0),
+			BaselineAgg:        "p95",
+			MinSamples:         new(int64(-1)),
+			MinBaselineSamples: new(int64(-2)),
+			Floor:              new(-5.0),
+		}
+
+		want := strings.Join([]string{
+			label + `: metric is required (seasonal_baseline rules are metrics-only and have no log form)`,
+			label + `: agg is required (seasonal_baseline rules are metrics-only and have no log form)`,
+			label + `: log fields (levels, service, server_id, q) are not supported for seasonal_baseline rules (metrics-only, no log form)`,
+			label + `: op is not supported for seasonal_baseline rules`,
+			label + `: period must not be negative`,
+			label + `: periods (13) must not exceed 12`,
+			label + `: min_periods must be at least 1`,
+			label + `: invalid baseline_agg "p95" (must be "median" or "avg")`,
+			label + `: must specify exactly one of band_percent or band_absolute`,
+			label + `: min_samples must not be negative`,
+			label + `: min_baseline_samples must not be negative`,
+			label + `: floor must not be negative`,
+		}, "\n")
+
+		first := errors.Join(alertrule.ValidateSeasonalBaselineRule(broken, label)...)
+		second := errors.Join(alertrule.ValidateSeasonalBaselineRule(broken, label)...)
+		require.Error(t, first)
+		require.Error(t, second)
+		assert.Equal(t, want, first.Error())
+		assert.Equal(t, first.Error(), second.Error())
+	})
+}
+
+func TestValidateRules_RejectsSeasonalBaselineFieldsOnOtherRuleTypes(t *testing.T) {
+	t.Parallel()
+
+	baseRules := []alertrule.AlertRuleEntry{
+		{ID: "metric-rule", Type: alertrule.TypeMetricThreshold, Metric: "m", Agg: "p99", Op: ">"},
+		{ID: "log-rule", Type: alertrule.TypeLogRate, Op: ">"},
+		{ID: "issue-rule", Type: alertrule.TypeNewIssue},
+		{ID: "absence-rule", Type: alertrule.TypeAbsence, Metric: "heartbeat"},
+		{
+			ID:            "percent-change-rule",
+			Type:          alertrule.TypePercentChange,
+			Metric:        "m",
+			Agg:           "p99",
+			Baseline:      alertrule.BaselinePrevious,
+			Op:            ">",
+			ChangePercent: new(50.0),
+		},
+	}
+
+	fieldCases := []struct {
+		name      string
+		fieldName string
+		apply     func(*alertrule.AlertRuleEntry)
+	}{
+		{
+			name:      "period_zero",
+			fieldName: "period",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Period = new(time.Duration(0)) },
+		},
+		{
+			name:      "period_positive",
+			fieldName: "period",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Period = new(24 * time.Hour) },
+		},
+		{
+			name:      "periods_zero",
+			fieldName: "periods",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Periods = new(0) },
+		},
+		{
+			name:      "periods_positive",
+			fieldName: "periods",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Periods = new(4) },
+		},
+		{
+			name:      "baseline_agg",
+			fieldName: "baseline_agg",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.BaselineAgg = alertrule.BaselineAggMedian },
+		},
+		{
+			name:      "band_percent_zero",
+			fieldName: "band_percent",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.BandPercent = new(0.0) },
+		},
+		{
+			name:      "band_percent_positive",
+			fieldName: "band_percent",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.BandPercent = new(50.0) },
+		},
+		{
+			name:      "band_absolute_zero",
+			fieldName: "band_absolute",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.BandAbsolute = new(0.0) },
+		},
+		{
+			name:      "band_absolute_positive",
+			fieldName: "band_absolute",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.BandAbsolute = new(10.0) },
+		},
+		{
+			name:      "min_periods_zero",
+			fieldName: "min_periods",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinPeriods = new(0) },
+		},
+		{
+			name:      "min_periods_positive",
+			fieldName: "min_periods",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinPeriods = new(2) },
+		},
+	}
+
+	for _, base := range baseRules {
+		for _, fc := range fieldCases {
+			t.Run(base.Type+"/"+fc.name, func(t *testing.T) {
+				t.Parallel()
+
+				rule := base
+				fc.apply(&rule)
+				err := alertrule.ValidateRules([]alertrule.AlertRuleEntry{rule}, nil, "oakhaven-server", true)
+				require.Error(t, err)
+				want := "alerts.rules[oakhaven-server/" + base.ID + "]: " + fc.fieldName + " is not supported for " + base.Type + " rules"
+				assert.Equal(t, want, err.Error())
+			})
+		}
+	}
+
+	t.Run("all six seasonal_baseline fields rejected in deterministic order on percent_change", func(t *testing.T) {
+		t.Parallel()
+
+		rule := alertrule.AlertRuleEntry{
+			ID:            "polluted-percent-change",
+			Type:          alertrule.TypePercentChange,
+			Metric:        "m",
+			Agg:           "p99",
+			Baseline:      alertrule.BaselinePrevious,
+			Op:            ">",
+			ChangePercent: new(50.0),
+			Period:        new(time.Duration(0)),
+			Periods:       new(0),
+			BaselineAgg:   alertrule.BaselineAggAvg,
+			BandPercent:   new(0.0),
+			BandAbsolute:  new(0.0),
+			MinPeriods:    new(0),
+		}
+
+		want := strings.Join([]string{
+			`alerts.rules[oakhaven-server/polluted-percent-change]: period is not supported for percent_change rules`,
+			`alerts.rules[oakhaven-server/polluted-percent-change]: periods is not supported for percent_change rules`,
+			`alerts.rules[oakhaven-server/polluted-percent-change]: baseline_agg is not supported for percent_change rules`,
+			`alerts.rules[oakhaven-server/polluted-percent-change]: band_percent is not supported for percent_change rules`,
+			`alerts.rules[oakhaven-server/polluted-percent-change]: band_absolute is not supported for percent_change rules`,
+			`alerts.rules[oakhaven-server/polluted-percent-change]: min_periods is not supported for percent_change rules`,
+		}, "\n")
+
+		err := alertrule.ValidateRules([]alertrule.AlertRuleEntry{rule}, nil, "oakhaven-server", true)
+		require.Error(t, err)
+		assert.Equal(t, want, err.Error())
+	})
+}
