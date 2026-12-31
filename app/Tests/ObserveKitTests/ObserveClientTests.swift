@@ -305,6 +305,7 @@ private enum ObserveSamplePayloads {
           "from": "2026-12-07T11:00:00Z",
           "to": "2026-12-07T12:00:00Z",
           "step": 60000000000,
+          "resolution": 60000000000,
           "series": []
         }
         """

@@ -137,7 +137,7 @@ struct MetricDistributionSlicesTests {
             try decode(
                 """
                 {"name":"latency","from":"2026-12-07T23:59:50Z","to":"2026-12-08T00:00:00Z",
-                 "boundaries":[1,2],"series":[]}
+                 "resolution":10000000000,"boundaries":[1,2],"series":[]}
                 """
             )
         }
@@ -145,7 +145,7 @@ struct MetricDistributionSlicesTests {
             try decode(
                 """
                 {"name":"latency","from":"2026-12-07T23:59:50Z","to":"2026-12-08T00:00:00Z",
-                 "series":[{
+                 "resolution":10000000000,"series":[{
                    "type":"distribution","count":1,"min":1,"max":2,"relative_accuracy":0.01,
                    "buckets":[{"lower":1,"upper":2,"count":1}],
                    "slices":[{"start":"2026-12-07T23:59:50Z","count":1,"counts":[1]}]
@@ -158,7 +158,7 @@ struct MetricDistributionSlicesTests {
                 try decode(
                     """
                     {"name":"latency","from":"2026-12-07T23:59:50Z","to":"2026-12-08T00:00:00Z",
-                     "step_seconds":\(invalidStepSeconds),"series":[]}
+                     "resolution":10000000000,"step_seconds":\(invalidStepSeconds),"series":[]}
                     """
                 )
             }
@@ -167,7 +167,7 @@ struct MetricDistributionSlicesTests {
             try decode(
                 """
                 {"name":"latency","from":"2026-12-07T23:59:50Z","to":"2026-12-08T00:00:00Z",
-                 "step_seconds":10,"boundaries":[1,2],"series":[]}
+                 "resolution":10000000000,"step_seconds":10,"boundaries":[1,2],"series":[]}
                 """
             )
         }
@@ -187,7 +187,7 @@ extension MetricDistributionSlicesTests {
                 try decode(
                     """
                     {"name":"latency","from":"2026-12-07T23:59:50Z","to":"2026-12-08T00:00:00Z",
-                     "step_seconds":10,\(boundariesClause)"series":[\(baseSeries)]}
+                     "resolution":10000000000,"step_seconds":10,\(boundariesClause)"series":[\(baseSeries)]}
                     """
                 )
             }
@@ -197,6 +197,7 @@ extension MetricDistributionSlicesTests {
             boundaries: [1, .infinity],
             from: Date(timeIntervalSince1970: 1_796_687_990),
             name: "latency",
+            resolution: 10_000_000_000,
             series: [
                 Components.Schemas.MetricDistributionSeries(
                     buckets: [Components.Schemas.MetricDistributionBucket(count: 1, lower: 1, upper: 2)],
@@ -352,7 +353,7 @@ extension MetricDistributionSlicesTests {
         try decode(
             """
             {"name":"latency","from":"2026-12-07T23:59:50Z","to":"2026-12-08T00:00:10Z",
-             "step_seconds":10,"boundaries":\(boundaries),"series":\(series)}
+             "resolution":10000000000,"step_seconds":10,"boundaries":\(boundaries),"series":\(series)}
             """
         )
     }
