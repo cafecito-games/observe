@@ -278,11 +278,15 @@ func (s SelfTelemetryConfig) EffectiveInterval() time.Duration {
 // that holds Observe's own self-telemetry series.
 func SystemSelfTelemetryProject() ProjectConfig {
 	stripIP := true
+	spanMetricsEnabled := false
 	return ProjectConfig{
 		ID:      SelfTelemetryProjectID,
 		Slug:    SelfTelemetryProjectSlug,
 		StripIP: &stripIP,
 		System:  true,
+		SpanMetrics: SpanMetricsConfig{
+			Enabled: &spanMetricsEnabled,
+		},
 	}
 }
 
@@ -481,6 +485,7 @@ type ProjectConfig struct {
 	QueueBudget       ProjectQueueBudgetConfig     `yaml:"queue_budget"`
 	StorageQuota      ProjectStorageQuotaConfig    `yaml:"storage_quota"`
 	MetricContract    *MetricContractConfig        `yaml:"metric_contract"`
+	SpanMetrics       SpanMetricsConfig            `yaml:"span_metrics"`
 	AnomalyQuarantine *AnomalyQuarantineConfig     `yaml:"anomaly_quarantine"`
 
 	unresolvedUploadKeyEnvs []string
@@ -857,6 +862,9 @@ func Parse(data []byte, lookupEnv func(string) string) (*Config, error) {
 	if lookupEnv == nil {
 		lookupEnv = os.Getenv
 	}
+	if err := validateSpanMetricsYAML(data); err != nil {
+		return nil, err
+	}
 	var cfg Config
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	decoder.KnownFields(true)
@@ -1057,6 +1065,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 		applyIngestPolicyDefaults(&project.IngestPolicy, lookupEnv)
 		project.applyIsolationDefaults()
 		project.MetricContract.applyDefaults()
+		project.SpanMetrics.applyDefaults()
 		project.AnomalyQuarantine.applyDefaults()
 	}
 	if !hasSystemSelfTelemetry && !hasReservedProjectCollision {
@@ -1295,6 +1304,7 @@ func (c *Config) Validate() error {
 		}
 		errs = append(errs, c.validateProjectIsolation(index, *project)...)
 		errs = append(errs, project.MetricContract.validate(fmt.Sprintf("projects[%d] (%s)", index, project.ID), c.Storage.MaxSeriesPerProject)...)
+		errs = append(errs, project.SpanMetrics.validate(fmt.Sprintf("projects[%d] (%s)", index, project.ID))...)
 		if project.System && project.AnomalyQuarantine != nil {
 			errs = append(errs, fmt.Errorf("projects[%d] (%s): anomaly_quarantine is not supported on the reserved system project", index, project.ID))
 		} else {

@@ -177,6 +177,15 @@ projects:
     #   mode: private
     #   private_keys_env: [OBSERVE_PRIVATE_INGEST_KEY_GAME_SERVER]
     strip_ip: true
+    # Writer-stage RED metric derivation from decoded root transactions.
+    # Enabled by default: emits span.calls (counter, labeled with span.op and
+    # span.outcome) and span.duration (distribution in milliseconds, labeled
+    # with span.op) into the standard 10-second metric accumulators. Bounded by
+    # storage.max_series_per_project; drops derived samples rather than
+    # transactions when the project series budget is exhausted.
+    span_metrics:
+      enabled: true
+      include_server_id: false
   - id: "2"
     slug: game-client
     public_keys_env: [OBSERVE_KEY_GAME_CLIENT]

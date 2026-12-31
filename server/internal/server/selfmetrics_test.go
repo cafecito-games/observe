@@ -431,3 +431,114 @@ projects:
 	assert.Equal(t, int64(1), stats.EnvelopesAccepted)
 	assert.Equal(t, int64(0), stats.MetricsIngested)
 }
+
+func TestSelfTelemetry_SpanMetricsDerivedAndDroppedExposedAndQueryable(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "query-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: api
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	// Confirm both specs are registered in the self-metrics registry.
+	specs := srv.SelfMetricsRegistry().Describe()
+	specByName := make(map[string]selfmetrics.Spec, len(specs))
+	for _, spec := range specs {
+		specByName[spec.Name] = spec
+	}
+	derivedSpec, ok := specByName[storage.SpanMetricsDerivedMetricName]
+	require.True(t, ok, "observe.storage.span_metrics_derived must be registered")
+	assert.Equal(t, selfmetrics.KindCounter, derivedSpec.Kind)
+	assert.Equal(t, []string{"metric"}, derivedSpec.AllowedAttributes)
+
+	droppedSpec, ok := specByName[storage.SpanMetricsDroppedMetricName]
+	require.True(t, ok, "observe.storage.span_metrics_dropped must be registered")
+	assert.Equal(t, selfmetrics.KindCounter, droppedSpec.Kind)
+	assert.Equal(t, []string{"reason"}, droppedSpec.AllowedAttributes)
+
+	// Ingest a real Sentry transaction envelope twice to produce both derived
+	// and duplicate-dropped self-telemetry counters.
+	now := time.Now().UTC().Truncate(time.Second)
+	startUnix := float64(now.Add(-120*time.Millisecond).UnixNano()) / 1e9
+	endUnix := float64(now.UnixNano()) / 1e9
+	txEnvelope := strings.Join([]string{
+		`{"event_id":"33333333333333333333333333333333"}`,
+		`{"type":"transaction"}`,
+		fmt.Sprintf(
+			`{"event_id":"33333333333333333333333333333333","type":"transaction","transaction":"GET /orders","start_timestamp":%.6f,"timestamp":%.6f,"tags":{"service":"api"},"contexts":{"trace":{"trace_id":"44444444444444444444444444444444","span_id":"5555555555555555","op":"http.server","status":"ok"}},"spans":[]}`,
+			startUnix, endUnix,
+		),
+		"",
+	}, "\n")
+
+	for range 2 {
+		ingestReq, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+srv.IngestAddr()+"/api/1/envelope/", strings.NewReader(txEnvelope))
+		require.NoError(t, reqErr)
+		ingestReq.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key=abcdef0123456789abcdef0123456789")
+		ingestResp, doErr := http.DefaultClient.Do(ingestReq)
+		require.NoError(t, doErr)
+		_ = ingestResp.Body.Close()
+		require.Equal(t, http.StatusOK, ingestResp.StatusCode)
+	}
+	require.NoError(t, srv.Flush(ctx))
+
+	// Scrape /metrics and verify Prometheus exposition of both counters.
+	metricsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/metrics", nil)
+	require.NoError(t, err)
+	metricsReq.Header.Set("Authorization", "Bearer query-token")
+	metricsResp, err := http.DefaultClient.Do(metricsReq)
+	require.NoError(t, err)
+	metricsBodyBytes, readErr := io.ReadAll(metricsResp.Body)
+	_ = metricsResp.Body.Close()
+	require.NoError(t, readErr)
+	metricsBody := string(metricsBodyBytes)
+
+	assert.Contains(t, metricsBody, `observe_storage_span_metrics_derived{metric="span.calls"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_span_metrics_derived{metric="span.duration"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_span_metrics_dropped{reason="duplicate"} 1`)
+
+	// Tick self-ingest and verify both counters are queryable under project "observe".
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "observe",
+		Name:         storage.SpanMetricsDerivedMetricName,
+		From:         now.Add(-5 * time.Minute),
+		To:           now.Add(5 * time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"sum"},
+		Where:        map[string]string{"metric": config.SpanCallsMetricName},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Series, 1)
+	assert.InDelta(t, 1.0, res.Series[0].Summary["sum"], 1e-9)
+
+	// External metricsIngested stays 0 even though transactions derived span metrics.
+	stats, err := store.Stats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), stats.EnvelopesAccepted)
+	assert.Equal(t, int64(0), stats.MetricsIngested)
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/cafecito-games/observe/server/internal/selfmetrics"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 type archiveMetricsProvider interface {
@@ -354,6 +355,24 @@ func (s *Server) registerSelfMetrics() {
 		Help: "Active metric series cached in meta.db.",
 	}, func() []selfmetrics.Sample {
 		return []selfmetrics.Sample{{Value: float64(s.store.SeriesCount())}}
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.SpanMetricsDerivedMetricName,
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Derived span metric samples folded into 10-second metric accumulators by derived metric name.",
+		AllowedAttributes: []string{"metric"},
+	}, func() []selfmetrics.Sample {
+		return s.store.SpanMetricsDerivedSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.SpanMetricsDroppedMetricName,
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Derived span metric samples skipped or normalized by reason.",
+		AllowedAttributes: []string{"reason"},
+	}, func() []selfmetrics.Sample {
+		return s.store.SpanMetricsDroppedSamples()
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{

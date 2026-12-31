@@ -160,3 +160,53 @@ func TestStore_MaintenanceRecordsArchiveAndRetentionMetrics(t *testing.T) {
 	assert.Equal(t, int64(1), okCount)
 	assert.Equal(t, int64(2), failedCount)
 }
+
+func TestStore_SpanMetricsSelfTelemetrySamples(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(config.StorageConfig{
+		DataDir:       t.TempDir(),
+		FlushInterval: 20 * time.Millisecond,
+	}, []config.ProjectConfig{
+		{ID: "1", Slug: "game-server", PublicKeys: []string{"k1"}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	now := time.Now().UTC().Truncate(10 * time.Second)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Transactions: []model.TransactionRecord{
+			{
+				EventID:    "sm-tx-1",
+				TraceID:    "sm-trace-1",
+				SpanID:     "sm-span-1",
+				Timestamp:  now,
+				Name:       "GET /health",
+				Op:         "http.server",
+				Status:     "ok",
+				DurationMs: 25,
+				RawPayload: []byte(`{"type":"transaction"}`),
+			},
+			{
+				EventID:    "sm-tx-2",
+				TraceID:    "sm-trace-2",
+				SpanID:     "sm-span-2",
+				Timestamp:  now,
+				Name:       "GET /nodur",
+				Op:         "http.server",
+				Status:     "ok",
+				DurationMs: 0,
+				RawPayload: []byte(`{"type":"transaction"}`),
+			},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	derived := sampleCountMap(store.SpanMetricsDerivedSamples(), "metric")
+	assert.Equal(t, int64(2), derived[config.SpanCallsMetricName])
+	assert.Equal(t, int64(1), derived[config.SpanDurationMetricName])
+
+	dropped := sampleCountMap(store.SpanMetricsDroppedSamples(), "reason")
+	assert.Equal(t, int64(1), dropped[SpanMetricDropReasonNoDuration])
+}

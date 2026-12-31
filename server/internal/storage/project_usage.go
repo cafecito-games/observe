@@ -333,6 +333,11 @@ func EnvelopeQueueBytes(env *model.DecodedEnvelope) int64 {
 	return envelopeApproxBytes(env)
 }
 
+// maxDerivedSpanMetricBytesPerTransaction is the upper-bound estimated retained
+// logical bytes for the derived span.calls counter and span.duration
+// distribution samples produced by one root transaction.
+const maxDerivedSpanMetricBytesPerTransaction = int64(metricBucketRowFixedBytes) + int64(metricBucketRowFixedBytes+approxMetricSketchBytes)
+
 // EstimateEnvelopeRetainedBytes returns a conservative upper-bound estimate of
 // the retained logical bytes a decoded envelope will occupy across daily SQLite
 // partitions and attachment files. Reservations hold this estimate while an
@@ -344,6 +349,9 @@ func EstimateEnvelopeRetainedBytes(env *model.DecodedEnvelope) int64 {
 	total := EstimateEnvelopeBatchRetainedBytes(env)
 	for _, sample := range env.Metrics {
 		total += estimateMetricSampleRetainedBytes(sample)
+	}
+	if !env.SelfTelemetry {
+		total += int64(len(env.Transactions)) * maxDerivedSpanMetricBytesPerTransaction
 	}
 	return total
 }

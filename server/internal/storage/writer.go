@@ -331,6 +331,7 @@ func (s *Store) writerLoop() {
 	batch := &writeBatch{}
 	accumulators := make(map[metricBucketKey]*metricAccumulator)
 	metricCompletionsByDay := make(map[string][]storagePartCompletion)
+	recentTransactionEventIDs := newRecentEventIDSet(s.effectiveSpanMetricDedupeCapacity())
 
 	batchTicker := time.NewTicker(s.cfg.FlushInterval)
 	defer batchTicker.Stop()
@@ -385,7 +386,7 @@ func (s *Store) writerLoop() {
 			return
 		}
 		batchItemsBefore := batch.itemCount()
-		metricBytesByDay, droppedMetricBytes := s.foldEnvelope(req.envelope, batch, accumulators)
+		metricBytesByDay, droppedMetricBytes := s.foldEnvelope(req.envelope, batch, accumulators, recentTransactionEventIDs)
 		batch.retainedBytes += req.approxBytes
 
 		if req.callbacks.OnComplete != nil || req.callbacks.OnStorageRelease != nil {
@@ -483,7 +484,12 @@ func (s *Store) writerLoop() {
 	}
 }
 
-func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accumulators map[metricBucketKey]*metricAccumulator) (map[string]int64, int64) {
+func (s *Store) foldEnvelope(
+	env *model.DecodedEnvelope,
+	batch *writeBatch,
+	accumulators map[metricBucketKey]*metricAccumulator,
+	recentTransactionEventIDs *recentEventIDSet,
+) (map[string]int64, int64) {
 	defaultTS := fallbackTimestamp(env.SentAt)
 	var (
 		metricBytesByDay   map[string]int64
@@ -520,59 +526,15 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		if sample.Type == "" {
 			sample.Type = model.MetricTypeGauge
 		}
-		sampleEstBytes := estimateMetricSampleRetainedBytes(sample)
-		// Over-budget series (above MaxSeriesPerProject) are skipped and counted
-		// in droppedOnBackpress rather than erroring; self-telemetry shares the
-		// standard per-project cap (50,000 by default) so an over-budget series
-		// would be dropped silently rather than failing ingest.
-		seriesID, allowed, err := s.resolveOrCreateSeries(sample)
-		if err != nil || !allowed {
-			s.droppedOnBackpress.Add(1)
+		day, sampleEstBytes, folded := s.foldMetricSample(sample, accumulators)
+		if !folded {
 			droppedMetricBytes += sampleEstBytes
 			continue
-		}
-		bucketTS := (sample.Timestamp.UTC().Unix() / 10) * 10
-		key := metricBucketKey{seriesID: seriesID, bucketTS: bucketTS}
-		acc, exists := accumulators[key]
-		if !exists {
-			acc = &metricAccumulator{
-				day:    time.Unix(bucketTS, 0).UTC().Format(dayLayout),
-				count:  1,
-				sum:    sample.Value,
-				min:    sample.Value,
-				max:    sample.Value,
-				last:   sample.Value,
-				lastTS: sample.Timestamp,
-			}
-			if sample.Type == model.MetricTypeDistribution {
-				acc.sketch = sketch.New()
-				acc.sketch.Add(sample.Value)
-			}
-			accumulators[key] = acc
-		} else {
-			acc.count++
-			acc.sum += sample.Value
-			if sample.Value < acc.min {
-				acc.min = sample.Value
-			}
-			if sample.Value > acc.max {
-				acc.max = sample.Value
-			}
-			if !sample.Timestamp.Before(acc.lastTS) {
-				acc.last = sample.Value
-				acc.lastTS = sample.Timestamp
-			}
-			if sample.Type == model.MetricTypeDistribution {
-				if acc.sketch == nil {
-					acc.sketch = sketch.New()
-				}
-				acc.sketch.Add(sample.Value)
-			}
 		}
 		if metricBytesByDay == nil {
 			metricBytesByDay = make(map[string]int64, 1)
 		}
-		metricBytesByDay[acc.day] += sampleEstBytes
+		metricBytesByDay[day] += sampleEstBytes
 		if !env.SelfTelemetry {
 			s.metricsIngested.Add(1)
 		}
@@ -642,6 +604,50 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 			txRecord.Timestamp = defaultTS
 		}
 		batch.transactions = append(batch.transactions, txRecord)
+
+		if env.SelfTelemetry {
+			continue
+		}
+
+		derivedProjectID := env.ProjectID
+		if derivedProjectID == "" {
+			derivedProjectID = txRecord.ProjectID
+		}
+		spanConfig := s.spanMetricsConfigForProject(derivedProjectID)
+		if !spanConfig.IsEnabled() {
+			droppedMetricBytes += maxDerivedSpanMetricBytesPerTransaction
+			continue
+		}
+		if recentTransactionEventIDs != nil && recentTransactionEventIDs.add(txRecord.EventID) {
+			s.recordSpanMetricDropped(SpanMetricDropReasonDuplicate)
+			droppedMetricBytes += maxDerivedSpanMetricBytesPerTransaction
+			continue
+		}
+
+		derivedRecord := txRecord
+		derivedRecord.ProjectID = derivedProjectID
+		derivation := deriveSpanMetrics(derivedRecord, spanConfig, defaultTS)
+		for _, reason := range derivation.dropReasons {
+			s.recordSpanMetricDropped(reason)
+		}
+
+		var foldedDerivedBytes int64
+		for _, derivedSample := range derivation.samples {
+			day, sampleEstBytes, folded := s.foldMetricSample(derivedSample, accumulators)
+			if !folded {
+				s.recordSpanMetricDropped(SpanMetricDropReasonSeriesBudget)
+				continue
+			}
+			if metricBytesByDay == nil {
+				metricBytesByDay = make(map[string]int64, 1)
+			}
+			metricBytesByDay[day] += sampleEstBytes
+			foldedDerivedBytes += sampleEstBytes
+			s.recordSpanMetricDerived(derivedSample.Name)
+		}
+		if unconsumed := maxDerivedSpanMetricBytesPerTransaction - foldedDerivedBytes; unconsumed > 0 {
+			droppedMetricBytes += unconsumed
+		}
 	}
 
 	for _, session := range env.Sessions {
@@ -656,6 +662,62 @@ func (s *Store) foldEnvelope(env *model.DecodedEnvelope, batch *writeBatch, accu
 		batch.sessions = append(batch.sessions, session)
 	}
 	return metricBytesByDay, droppedMetricBytes
+}
+
+// foldMetricSample resolves or creates the series for sample and folds it into
+// the writer's 10-second metric accumulators. Over-budget series (above
+// MaxSeriesPerProject) and lookup errors are skipped and counted in
+// droppedOnBackpress rather than failing ingest.
+func (s *Store) foldMetricSample(
+	sample model.MetricSample,
+	accumulators map[metricBucketKey]*metricAccumulator,
+) (string, int64, bool) {
+	sampleEstBytes := estimateMetricSampleRetainedBytes(sample)
+	seriesID, allowed, err := s.resolveOrCreateSeries(sample)
+	if err != nil || !allowed {
+		s.droppedOnBackpress.Add(1)
+		return "", sampleEstBytes, false
+	}
+
+	bucketTS := (sample.Timestamp.UTC().Unix() / 10) * 10
+	key := metricBucketKey{seriesID: seriesID, bucketTS: bucketTS}
+	acc, exists := accumulators[key]
+	if !exists {
+		acc = &metricAccumulator{
+			day:    time.Unix(bucketTS, 0).UTC().Format(dayLayout),
+			count:  1,
+			sum:    sample.Value,
+			min:    sample.Value,
+			max:    sample.Value,
+			last:   sample.Value,
+			lastTS: sample.Timestamp,
+		}
+		if sample.Type == model.MetricTypeDistribution {
+			acc.sketch = sketch.New()
+			acc.sketch.Add(sample.Value)
+		}
+		accumulators[key] = acc
+	} else {
+		acc.count++
+		acc.sum += sample.Value
+		if sample.Value < acc.min {
+			acc.min = sample.Value
+		}
+		if sample.Value > acc.max {
+			acc.max = sample.Value
+		}
+		if !sample.Timestamp.Before(acc.lastTS) {
+			acc.last = sample.Value
+			acc.lastTS = sample.Timestamp
+		}
+		if sample.Type == model.MetricTypeDistribution {
+			if acc.sketch == nil {
+				acc.sketch = sketch.New()
+			}
+			acc.sketch.Add(sample.Value)
+		}
+	}
+	return acc.day, sampleEstBytes, true
 }
 
 func (s *Store) resolveOrCreateSeries(sample model.MetricSample) (int64, bool, error) {

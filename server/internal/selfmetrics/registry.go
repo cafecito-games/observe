@@ -66,6 +66,7 @@ var allowedAttributeKeys = map[string]struct{}{
 	"category":     {},
 	"endpoint":     {},
 	"kind":         {},
+	"metric":       {},
 	"notifier":     {},
 	"outcome":      {},
 	"partition":    {},

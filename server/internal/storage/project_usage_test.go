@@ -439,6 +439,10 @@ func TestProjectUsageTelemetryDeletionsReconcileWithoutDrift(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.DeleteMetrics(ctx, model.MetricDeleteFilter{Project: "1", Name: "web.deleteme"})
 	require.NoError(t, err)
+	_, err = store.DeleteMetrics(ctx, model.MetricDeleteFilter{Project: "1", Name: config.SpanCallsMetricName})
+	require.NoError(t, err)
+	_, err = store.DeleteMetrics(ctx, model.MetricDeleteFilter{Project: "1", Name: config.SpanDurationMetricName})
+	require.NoError(t, err)
 
 	proj1After, err := store.ProjectRetainedBytes("1")
 	require.NoError(t, err)
@@ -459,7 +463,25 @@ func TestProjectUsageFailedWriteDoesNotDriftOrLeakCompletion(t *testing.T) {
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 14)
+	// Disable span metrics here so the synthetic overflow-timestamp transaction
+	// below isolates writeDayItems rollback without flushing an independent
+	// derived metric bucket in the year-2500 partition.
+	store, err := Open(config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       14,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       50 * time.Millisecond,
+	}, []config.ProjectConfig{
+		{
+			ID:          "1",
+			Slug:        "public-a",
+			PublicKeys:  []string{"key-a"},
+			SpanMetrics: config.SpanMetricsConfig{Enabled: new(false)},
+		},
+		{ID: "2", Slug: "trusted-b", PublicKeys: []string{"key-b"}},
+	})
+	require.NoError(t, err)
+	_ = store.WaitForProjectUsageWarmup(t.Context())
 	defer func() { _ = store.Close() }()
 
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
