@@ -98,7 +98,9 @@ func TestQueryTracesAndFacetsHTTP(t *testing.T) {
 
 		cfg := newTestConfig(t)
 		cfg.Server.AdminToken = "traces-admin-token"
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -130,7 +132,9 @@ func TestQueryTracesAndFacetsHTTP(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -249,7 +253,9 @@ func TestQueryTracesAndFacetsHTTP(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -328,7 +334,9 @@ func TestQueryTracesAndFacetsHTTP(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -372,7 +380,9 @@ func TestQueryTracesAndFacetsHTTP(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -575,7 +585,9 @@ func TestGetTraceQueryParamsFromToAndLogLimit(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -725,7 +737,9 @@ func TestQueryTracesAndFacetsPartialCoverageHTTP(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -804,7 +818,9 @@ func TestQueryTracesAndFacetsPartialCoverageHTTP(t *testing.T) {
 
 		cfg := newTestConfig(t)
 		cfg.Storage.MaxTraceMaterializedTraces = 2
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -977,7 +993,9 @@ func TestQueryTracesAndFacetsPartialCoverageHTTP(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 

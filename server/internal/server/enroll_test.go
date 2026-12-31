@@ -82,12 +82,22 @@ func generateTestTLSCertFiles(t *testing.T, dir string) (certFile, keyFile, expe
 
 func newEnrollTestServer(t *testing.T, mutate func(*config.Config), opts ...Option) (*Server, *storage.Store, http.Handler) {
 	t.Helper()
+	return newEnrollTestServerWithStoreOpts(t, mutate, nil, opts...)
+}
+
+func newEnrollTestServerWithStoreOpts(
+	t *testing.T,
+	mutate func(*config.Config),
+	storeOpts []storage.Option,
+	opts ...Option,
+) (*Server, *storage.Store, http.Handler) {
+	t.Helper()
 	cfg := newTestConfig(t)
 	cfg.Server.AdminToken = "secret-admin-token"
 	if mutate != nil {
 		mutate(cfg)
 	}
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storeOpts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 

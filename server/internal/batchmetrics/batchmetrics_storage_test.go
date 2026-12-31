@@ -38,7 +38,9 @@ func openBatchTestStore(t *testing.T, mutate func(cfg *config.StorageConfig)) *s
 	projects := []config.ProjectConfig{
 		{ID: "1", Slug: "checkout"},
 	}
-	store, err := storage.Open(storageCfg, projects)
+	store, err := storage.Open(storageCfg, projects, storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		require.NoError(t, store.Close())

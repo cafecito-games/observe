@@ -24,7 +24,7 @@ func TestQueryIssueHourlyCountsAndFeedbackByEventIDs(t *testing.T) {
 		FlushInterval: 20 * time.Millisecond,
 	}, []config.ProjectConfig{
 		{ID: "1", Slug: "uzir"},
-	})
+	}, fixedClock(time.Date(2026, 7, 1, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
 

@@ -16,7 +16,7 @@ import (
 
 func TestMetricDistributionQuartilesAcrossMidnight(t *testing.T) {
 	t.Parallel()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	midnight := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	query := model.MetricDistributionQuery{
 		Project: "1", Name: "clock.skew", GroupBy: []string{"service"},

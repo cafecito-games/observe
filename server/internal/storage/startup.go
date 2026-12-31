@@ -25,6 +25,16 @@ func WithLogger(logger *slog.Logger) Option {
 	}
 }
 
+// WithClock overrides the UTC clock used by Store for partition admission,
+// queries, enrollment, and debug file timestamps. Intended for tests.
+func WithClock(clock func() time.Time) Option {
+	return func(s *Store) {
+		if clock != nil {
+			s.nowFunc = clock
+		}
+	}
+}
+
 // WithoutProjectUsageWarmup skips the background per-project retained usage
 // rebuild. Short-lived commands that never enforce per-project storage quotas
 // use it so they neither pay for a full partition scan nor wait for one at

@@ -48,7 +48,9 @@ func TestQueryLogFacetsHTTP(t *testing.T) {
 
 		cfg := newTestConfig(t)
 		cfg.Server.AdminToken = "facets-admin-token"
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -84,7 +86,9 @@ func TestQueryLogFacetsHTTP(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -165,7 +169,9 @@ func TestQueryLogFacetsHTTP(t *testing.T) {
 		cfg.Storage.MaxQueryWindow = 2 * time.Hour
 		cfg.Storage.MaxLogFacetScanRows = 2
 		cfg.Storage.MaxLogFacetDistinctValues = 20
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -245,7 +251,9 @@ func TestQueryLogFacetsHTTP(t *testing.T) {
 
 		cfg := newTestConfig(t)
 		cfg.Storage.MaxLogFacetDistinctValues = 2
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 

@@ -92,16 +92,18 @@ func TestSealedLiveVsRestoredArchiveQueryParity(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	fixtureDay := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(fixtureDay.Add(time.Hour))
 	liveStore := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 7
 		cfg.Archive.RequireBeforeDelete = true
-	})
+	}, WithClock(clock.Now))
 
-	fixtureDay := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	seedDeterministicArchiveParityFixture(t, ctx, liveStore, fixtureDay)
 
 	// Step 1: Seal 2026-12-05 locally without pruning (as of the next day).
 	sealNow := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	clock.Set(sealNow)
 	require.NoError(t, liveStore.RunMaintenance(ctx, sealNow, nil))
 	_, err = os.Stat(liveStore.partitionPath("2026-12-05"))
 	require.NoError(t, err, "sealed partition must still be local before retention expiry")
@@ -788,21 +790,23 @@ func TestSealedCoarseLiveVsRestoredArchiveQueryParity(t *testing.T) {
 	// once maintenance runs in January 2027, November 2026 daily partitions are
 	// pruned and live queries for November 2026 route strictly through the
 	// sealed coarse rollups.
+	day1 := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 11, 18, 14, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(day1.Add(time.Hour))
 	liveStore := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 7
 		cfg.Archive.RequireBeforeDelete = true
-	})
+	}, WithClock(clock.Now))
 
-	day1 := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
-	day2 := time.Date(2026, 11, 18, 14, 0, 0, 0, time.UTC)
 	seedDeterministicArchiveParityFixture(t, ctx, liveStore, day1)
+	clock.Set(day2.Add(time.Hour))
 	seedDeterministicArchiveParityFixture(t, ctx, liveStore, day2)
 
 	// Run maintenance on 2027-01-05: seals & uploads daily partitions, prunes
 	// daily partitions, seals & uploads both 1h/2026-11 and 1d/2026 coarse
 	// rollups under rollups/1h/ and rollups/1d/.
 	maintNow := time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
-	liveStore.nowFunc = func() time.Time { return maintNow }
+	clock.Set(maintNow)
 	require.NoError(t, liveStore.RunMaintenance(ctx, maintNow, s3Archiver))
 
 	mu.Lock()

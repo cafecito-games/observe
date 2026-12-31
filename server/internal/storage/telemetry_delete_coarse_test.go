@@ -111,7 +111,7 @@ func TestDeleteMetricsSubMinuteRollupsDisabledAndEnabled(t *testing.T) {
 
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MetricRollups.Enabled = new(false)
-		})
+		}, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 		ctx := context.Background()
 		day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 		day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -156,7 +156,7 @@ func TestDeleteMetricsSubMinuteRollupsDisabledAndEnabled(t *testing.T) {
 	t.Run("rollups enabled rebuilds 1h and 1d buckets from surviving 1m rows", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 		ctx := context.Background()
 		day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 		day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -261,7 +261,7 @@ func TestDeleteMetricsCoarsePrunedDayDestroysUnrebuildable(t *testing.T) {
 
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 7
-	})
+	}, fixedClock(time.Date(2026, 11, 2, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	day1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
@@ -328,7 +328,7 @@ func TestDeleteMetricsCoarsePrunedDayDestroysUnrebuildable(t *testing.T) {
 func TestDeleteMetricsCoarseWholeDayCountedAsDeletedOnly(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	day1 := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -376,7 +376,7 @@ func TestDeleteMetricsCoarseWholeDayCountedAsDeletedOnly(t *testing.T) {
 func TestDeleteMetricsCoarseDayAbsentFromSourceDaysTreatedAsUnrebuildable(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -446,13 +446,14 @@ func TestDeleteMetricsCoarseDryRunNoWritesAndReadOnlyMtime(t *testing.T) {
 		FlushInterval:       100 * time.Millisecond,
 	}
 
-	store, err := Open(cfg, testProjects())
-	require.NoError(t, err)
-
 	dayPruned := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	dayRetained := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
 	dayWhole := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(dayPruned.Add(time.Hour))
+
+	store, err := Open(cfg, testProjects(), WithClock(clock.Now))
+	require.NoError(t, err)
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "game-server",
@@ -460,6 +461,14 @@ func TestDeleteMetricsCoarseDryRunNoWritesAndReadOnlyMtime(t *testing.T) {
 		Metrics: []model.MetricSample{
 			{Timestamp: dayPruned, ProjectID: "game-server", Name: "dryrun.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
 			{Timestamp: dayPruned.Add(30 * time.Second), ProjectID: "game-server", Name: "dryrun.metric", Type: model.MetricTypeCounter, Value: 90, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(dayWhole.Add(time.Hour))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    dayRetained,
+		Metrics: []model.MetricSample{
 			{Timestamp: dayRetained, ProjectID: "game-server", Name: "dryrun.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
 			{Timestamp: dayRetained.Add(30 * time.Second), ProjectID: "game-server", Name: "dryrun.metric", Type: model.MetricTypeCounter, Value: 90, Environment: "prod"},
 			{Timestamp: dayWhole, ProjectID: "game-server", Name: "dryrun.metric", Type: model.MetricTypeCounter, Value: 25, Environment: "prod"},
@@ -615,14 +624,14 @@ func TestDeleteMetricsCoarseDryRunNoWritesAndReadOnlyMtime(t *testing.T) {
 func TestDeleteMetricsSeriesPruningRespectsSurvivingCoarseRows(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 7
-	})
-	ctx := context.Background()
-
 	dayOld := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	dayRecent := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(dayOld.Add(time.Hour))
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 7
+	}, WithClock(clock.Now))
+	ctx := context.Background()
 	res1h := mustCoarseRes(t, "1h")
 	res1d := mustCoarseRes(t, "1d")
 
@@ -631,6 +640,14 @@ func TestDeleteMetricsSeriesPruningRespectsSurvivingCoarseRows(t *testing.T) {
 		SentAt:    dayOld,
 		Metrics: []model.MetricSample{
 			{Timestamp: dayOld, ProjectID: "game-server", Name: "coarse.kept", Type: model.MetricTypeGauge, Value: 42, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(dayRecent.Add(time.Hour))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    dayRecent,
+		Metrics: []model.MetricSample{
 			{Timestamp: dayRecent, ProjectID: "game-server", Name: "coarse.kept", Type: model.MetricTypeGauge, Value: 99, Environment: "prod"},
 			{Timestamp: dayRecent, ProjectID: "game-server", Name: "raw.only", Type: model.MetricTypeGauge, Value: 7, Environment: "prod"},
 		},
@@ -733,7 +750,7 @@ func TestDeleteMetricsCoarseFailClosedOnUnreadableOrRefusedPartition(t *testing.
 			MaxSeriesPerProject: 1000,
 			FlushInterval:       100 * time.Millisecond,
 		}
-		store, err := Open(cfg, testProjects())
+		store, err := Open(cfg, testProjects(), fixedClock(time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 
 		m1 := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
@@ -863,7 +880,7 @@ func TestDeleteMetricsCoarseIdempotentDoubleDeleteByteIdentical(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := openTestStore(t, nil)
+			store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 			ctx := context.Background()
 			day1 := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 			day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -920,7 +937,7 @@ func TestDeleteMetricsCoarseIdempotentDoubleDeleteByteIdentical(t *testing.T) {
 func TestDeleteIssueAndTracesLeaveCoarseMetricBucketsUntouched(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -964,7 +981,7 @@ func TestDeleteMetricsCoarseRebuildHandlesCorrupted1mSketch(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -1022,7 +1039,7 @@ func TestDeleteMetricsCoarseRebuildMatchesFromScratchProperty(t *testing.T) {
 	rng := rand.New(rand.NewPCG(592, 20261208))
 
 	for trial := range 8 {
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 		day1 := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 		day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
@@ -1128,7 +1145,7 @@ func TestDeleteMetricsCoarseRebuildMatchesFromScratchProperty(t *testing.T) {
 func TestDeleteMetricsConcurrentWithRunMaintenance(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -1281,7 +1298,7 @@ func TestDeleteMetricsCoarseReusedSeriesIDIdentityConflictFailsClosed(t *testing
 	day2 := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 
 	// 1. Ingest project A ("game-server") series (series_id = 1) and build coarse rollups.
-	store1, err := Open(enabledCfg, testProjects())
+	store1, err := Open(enabledCfg, testProjects(), fixedClock(time.Date(2026, 11, 11, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	require.NoError(t, store1.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "game-server",
@@ -1301,7 +1318,7 @@ func TestDeleteMetricsCoarseReusedSeriesIDIdentityConflictFailsClosed(t *testing
 
 	// 2. Disable rollups, delete project A's series from meta.db (coarse files stay on disk),
 	// and ingest project B ("game-client"), reusing the same series_id.
-	store2, err := Open(disabledCfg, testProjects())
+	store2, err := Open(disabledCfg, testProjects(), fixedClock(time.Date(2026, 11, 11, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	delA, err := store2.DeleteMetrics(ctx, model.MetricDeleteFilter{
 		Project: "game-server",
@@ -1374,13 +1391,22 @@ func TestDeleteMetricsCoarseUnreadableNonOverlappingPeriodFailsBeforeWrites(t *t
 	decDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	pruneNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
-	store, err := Open(cfg, testProjects())
+	clock := newMutableTestClock(novDay.Add(time.Hour))
+	store, err := Open(cfg, testProjects(), WithClock(clock.Now))
 	require.NoError(t, err)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "game-server",
 		SentAt:    novDay,
 		Metrics: []model.MetricSample{
 			{Timestamp: novDay, ProjectID: "game-server", Name: "nonoverlap.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(decDay.Add(time.Hour))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    decDay,
+		Metrics: []model.MetricSample{
 			{Timestamp: decDay, ProjectID: "game-server", Name: "nonoverlap.metric", Type: model.MetricTypeCounter, Value: 20, Environment: "prod"},
 		},
 	}))
@@ -1456,13 +1482,22 @@ func TestDeleteMetricsCoarseCorruptNonOverlappingMetricBucketsFailsBeforeWrites(
 	decDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	pruneNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
-	store, err := Open(cfg, testProjects())
+	clock := newMutableTestClock(novDay.Add(time.Hour))
+	store, err := Open(cfg, testProjects(), WithClock(clock.Now))
 	require.NoError(t, err)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "game-server",
 		SentAt:    novDay,
 		Metrics: []model.MetricSample{
 			{Timestamp: novDay, ProjectID: "game-server", Name: "corruptbucket.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(decDay.Add(time.Hour))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    decDay,
+		Metrics: []model.MetricSample{
 			{Timestamp: decDay, ProjectID: "game-server", Name: "corruptbucket.metric", Type: model.MetricTypeCounter, Value: 20, Environment: "prod"},
 		},
 	}))
@@ -1525,7 +1560,7 @@ func TestDeleteMetricsCoarseDryRunLiveParityWhenDailyPassSkipsCorrupt1mSketch(t 
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
@@ -1588,13 +1623,22 @@ func TestDeleteMetricsCoarseSnapshotPruneFailureRetainsMetaForRetry(t *testing.T
 	decDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	pruneNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
-	store, err := Open(cfg, testProjects())
+	clock := newMutableTestClock(novDay.Add(time.Hour))
+	store, err := Open(cfg, testProjects(), WithClock(clock.Now))
 	require.NoError(t, err)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "game-server",
 		SentAt:    novDay,
 		Metrics: []model.MetricSample{
 			{Timestamp: novDay, ProjectID: "game-server", Name: "retry.snapshot.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(decDay.Add(time.Hour))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    decDay,
+		Metrics: []model.MetricSample{
 			{Timestamp: decDay, ProjectID: "game-server", Name: "retry.snapshot.metric", Type: model.MetricTypeCounter, Value: 20, Environment: "prod"},
 		},
 	}))

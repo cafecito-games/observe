@@ -242,17 +242,32 @@ func TestProjectIsolationStorageQuotaHysteresisAndRetentionRecovery(t *testing.T
 		},
 	)
 	cfg.Storage.RetentionDays = 5
-	srv, store := startTestServer(t, cfg)
-	handler := srv.ingestHandler()
-
 	today := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
 	oldDay := today.AddDate(0, 0, -8) // older than 5-day retention -> pruned by RunMaintenance
 
-	// Seed 6000 bytes on oldDay and 4000 bytes on today (with a deletable log
-	// of ~2000 bytes on today so we can test the hysteresis band [5000, 10000)).
+	var clockMu sync.Mutex
+	clockNow := oldDay
+	storeClock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return clockNow
+	}
+	setClock := func(ts time.Time) {
+		clockMu.Lock()
+		clockNow = ts
+		clockMu.Unlock()
+	}
+
+	srv, store := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(storeClock)})
+	handler := srv.ingestHandler()
+
+	// Seed 6000 bytes on oldDay (while the clock is at oldDay) and 4000 bytes on
+	// today (with a deletable log of ~2000 bytes on today so we can test the
+	// hysteresis band [5000, 10000)).
 	rec := postProjectEnvelope(t, handler, "1", "key-1", buildTimestampedAttachmentEnvelope("old-att", oldDay, 6000))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, srv.Flush(ctx))
+	setClock(today)
 
 	// Add 2000-byte attachment + ~2200-byte log on today via direct ingest to
 	// cross 10000 bytes.

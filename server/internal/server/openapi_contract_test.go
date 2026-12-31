@@ -1335,8 +1335,8 @@ func TestOpenAPIContractLiveResponses(t *testing.T) {
 		assertJSONContract(t, "error-403-missing-query-grant", http.MethodGet, "/v1/metrics/distribution", populated.queryBaseURL, "/v1/metrics/distribution?name=game.tick.duration_ms", populated.pushOnlyDeviceToken, nil, http.StatusForbidden)
 
 		corruptCfg := newTestConfig(t)
-		corruptServer, _ := startTestServer(t, corruptCfg)
 		corruptNow := time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)
+		corruptServer, _ := startTestServerWithStoreOpts(t, corruptCfg, []storage.Option{storage.WithClock(func() time.Time { return corruptNow })})
 		seedMetricDistributionSamples(t, corruptServer, []model.MetricSample{{
 			Timestamp: corruptNow,
 			ProjectID: "1",

@@ -126,7 +126,9 @@ type MetricQueryResult struct {
 // For persisted records, ID is a positive partition-local SQLite row ID
 // starting at 1 in each UTC daily partition, so unique cross-day identity is
 // (Timestamp.UTC().Format("2006-01-02"), ID). Live records from TailLogs are
-// broadcast on ingest enqueue before SQLite persistence and have ID == 0.
+// broadcast after storage partition admission, before SQLite persistence, and
+// have ID == 0; records in envelopes rejected by storage admission are never
+// broadcast.
 type LogRecord struct {
 	ID          int64          `json:"id,omitempty"`
 	Timestamp   time.Time      `json:"timestamp"`

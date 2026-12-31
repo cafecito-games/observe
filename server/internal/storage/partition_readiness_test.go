@@ -20,7 +20,7 @@ import (
 func TestQueryingADayWhosePartitionHasNoSchemaYetReadsAsEmpty(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)))
 	logTime := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
 	day := logTime.Format(dayLayout)
 	ctx := context.Background()
@@ -65,7 +65,7 @@ func TestQueryingADayWhosePartitionHasNoSchemaYetReadsAsEmpty(t *testing.T) {
 func TestQueryingADayWhosePartitionWasPrunedReadsAsEmpty(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)))
 	logTime := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
 	day := logTime.Format(dayLayout)
 	ctx := context.Background()
@@ -100,11 +100,11 @@ func TestQueryingADayWhosePartitionWasPrunedReadsAsEmpty(t *testing.T) {
 func TestQueriesNeverFailWhileNewDayPartitionsAreBeingCreated(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 400
-	})
 	firstDay := time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC)
 	const rounds = 20
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 400
+	}, fixedClock(firstDay.AddDate(0, 0, rounds)))
 
 	// Bound the test cleanly below the outer test deadline so a regression or
 	// stall reports the query failures it caused instead of panicking on the

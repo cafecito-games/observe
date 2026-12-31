@@ -23,6 +23,11 @@ import (
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
+func openTraceTestStore(t *testing.T, overrides func(*config.StorageConfig)) *Store {
+	t.Helper()
+	return openTestStore(t, overrides, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
+}
+
 func makeTraceTransaction(
 	eventID string,
 	traceID string,
@@ -102,7 +107,7 @@ func TestQueryTraceSummariesAggregationAndCrossDayMerge(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTraceTestStore(t, nil)
 
 	// Trace spanning midnight between 2026-12-08 and 2026-12-09.
 	day1Start := time.Date(2026, 12, 8, 23, 59, 50, 0, time.UTC)
@@ -216,7 +221,7 @@ func TestQueryTraceSummariesFilterMatrix(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTraceTestStore(t, nil)
 
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
@@ -345,7 +350,7 @@ func TestQueryTraceSummariesPaginationAndCursorEdges(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTraceTestStore(t, nil)
 
 	base := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 
@@ -446,7 +451,7 @@ func TestQueryTraceSummariesValidationAndBudgetsFailClosed(t *testing.T) {
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	t.Run("invalid query parameters fail before opening partitions", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryWindow = 2 * time.Hour
 		})
 		// Plant an unreadable partition file so any storage scan would fail with a SQLite error.
@@ -489,7 +494,7 @@ func TestQueryTraceSummariesValidationAndBudgetsFailClosed(t *testing.T) {
 	})
 
 	t.Run("materialized trace budget and scan row budget fail closed", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 			cfg.MaxTraceScanRows = 4
 		})
@@ -523,7 +528,7 @@ func TestQueryTraceSummariesValidationAndBudgetsFailClosed(t *testing.T) {
 
 		// A single trace ID with many rows in the window must also respect MaxTraceScanRows
 		// during candidate discovery (Phase 1) without scanning unbounded duplicate trace IDs.
-		singleTraceStore := openTestStore(t, func(cfg *config.StorageConfig) {
+		singleTraceStore := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 10
 			cfg.MaxTraceScanRows = 3
 		})
@@ -544,7 +549,7 @@ func TestQueryTraceSummariesValidationAndBudgetsFailClosed(t *testing.T) {
 	})
 
 	t.Run("context cancellation returns promptly", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		canceledCtx, cancel := context.WithCancel(ctx)
 		cancel()
 
@@ -565,7 +570,7 @@ func TestQueryTraceSummariesLegacyFallbackAndCorruptEvidence(t *testing.T) {
 	base := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
 
 	t.Run("legacy summary_version=0 derives truthful child errors and services within budget", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		txRec := makeTraceTransaction(
 			"legacy-evt-1", "trace-legacy", "1", "POST /pay", "http.server", "ok",
 			base, base.Add(250*time.Millisecond), "checkout", "srv-1", "prod", "1.0.0",
@@ -614,7 +619,7 @@ func TestQueryTraceSummariesLegacyFallbackAndCorruptEvidence(t *testing.T) {
 	})
 
 	t.Run("pre-migration partition without summary columns derives legacy rows read-only", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		legacyDay := "2026-12-07"
 		legacyStart := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 		legacyEnd := legacyStart.Add(400 * time.Millisecond)
@@ -683,7 +688,7 @@ func TestQueryTraceSummariesLegacyFallbackAndCorruptEvidence(t *testing.T) {
 	})
 
 	t.Run("corrupt derived metadata unsupported version and corrupt tags fail closed", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		txRec := makeTraceTransaction(
 			"corrupt-evt-1", "trace-corrupt", "1", "GET /x", "http.server", "ok",
 			base, base.Add(100*time.Millisecond), "api", "srv-1", "prod", "1.0.0",
@@ -744,7 +749,7 @@ func TestQueryTraceSummariesLegacyFallbackAndCorruptEvidence(t *testing.T) {
 		require.ErrorIs(t, err, ErrCorruptTransactionData)
 
 		// Negative stored ts_ns on a version-1 row fails closed instead of being aggregated.
-		negStore := openTestStore(t, nil)
+		negStore := openTraceTestStore(t, nil)
 		goodRow := makeTraceTransaction(
 			"neg-good-1", "trace-neg-end", "1", "GET /good", "http.server", "ok",
 			base, base.Add(100*time.Millisecond), "api", "srv-1", "prod", "1.0.0", nil, nil,
@@ -797,7 +802,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	t.Run("cap 2 with three distinct timestamps returns newest two opt-in and fails strict with actionable advice", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 
@@ -874,7 +879,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 
 		var baseline *model.TracePage
 		for orderIndex, batch := range orders {
-			store := openTestStore(t, func(cfg *config.StorageConfig) {
+			store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 				cfg.MaxTraceMaterializedTraces = 2
 			})
 			for _, rec := range batch {
@@ -902,7 +907,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("exact cap repeated IDs and empty data are complete with no reason", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 		winFrom := base.Add(-time.Minute)
@@ -954,7 +959,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("overflow inside a tie excludes the entire tie and keeps earlier-introduced recurring trace", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 		winFrom := base.Add(-time.Minute)
@@ -998,7 +1003,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("newest timestamp group exceeding cap fails closed with budget error", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 		tieTS := base.Add(30 * time.Second)
@@ -1021,7 +1026,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("cross-day trace retains full duration errors services and project scope under partial coverage", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 
@@ -1081,7 +1086,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("all four partial and has_more combinations pagination stability and omitted default time reuse", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 3
 		})
 		fixedNow := base.Add(5 * time.Minute)
@@ -1235,7 +1240,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("cursor incompatibility changed explicit query and pinned range growth fail closed", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 		t1 := base.Add(1 * time.Second)
@@ -1328,7 +1333,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("independent window scan legacy and corrupt budgets remain hard errors under allow_partial", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryWindow = time.Hour
 			cfg.MaxTraceMaterializedTraces = 10
 			cfg.MaxTraceScanRows = 3
@@ -1359,7 +1364,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 	})
 
 	t.Run("query plan uses ordered covering index migration is idempotent and read-only legacy partitions work", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 		t1 := base.Add(1 * time.Second)
@@ -1397,7 +1402,7 @@ func TestQueryTraceSummariesPartialCoverage(t *testing.T) {
 		require.NoError(t, err)
 
 		// Pre-upgrade partition without idx_tx_ts works read-only and migrates idempotently.
-		legacyStore := openTestStore(t, func(cfg *config.StorageConfig) {
+		legacyStore := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 		})
 		legacyDay := "2026-12-06"
@@ -1596,7 +1601,7 @@ func TestQueryTraceSummariesRecent100kAndQueryPlans(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil) // Default budgets: 10,000 materialized traces, 100,000 scan rows.
+	store := openTraceTestStore(t, nil) // Default budgets: 10,000 materialized traces, 100,000 scan rows.
 
 	const totalTraces = 100_000
 	winStart := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -1767,7 +1772,7 @@ func TestQueryTraceSummariesRecentEdgeCases(t *testing.T) {
 	t.Run("match counts 0 49 50 and 51", func(t *testing.T) {
 		for _, count := range []int{0, 49, 50, 51} {
 			for _, allowPartial := range []bool{false, true} {
-				store := openTestStore(t, nil)
+				store := openTraceTestStore(t, nil)
 				winFrom := base.Add(-time.Hour)
 				winTo := base
 				if count > 0 {
@@ -1830,7 +1835,7 @@ func TestQueryTraceSummariesRecentEdgeCases(t *testing.T) {
 	})
 
 	t.Run("equal timestamps across pages tie-break by trace_id ASC without skips or duplicates", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		tieTS := base
 		records := make([]model.TransactionRecord, 0, 120)
 		for index := range 120 {
@@ -1891,7 +1896,7 @@ func TestQueryTraceSummariesRecentEdgeCases(t *testing.T) {
 	})
 
 	t.Run("multi-transaction traces prior-page resurrection mixed projects and UTC rollover", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 
 		midnight := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 		preFrom := midnight.Add(-2 * time.Hour)
@@ -1983,7 +1988,7 @@ func TestQueryTraceSummariesRecentEdgeCases(t *testing.T) {
 		// Newest-first stream: A(t9), B(t8), C(t7), A(t6), B(t5), C(t4), D(t3), E(t2), F(t1).
 		// With cursor at C(t7), limit=1 (needs D and E), cap=5:
 		// A, B, C, D, E are exactly 5 distinct candidates; must succeed without reading F.
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 5
 		})
 		ts := func(sec int) time.Time { return base.Add(time.Duration(sec) * time.Second) }
@@ -2058,7 +2063,7 @@ func TestQueryTraceSummariesRecentEdgeCases(t *testing.T) {
 
 		// Without F (only D, E + extra older rows of already-seen A, B after E),
 		// limit=2 from C(t7) reaches EOF cleanly with 5 candidates and has_more=false.
-		eofStore := openTestStore(t, func(cfg *config.StorageConfig) {
+		eofStore := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 5
 		})
 		ingestTransactions(t, eofStore,
@@ -2106,7 +2111,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	t.Run("future-dated partition activity after to triggers baseline fallback", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		winFrom := base.Add(-time.Hour)
 		winTo := base
 		futureDayTS := base.Add(48 * time.Hour)
@@ -2134,7 +2139,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 	})
 
 	t.Run("filtered queries stay on baseline path", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		ingestTransactions(t, store,
 			makeTraceTransaction("fl1", "trace-1", "1", "GET /orders", "http.server", "internal_error", base.Add(-50*time.Millisecond), base, "api", "srv-1", "prod", "1.0", map[string]string{"k": "v"}, nil),
 		)
@@ -2163,7 +2168,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 	})
 
 	t.Run("legacy and pre-528 read-only partitions fall back safely without mutating and archives work", func(t *testing.T) {
-		legacyStore := openTestStore(t, nil)
+		legacyStore := openTraceTestStore(t, nil)
 		legacyDay := "2026-12-06"
 		legacyBase := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 		legacyPath := legacyStore.partitionPath(legacyDay)
@@ -2257,7 +2262,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 	})
 
 	t.Run("previously full v2 cursor fails closed without narrowing when later activity arrives above cap", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 3
 		})
 		winFrom := base.Add(-time.Minute)
@@ -2302,7 +2307,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 
 	t.Run("very large trace and legacy derivation budgets fail closed without leaking partial summaries", func(t *testing.T) {
 		// 1. Single trace with many cross-day rows exceeds MaxTraceScanRows during hydration.
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 10
 			cfg.MaxTraceScanRows = 5
 		})
@@ -2329,7 +2334,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 		assert.Contains(t, err.Error(), "scanned transaction rows")
 
 		// 2. Legacy derivation row limit is enforced across multiple hydration batches.
-		legacyStore := openTestStore(t, nil)
+		legacyStore := openTraceTestStore(t, nil)
 		day := base.Format(dayLayout)
 		ingestTransactions(t, legacyStore,
 			makeTraceTransaction("lr1", "trace-r1", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(1*time.Second), "api", "", "", "", nil, nil),
@@ -2359,7 +2364,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 	})
 
 	t.Run("conflicting hydrated rank falls back with remaining budget and never resets budget", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		winFrom := base.Add(-time.Minute)
 		winTo := base.Add(time.Minute)
 		ingestTransactions(t, store,
@@ -2397,7 +2402,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 		assert.Greater(t, stats.totalScannedRows, stats.probeQueries+stats.streamRows+stats.hydrationRows)
 
 		// Verify tight remaining budget fails instead of resetting scannedRows.
-		tightStore := openTestStore(t, nil)
+		tightStore := openTraceTestStore(t, nil)
 		ingestTransactions(t, tightStore,
 			makeTraceTransaction("tf1", "trace-1", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(1*time.Second), "api", "", "", "", nil, nil),
 			makeTraceTransaction("tf2", "trace-2", "1", "op", "http", "ok", base.Add(-10*time.Millisecond), base.Add(2*time.Second), "api", "", "", "", nil, nil),
@@ -2426,7 +2431,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 	})
 
 	t.Run("unproven cross-day order falls back to baseline", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTraceTestStore(t, nil)
 		day1 := time.Date(2026, 12, 9, 23, 0, 0, 0, time.UTC)
 		day2 := time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC)
 		ingestTransactions(t, store,
@@ -2464,7 +2469,7 @@ func TestQueryTraceSummariesRecentFallbackAndFailClosed(t *testing.T) {
 	})
 
 	t.Run("pinned partial continuation stays on baseline path", func(t *testing.T) {
-		store := openTestStore(t, func(cfg *config.StorageConfig) {
+		store := openTraceTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 3
 		})
 		winFrom := base.Add(-time.Minute)
@@ -2517,7 +2522,7 @@ func TestQueryTraceSummariesRecentDifferentialAndRandomized(t *testing.T) {
 	ctx := context.Background()
 	rng := rand.New(rand.NewPCG(20260528, 123456789))
 
-	store := openTestStore(t, nil)
+	store := openTraceTestStore(t, nil)
 	midnight := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	winFrom := midnight.Add(-6 * time.Hour)
 	winTo := midnight.Add(6 * time.Hour)

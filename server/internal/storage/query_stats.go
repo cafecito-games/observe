@@ -177,14 +177,14 @@ func (s *Store) loadArchiveManifest(ctx context.Context) map[string]manifestStat
 }
 
 func (s *Store) loadArchiveManifestStrict(ctx context.Context) (map[string]manifestStatus, error) {
-	result := make(map[string]manifestStatus)
 	if s.metaReadDB == nil {
-		return result, nil
+		return nil, errMetaReadDBUnavailable
 	}
 	rows, err := metadb.New(s.metaReadDB).LoadArchiveManifest(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load archive_manifest: %w", err)
 	}
+	result := make(map[string]manifestStatus, len(rows))
 	for _, row := range rows {
 		result[row.Day] = manifestStatus{
 			sealed:              row.SealedAt > 0,
@@ -193,7 +193,6 @@ func (s *Store) loadArchiveManifestStrict(ctx context.Context) (map[string]manif
 			attachmentsUploaded: row.AttachmentsUploaded != 0,
 		}
 	}
-
 	return result, nil
 }
 

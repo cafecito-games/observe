@@ -172,8 +172,9 @@ func (b *writeBatch) reset() {
 	b.sessions = b.sessions[:0]
 }
 
-// Ingest enqueues a decoded Sentry envelope for asynchronous batched persistence
-// and immediately fans out any log records to live tail subscribers.
+// Ingest enqueues a decoded Sentry envelope for asynchronous partition
+// admission and batched persistence, fanning out admitted log records to live
+// tail subscribers once admission succeeds.
 func (s *Store) Ingest(ctx context.Context, env *model.DecodedEnvelope) error {
 	return s.IngestWithCallbacks(ctx, env, IngestCallbacks{})
 }
@@ -220,17 +221,6 @@ func (s *Store) IngestWithCallbacks(ctx context.Context, env *model.DecodedEnvel
 		UnknownItems:  env.UnknownItems,
 	}
 
-	for index := range normalized.Logs {
-		if normalized.Logs[index].ProjectID == "" {
-			normalized.Logs[index].ProjectID = projectID
-		} else {
-			normalized.Logs[index].ProjectID = s.resolveProjectID(normalized.Logs[index].ProjectID)
-		}
-		if normalized.Logs[index].Timestamp.IsZero() {
-			normalized.Logs[index].Timestamp = fallbackTimestamp(normalized.SentAt)
-		}
-	}
-
 	// Acquire the envelope's share of the writer queue's byte budget before
 	// enqueueing it. The channel's item capacity alone does not bound how much
 	// payload the queue holds. Internal self-telemetry is already trusted in
@@ -248,12 +238,6 @@ func (s *Store) IngestWithCallbacks(ctx context.Context, env *model.DecodedEnvel
 
 	select {
 	case s.ingestCh <- ingestRequest{envelope: normalized, approxBytes: approxBytes, callbacks: callbacks}:
-		if !normalized.SelfTelemetry {
-			s.envelopesAccepted.Add(1)
-		}
-		for _, logRecord := range normalized.Logs {
-			s.publishLog(logRecord)
-		}
 		return nil
 	case <-s.stopCh:
 		if approxBytes > 0 {
@@ -385,8 +369,25 @@ func (s *Store) writerLoop() {
 			}
 			return
 		}
+		now := s.nowUTC()
+		defaultTS := s.fallbackTimestamp(req.envelope.SentAt)
+		s.normalizeEnvelopeForAdmission(req.envelope, defaultTS)
+		if !s.admitEnvelope(context.Background(), req.envelope, now) {
+			s.ingestGate.release(req.approxBytes)
+			if req.callbacks.OnComplete != nil {
+				req.callbacks.OnComplete()
+			}
+			return
+		}
+		if !req.envelope.SelfTelemetry {
+			s.envelopesAccepted.Add(1)
+		}
+		for _, logRecord := range req.envelope.Logs {
+			s.publishLog(logRecord)
+		}
+
 		batchItemsBefore := batch.itemCount()
-		metricBytesByDay, droppedMetricBytes := s.foldEnvelope(req.envelope, batch, accumulators, recentTransactionEventIDs)
+		metricBytesByDay, droppedMetricBytes := s.foldEnvelope(req.envelope, defaultTS, batch, accumulators, recentTransactionEventIDs)
 		batch.retainedBytes += req.approxBytes
 
 		if req.callbacks.OnComplete != nil || req.callbacks.OnStorageRelease != nil {
@@ -426,7 +427,23 @@ func (s *Store) writerLoop() {
 		}
 	}
 
-	drainQueued := func() {
+	// drainQueuedBounded drains the envelopes already buffered in ingestCh when
+	// a Flush or writerBarrier begins. Bounding to the snapshot depth avoids
+	// livelock when concurrent producers push envelopes continuously while a
+	// barrier or maintenance seal is waiting to run.
+	drainQueuedBounded := func() {
+		pending := len(s.ingestCh)
+		for range pending {
+			select {
+			case req := <-s.ingestCh:
+				consumeEnvelope(req)
+			default:
+				return
+			}
+		}
+	}
+
+	drainAllQueued := func() {
 		for {
 			select {
 			case req := <-s.ingestCh:
@@ -459,13 +476,13 @@ func (s *Store) writerLoop() {
 			s.checkpointOversizedWriteAheadLogs(context.Background())
 
 		case req := <-s.flushCh:
-			drainQueued()
+			drainQueuedBounded()
 			errBatch := flushBatch()
 			errMetrics := flushMetrics()
 			req.done <- errors.Join(errBatch, errMetrics)
 
 		case req := <-s.writerBarrierCh:
-			drainQueued()
+			drainQueuedBounded()
 			errBatch := flushBatch()
 			errMetrics := flushMetrics()
 			if flushErr := errors.Join(errBatch, errMetrics); flushErr != nil {
@@ -475,7 +492,7 @@ func (s *Store) writerLoop() {
 			}
 
 		case <-s.stopCh:
-			drainQueued()
+			drainAllQueued()
 			_ = flushBatch()
 			_ = flushMetrics()
 			completeAllRemainingMetrics()
@@ -486,11 +503,11 @@ func (s *Store) writerLoop() {
 
 func (s *Store) foldEnvelope(
 	env *model.DecodedEnvelope,
+	defaultTS time.Time,
 	batch *writeBatch,
 	accumulators map[metricBucketKey]*metricAccumulator,
 	recentTransactionEventIDs *recentEventIDSet,
 ) (map[string]int64, int64) {
-	defaultTS := fallbackTimestamp(env.SentAt)
 	var (
 		metricBytesByDay   map[string]int64
 		droppedMetricBytes int64
@@ -1609,11 +1626,4 @@ func parseVersionTuple(raw string) ([]int, bool) {
 		parts = append(parts, num)
 	}
 	return parts, true
-}
-
-func fallbackTimestamp(sentAt time.Time) time.Time {
-	if !sentAt.IsZero() {
-		return sentAt.UTC()
-	}
-	return time.Now().UTC()
 }

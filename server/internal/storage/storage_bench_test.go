@@ -1129,6 +1129,7 @@ func BenchmarkStorageHighCardinalityMetrics(b *testing.B) {
 
 type sealFixtureTemplate struct {
 	dayEnvelopes     [][]*model.DecodedEnvelope
+	dayClocks        []time.Time
 	totalRawBytes    int64
 	retainedRawBytes int64
 	maintenanceNow   time.Time
@@ -1144,11 +1145,13 @@ func buildSealFixtureTemplate(b *testing.B, spec benchProfileSpec) sealFixtureTe
 	rng := rand.New(rand.NewPCG(spec.Seed+303, 0x1122334455667788))
 
 	dayEnvelopes := make([][]*model.DecodedEnvelope, totalDays)
+	dayClocks := make([]time.Time, totalDays)
 	var totalRawBytes int64
 	var retainedRawBytes int64
 
 	for dayOffset := range totalDays {
 		dayBase := firstDay.AddDate(0, 0, dayOffset)
+		dayClocks[dayOffset] = dayBase.Truncate(24 * time.Hour).Add(23*time.Hour + 59*time.Minute)
 		envelopes := make([]*model.DecodedEnvelope, 0, spec.SealMetricBucketsPerDay+1)
 		var dayRawBytes int64
 
@@ -1224,6 +1227,7 @@ func buildSealFixtureTemplate(b *testing.B, spec benchProfileSpec) sealFixtureTe
 
 	return sealFixtureTemplate{
 		dayEnvelopes:     dayEnvelopes,
+		dayClocks:        dayClocks,
 		totalRawBytes:    totalRawBytes,
 		retainedRawBytes: retainedRawBytes,
 		maintenanceNow:   benchReferenceTime,
@@ -1244,8 +1248,10 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 	runVariant := func(b *testing.B, compactOnSeal bool) {
 		populateStore := func(tb testing.TB) (*Store, string) {
 			tb.Helper()
-			store, dataDir := openBenchStore(tb, spec.SealRetainedPastDays, compactOnSeal, 50*time.Millisecond)
-			for _, dayBatch := range template.dayEnvelopes {
+			clock := newMutableTestClock(template.dayClocks[0])
+			store, dataDir := openBenchStore(tb, spec.SealRetainedPastDays, compactOnSeal, 50*time.Millisecond, WithClock(clock.Now))
+			for dayIdx, dayBatch := range template.dayEnvelopes {
+				clock.Set(template.dayClocks[dayIdx])
 				for _, env := range dayBatch {
 					if err := store.Ingest(ctx, env); err != nil {
 						tb.Fatalf("populate seal fixture: %v", err)
@@ -1254,6 +1260,15 @@ func BenchmarkStorageSealAndRetentionUnderLoad(b *testing.B) {
 				if err := store.Flush(ctx); err != nil {
 					tb.Fatalf("flush seal fixture day: %v", err)
 				}
+			}
+			clock.Set(template.maintenanceNow.Truncate(24 * time.Hour).Add(23*time.Hour + 59*time.Minute))
+			populatedDays, err := store.listPartitionDays()
+			if err != nil {
+				tb.Fatalf("list populated seal fixture days: %v", err)
+			}
+			if len(populatedDays) != len(template.dayEnvelopes) {
+				tb.Fatalf("expected %d populated fixture partitions before maintenance, got %d (%v)",
+					len(template.dayEnvelopes), len(populatedDays), populatedDays)
 			}
 			return store, dataDir
 		}

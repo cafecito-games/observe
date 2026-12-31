@@ -65,7 +65,7 @@ func TestQueryMetricDistributionValidationErrorsBeforeScan(t *testing.T) {
 	t.Parallel()
 
 	fixedNow := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	store.nowFunc = func() time.Time { return fixedNow }
 
 	// Place a corrupt partition file for the day so we prove validation fails
@@ -151,7 +151,7 @@ func TestQueryMetricDistributionValidationErrorsBeforeScan(t *testing.T) {
 func TestQueryMetricDistributionEmptyResults(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
@@ -230,7 +230,7 @@ func TestQueryMetricDistributionEmptyResults(t *testing.T) {
 func TestQueryMetricDistributionBimodalFilterGroupingTopAndTies(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
@@ -400,10 +400,10 @@ func TestQueryMetricDistributionCrossDayAndMergeOrderIndependence(t *testing.T) 
 		return append(batchA, batchB...)
 	}
 
-	storeA := openTestStore(t, nil)
+	storeA := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	ingestDistributionSamples(t, storeA, buildSamples(false))
 
-	storeB := openTestStore(t, nil)
+	storeB := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	ingestDistributionSamples(t, storeB, buildSamples(true))
 
 	query := model.MetricDistributionQuery{
@@ -430,7 +430,7 @@ func TestQueryMetricDistribution10sVs1mResolutionParityAndArchiveMode(t *testing
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)))
 	dayBase := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 
 	var samples []model.MetricSample
@@ -508,7 +508,7 @@ func TestQueryMetricDistributionRejectsMixedMetadataInOneGroup(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 	ingestDistributionSamples(t, store, []model.MetricSample{
@@ -588,7 +588,7 @@ func TestQueryMetricDistributionFailsClosedOnCorruptOrMissingSketches(t *testing
 
 	t.Run("non-empty bucket lacking sketch bytes fails closed", func(t *testing.T) {
 		t.Parallel()
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		// Counter metrics store count/sum without a DDSketch blob.
 		ingestDistributionSamples(t, store, []model.MetricSample{
 			{
@@ -614,7 +614,7 @@ func TestQueryMetricDistributionFailsClosedOnCorruptOrMissingSketches(t *testing
 
 	t.Run("corrupt sketch bytes in one group fails entire query without partial result", func(t *testing.T) {
 		t.Parallel()
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		ingestDistributionSamples(t, store, []model.MetricSample{
 			{
 				Timestamp: base,
@@ -657,7 +657,7 @@ func TestQueryMetricDistributionFailsClosedOnCorruptOrMissingSketches(t *testing
 
 	t.Run("empty sketch payload on non-empty bucket fails closed", func(t *testing.T) {
 		t.Parallel()
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		ingestDistributionSamples(t, store, []model.MetricSample{
 			{
 				Timestamp: base,
@@ -689,7 +689,7 @@ func TestQueryMetricDistributionFailsClosedOnCorruptOrMissingSketches(t *testing
 
 	t.Run("sketch count mismatch against stored bucket count fails closed", func(t *testing.T) {
 		t.Parallel()
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		ingestDistributionSamples(t, store, []model.MetricSample{
 			{
 				Timestamp: base,
@@ -731,7 +731,7 @@ func TestQueryMetricDistributionFailsClosedOnCorruptOrMissingSketches(t *testing
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				store := openTestStore(t, nil)
+				store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 				ingestDistributionSamples(t, store, []model.MetricSample{
 					{
 						Timestamp: base,
@@ -772,7 +772,7 @@ func TestQueryMetricDistributionFailsClosedOnCorruptOrMissingSketches(t *testing
 
 	t.Run("corrupt sketch bytes in 1m rollup table fails closed", func(t *testing.T) {
 		t.Parallel()
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)))
 		oldBase := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 		ingestDistributionSamples(t, store, []model.MetricSample{
 			{
@@ -811,7 +811,7 @@ func TestQueryMetricDistributionBudgetsAndCancellation(t *testing.T) {
 		t.Parallel()
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryWindow = 24 * time.Hour
-		})
+		}, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		to := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
 		res, err := store.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
@@ -827,7 +827,7 @@ func TestQueryMetricDistributionBudgetsAndCancellation(t *testing.T) {
 		t.Parallel()
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryMatchedSeries = 3
-		})
+		}, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 		samples := make([]model.MetricSample, 0, 5)
@@ -873,7 +873,7 @@ func TestQueryMetricDistributionBudgetsAndCancellation(t *testing.T) {
 		buildStore := func(maxPoints int) *Store {
 			store := openTestStore(t, func(cfg *config.StorageConfig) {
 				cfg.MaxQueryPoints = maxPoints
-			})
+			}, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 			samples := make([]model.MetricSample, 0, len(values))
 			for _, value := range values {
 				samples = append(samples, model.MetricSample{
@@ -914,7 +914,7 @@ func TestQueryMetricDistributionBudgetsAndCancellation(t *testing.T) {
 		t.Parallel()
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryPoints = 10
-		})
+		}, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 
 		midnight := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 		base := midnight.Add(-2 * time.Minute)
@@ -950,7 +950,7 @@ func TestQueryMetricDistributionBudgetsAndCancellation(t *testing.T) {
 
 	t.Run("stops on cancelled context", func(t *testing.T) {
 		t.Parallel()
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 		ingestDistributionSamples(t, store, []model.MetricSample{
 			{

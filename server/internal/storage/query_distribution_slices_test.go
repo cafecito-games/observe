@@ -16,7 +16,7 @@ import (
 
 func TestDistributionSlicesAcrossMidnight(t *testing.T) {
 	t.Parallel()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	midnight := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	var samples []model.MetricSample
 	for _, point := range []struct {
@@ -83,7 +83,7 @@ func TestDistributionSlicesAcrossMidnight(t *testing.T) {
 
 func TestDistributionSlicesPointBudget(t *testing.T) {
 	t.Parallel()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	ingestDistributionSamples(t, store, []model.MetricSample{{ProjectID: "1", Name: "constant", Type: model.MetricTypeDistribution, Timestamp: base, Value: 0}})
 	q := model.MetricDistributionQuery{Name: "constant", From: base, To: base.Add(10 * time.Second), Step: 10 * time.Second}
@@ -105,7 +105,7 @@ func TestDistributionSlicesPointBudget(t *testing.T) {
 
 func TestDistributionSlicesScanBudget(t *testing.T) {
 	t.Parallel()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	var samples []model.MetricSample
 	for i := range 7 {
@@ -144,7 +144,7 @@ func TestDistributionBoundariesFinite(t *testing.T) {
 
 func TestDistributionSlicesArchiveResolution(t *testing.T) {
 	t.Parallel()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	var samples []model.MetricSample
 	for i := range 6 {

@@ -76,7 +76,7 @@ func TestSealCompactsThePartitionAndKeepsEveryRow(t *testing.T) {
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 400
 		cfg.CompactOnSeal = true
-	})
+	}, fixedClock(dayBase.Add(12*time.Hour)))
 	ctx := context.Background()
 	day := dayBase.Format(dayLayout)
 
@@ -131,7 +131,7 @@ func TestSealLeavesThePartitionUnrepackedByDefault(t *testing.T) {
 	dayBase := time.Date(2026, 11, 13, 6, 0, 0, 0, time.UTC)
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 400
-	})
+	}, fixedClock(dayBase.Add(12*time.Hour)))
 	ctx := context.Background()
 	day := dayBase.Format(dayLayout)
 

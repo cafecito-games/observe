@@ -102,11 +102,11 @@ func ingestDayData(t *testing.T, store *Store, ts time.Time, attachmentBytes int
 }
 
 func TestDiskUsageBytesMatchesStatsTotalDiskBytes(t *testing.T) {
-	store := openTestStore(t, nil)
-	ctx := context.Background()
-
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	store := openTestStore(t, nil, fixedClock(day2))
+	ctx := context.Background()
+
 	ingestDayData(t, store, day1, 32<<10)
 	ingestDayData(t, store, day2, 64<<10)
 
@@ -120,15 +120,15 @@ func TestDiskUsageBytesMatchesStatsTotalDiskBytes(t *testing.T) {
 }
 
 func TestPruneForDiskPressurePrunesOldestAheadOfRetentionAndPreservesToday(t *testing.T) {
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 30
-	})
-	ctx := context.Background()
-
 	day1 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day3 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 30
+	}, fixedClock(today))
+	ctx := context.Background()
 
 	ingestDayData(t, store, day1, 128<<10)
 	ingestDayData(t, store, day2, 128<<10)
@@ -171,15 +171,15 @@ func TestPruneForDiskPressurePrunesOldestAheadOfRetentionAndPreservesToday(t *te
 }
 
 func TestPruneForDiskPressureRespectsMinimumRetainedDayFloor(t *testing.T) {
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 30
-	})
-	ctx := context.Background()
-
 	// Two past days, no partition for today yet (e.g. just after UTC midnight).
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	today := time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 30
+	}, fixedClock(today))
+	ctx := context.Background()
 
 	ingestDayData(t, store, day1, 64<<10)
 	ingestDayData(t, store, day2, 64<<10)
@@ -195,14 +195,14 @@ func TestPruneForDiskPressureRespectsMinimumRetainedDayFloor(t *testing.T) {
 }
 
 func TestPruneForDiskPressureRespectsRequireBeforeDelete(t *testing.T) {
+	past := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
 		cfg.Archive.RequireBeforeDelete = true
-	})
+	}, fixedClock(today))
 	ctx := context.Background()
-
-	past := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	ingestDayData(t, store, past, 128<<10)
 	ingestDayData(t, store, today, 32<<10)
 
@@ -241,7 +241,7 @@ func TestRunMaintenancePrunesEarlyWhenOverMaxDiskBytes(t *testing.T) {
 		cfg.RetentionDays = 30
 		cfg.MaxDiskBytes = 100 << 10
 		cfg.ResumeDiskBytes = 95 << 10
-	})
+	}, fixedClock(today))
 	ctx := context.Background()
 
 	ingestDayData(t, store, past, 128<<10)
@@ -285,19 +285,19 @@ func seedRollupFileWithPayload(t *testing.T, store *Store, res config.MetricReso
 }
 
 func TestPruneForDiskPressurePrunesAllDailyPartitionsBeforeCoarseRollups(t *testing.T) {
+	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(today))
 	ctx := context.Background()
 
 	res1h, ok := config.MetricResolutionByName("1h")
 	require.True(t, ok)
 	res1d, ok := config.MetricResolutionByName("1d")
 	require.True(t, ok)
-
-	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	ingestDayData(t, store, day1, 128<<10)
 	ingestDayData(t, store, day2, 128<<10)
@@ -394,17 +394,17 @@ func TestPruneForDiskPressurePrunesAllDailyPartitionsBeforeCoarseRollups(t *test
 }
 
 func TestPruneForDiskPressureFlushesQueuedTodayBeforeTouchingCoarseRollups(t *testing.T) {
+	yesterday := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
 		cfg.FlushInterval = time.Hour
-	})
+	}, fixedClock(today))
 	ctx := context.Background()
 
 	res1h, ok := config.MetricResolutionByName("1h")
 	require.True(t, ok)
-
-	yesterday := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	// Only yesterday exists on disk initially; a completed coarse period also exists.
 	ingestDayData(t, store, yesterday, 256<<10)
@@ -450,7 +450,7 @@ func TestRunMaintenanceFlushesTodayQueuedDuringArchivalBeforeTouchingCoarseRollu
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
 		cfg.FlushInterval = time.Hour
-	})
+	}, fixedClock(today))
 	ctx := context.Background()
 
 	res1h, ok := config.MetricResolutionByName("1h")

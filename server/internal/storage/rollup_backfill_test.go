@@ -197,7 +197,7 @@ func TestBackfillDryRunReportsExactCountsAndCreatesNoFiles(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 60
-	})
+	}, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
@@ -295,14 +295,14 @@ func TestBackfillMatchesSealPathByteIdentical(t *testing.T) {
 	// Route A: Child 3 daily seal path via RunMaintenance.
 	sealStore := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	seedSamples(sealStore)
 	require.NoError(t, sealStore.RunMaintenance(ctx, now, nil))
 
 	// Route B: Backfill path via BackfillRollupTiers.
 	backfillStore := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	seedSamples(backfillStore)
 	// Seal daily partition 10s->1m only (without running coarse rollups).
 	require.NoError(t, backfillStore.closeReadPartition("2026-01-12"))
@@ -343,7 +343,7 @@ func TestBackfillIdempotentDoubleRunLeavesFilesByteIdentical(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 60
-	})
+	}, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
@@ -399,7 +399,7 @@ func TestBackfillInterruptAfter10DaysAndResume(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 60
-	})
+	}, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
@@ -452,7 +452,7 @@ func TestBackfillFromArchiveAfterLocalPrune(t *testing.T) {
 	now := time.Date(2026, 2, 5, 12, 0, 0, 0, time.UTC)
 
 	// Build reference local backfill first.
-	refStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	refStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	seedLocalSealedDailyPartitions(t, ctx, refStore, from, to)
 
 	fakeArch := newFakeBackfillArchiver()
@@ -472,7 +472,7 @@ func TestBackfillFromArchiveAfterLocalPrune(t *testing.T) {
 	ref1d := readAllCoarseBucketsFromDB(t, refStore.rollupPartitionPath("1d", "2026"))
 
 	// Now prune all local daily partitions in a fresh store and reconstruct from archive.
-	archiveStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	archiveStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	report, err := archiveStore.BackfillRollupTiers(ctx, BackfillOptions{
 		From:     from,
 		To:       to,
@@ -497,7 +497,7 @@ func TestBackfillFrom10sOnlyArchivedPartitionMatches10sTo1mToCoarse(t *testing.T
 	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
 	// Reference store: ingest -> seal (10s -> 1m -> 1h/1d).
-	refStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	refStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	var samples []model.MetricSample
 	for hour := range 3 {
 		for minute := range 5 {
@@ -564,7 +564,7 @@ func TestBackfillFrom10sOnlyArchivedPartitionMatches10sTo1mToCoarse(t *testing.T
 			fakeArch := newFakeBackfillArchiver()
 			fakeArch.addPartitionDB(t, "2026-01-10", tc.dbPath)
 
-			dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+			dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 			report, err := dstStore.BackfillRollupTiers(ctx, BackfillOptions{
 				From:     day,
 				To:       day,
@@ -680,7 +680,7 @@ func TestBackfillUnavailableCorruptAndMissingTablesFailClosed(t *testing.T) {
 
 func TestBackfillAllowPartialGateAndReporting(t *testing.T) {
 	ctx := context.Background()
-	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 30 })
+	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 30 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 
 	day := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	// Seed 7 hours (00:00..06:59) of data on 2026-01-15, with current clock at 07:00 UTC.
@@ -820,7 +820,7 @@ func TestBackfillMissingSeriesSnapshotEmitsWarningAndWritesBuckets(t *testing.T)
 	fakeArch := newFakeBackfillArchiver()
 	fakeArch.addPartitionDB(t, "2026-01-08", partPath)
 
-	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 30 })
+	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 30 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	report, err := store.BackfillRollupTiers(ctx, BackfillOptions{
 		From:     day,
 		To:       day,
@@ -887,7 +887,7 @@ func TestBackfillRejectsArchivedSeriesIDReuseConflictInBothDryRunAndLive(t *test
 	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
 	// Build an archived daily partition where series_id=1 belongs to project "1" (metric_a).
-	origStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	origStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	require.NoError(t, origStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		Metrics: []model.MetricSample{{
@@ -916,7 +916,7 @@ func TestBackfillRejectsArchivedSeriesIDReuseConflictInBothDryRunAndLive(t *test
 	fakeArch.addPartitionDB(t, "2026-01-06", origStore.partitionPath("2026-01-06"))
 
 	// Create a destination store where project "2" reused series_id=1 (different project & metric).
-	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	require.NoError(t, dstStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "2",
 		Metrics: []model.MetricSample{{
@@ -964,7 +964,7 @@ func TestBackfillDryRunRejectsExistingDestinationSeriesIdentityConflict(t *testi
 	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
 	// Store 1 seeds day1 with series_id=1 for project "1" and builds 1h/2026-01.db.
-	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	require.NoError(t, dstStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		Metrics: []model.MetricSample{{
@@ -985,7 +985,7 @@ func TestBackfillDryRunRejectsExistingDestinationSeriesIdentityConflict(t *testi
 	require.NoError(t, err)
 
 	// Build an archived partition for day2 where series_id=1 belongs to project "2".
-	otherStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	otherStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	require.NoError(t, otherStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "2",
 		Metrics: []model.MetricSample{{
@@ -1038,7 +1038,7 @@ func TestBackfillRejectsOutOfDayRowsFromMisplacedArchive(t *testing.T) {
 	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
 	// Build a store with Jan 3 legitimately sealed into 1h/2026-01 and 1d/2026.
-	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		Metrics: []model.MetricSample{{
@@ -1118,7 +1118,7 @@ func TestBackfillDryRunMatchesLiveOnCrossDaySeriesIDConflict(t *testing.T) {
 	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 
 	buildArchivedDay := func(projectID, metricName string, ts time.Time) string {
-		s := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+		s := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 		require.NoError(t, s.Ingest(ctx, &model.DecodedEnvelope{
 			ProjectID: projectID,
 			Metrics: []model.MetricSample{{
@@ -1151,7 +1151,7 @@ func TestBackfillDryRunMatchesLiveOnCrossDaySeriesIDConflict(t *testing.T) {
 	fakeArch.addPartitionDB(t, "2026-01-11", buildArchivedDay("2", "proj_b.cpu", day2.Add(3*time.Hour)))
 
 	// Destination store has NO series_id=1 in meta.db and NO existing 1h/2026-01.db.
-	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 }, fixedClock(time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)))
 
 	dryReport, dryErr := dstStore.BackfillRollupTiers(ctx, BackfillOptions{
 		From:     day1,

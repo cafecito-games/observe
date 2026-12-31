@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -634,7 +635,11 @@ func TestCoarseMetricResolutionDisclosureLiveRoundTrip(t *testing.T) {
 		}},
 	}
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	var clockNow atomic.Value
+	clockNow.Store(pastSampleAt.Add(time.Hour))
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+		return clockNow.Load().(time.Time)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -655,6 +660,7 @@ func TestCoarseMetricResolutionDisclosureLiveRoundTrip(t *testing.T) {
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
+	clockNow.Store(now)
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	srv, err := server.New(cfg, store)

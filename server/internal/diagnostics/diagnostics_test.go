@@ -27,7 +27,9 @@ func openDiagnosticTestStore(t *testing.T) *storage.Store {
 		FlushInterval: 20 * time.Millisecond,
 	}, []config.ProjectConfig{
 		{ID: "1", Slug: "uzir"},
-	})
+	}, storage.WithClock(func() time.Time {
+		return time.Date(2026, 7, 5, 18, 0, 0, 0, time.UTC)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		require.NoError(t, store.Close())

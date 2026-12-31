@@ -83,7 +83,7 @@ func TestSealMergesLogSearchIndexWithoutChangingSearchResults(t *testing.T) {
 	dayBase := time.Date(2026, 11, 15, 6, 0, 0, 0, time.UTC)
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 400
-	})
+	}, fixedClock(dayBase.Add(12*time.Hour)))
 	day := dayBase.Format(dayLayout)
 
 	ingestLogBatches(t, store, dayBase, 12, 40)
@@ -109,7 +109,7 @@ func TestSealSucceedsWhenTheLogSearchIndexIsAbsent(t *testing.T) {
 	dayBase := time.Date(2026, 11, 15, 6, 0, 0, 0, time.UTC)
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 400
-	})
+	}, fixedClock(dayBase.Add(12*time.Hour)))
 	day := dayBase.Format(dayLayout)
 
 	ingestLogBatches(t, store, dayBase, 2, 10)

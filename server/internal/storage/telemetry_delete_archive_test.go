@@ -199,7 +199,7 @@ func TestDeleteMetricsInvalidatesArchiveManifestAndReuploads(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -267,7 +267,7 @@ func TestDeleteMetricsPruneSeriesMetadataInvalidatesOtherSealedUploadedDay(t *te
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -326,7 +326,7 @@ func TestDeleteLogsInvalidatesArchiveManifestAndReuploads(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -381,7 +381,7 @@ func TestDeleteEventsInvalidatesPartitionAndAttachmentsAndReuploads(t *testing.T
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -478,7 +478,7 @@ func TestDeleteTracesInvalidatesArchiveManifestAndReuploads(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -533,7 +533,7 @@ func TestDeleteIssueInvalidatesArchiveManifestAndReuploads(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -583,7 +583,7 @@ func TestDeleteFailClosedWhenArchiveManifestResetFails(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -704,7 +704,7 @@ func TestDeleteUnsealedAndNeverUploadedDaysPerformNoManifestWrite(t *testing.T) 
 		t.Helper()
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.RetentionDays = 30
-		})
+		}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 		day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 		day1Key := day1.Format(dayLayout)
 
@@ -773,7 +773,7 @@ func TestDeleteMatchingZeroRowsOnUploadedDayPerformsNoManifestWrite(t *testing.T
 	ctx := context.Background()
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 	archiver := newRetainingArchiveStub()
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
@@ -829,16 +829,17 @@ func TestDeleteMatchingZeroRowsOnUploadedDayPerformsNoManifestWrite(t *testing.T
 
 func TestRequireBeforeDeletePreventsPruningClearedDayUntilReuploadSucceeds(t *testing.T) {
 	ctx := context.Background()
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 7
-		cfg.Archive.RequireBeforeDelete = true
-	})
-	archiver := newRetainingArchiveStub()
-
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	day1Key := day1.Format(dayLayout)
 	sealNow := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	expiredNow := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	clock := newMutableTestClock(day1.Add(time.Hour))
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 7
+		cfg.Archive.RequireBeforeDelete = true
+	}, WithClock(clock.Now))
+	archiver := newRetainingArchiveStub()
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "game-server",
@@ -852,6 +853,8 @@ func TestRequireBeforeDeletePreventsPruningClearedDayUntilReuploadSucceeds(t *te
 			{EventID: "evt-req-keep", ProjectID: "game-server", Timestamp: day1, Filename: "keep.txt", Data: []byte("keep")},
 		},
 	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(expiredNow)
 	// Keep an active partition on expiredNow so PruneForDiskPressure has more than
 	// minDiskPressureRetainedDays partitions and actually evaluates day1.
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
@@ -955,7 +958,7 @@ func TestOfflineArchiveQueryMatchesLiveAfterDeleteAndReupload(t *testing.T) {
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
 		cfg.Archive.RequireBeforeDelete = true
-	})
+	}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 
 	day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	day1Key := day1.Format(dayLayout)
@@ -1108,7 +1111,7 @@ func TestDeleteLastAttachmentOverwritesS3ArchiveAndRespectsRequireBeforeDelete(t
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.RetentionDays = 7
 			cfg.Archive.RequireBeforeDelete = true
-		})
+		}, fixedClock(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)))
 
 		day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 		day1Key := day1.Format(dayLayout)

@@ -101,14 +101,14 @@ func TestMetricsEndpoint_ArchiveOfflineModeReturns200Empty(t *testing.T) {
 	ctx := context.Background()
 
 	// Create a sealed partition to open in offline archive mode.
+	pastDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	dataDir := t.TempDir()
 	liveStore, err := storage.Open(config.StorageConfig{
 		DataDir:       dataDir,
 		FlushInterval: 20 * time.Millisecond,
-	}, []config.ProjectConfig{{ID: "1", Slug: "game-server", PublicKeys: []string{"k1"}}})
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server", PublicKeys: []string{"k1"}}},
+		storage.WithClock(func() time.Time { return pastDay.Add(time.Hour) }))
 	require.NoError(t, err)
-
-	pastDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	require.NoError(t, liveStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    pastDay,
@@ -809,4 +809,95 @@ projects:
 	require.NoError(t, err)
 	require.Len(t, res.Series, 1)
 	assert.InDelta(t, 3.0, res.Series[0].Summary["sum"], 1e-9)
+}
+
+func TestSelfTelemetry_StoragePartitionAdmissionRejectionsExposedAndQueryable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	yesterday := now.Truncate(24*time.Hour).AddDate(0, 0, -1).Add(12 * time.Hour)
+
+	cfg := newTestConfig(t)
+	cfg.Storage.RetentionDays = 14
+	cfg.Storage.FlushInterval = 20 * time.Millisecond
+	cfg.SelfTelemetry = config.SelfTelemetryConfig{
+		Enabled:  new(true),
+		Interval: time.Hour,
+	}
+	cfg.Projects = append(cfg.Projects, config.SystemSelfTelemetryProject())
+
+	srv, store := startTestServer(t, cfg)
+
+	// Seed and seal yesterday.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    yesterday,
+		Metrics: []model.MetricSample{{
+			Timestamp: yesterday,
+			ProjectID: "1",
+			Name:      "sealed.seed",
+			Type:      model.MetricTypeCounter,
+			Value:     10,
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	// Send a mixed envelope containing one sealed-day metric and one valid log.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Metrics: []model.MetricSample{{
+			Timestamp: yesterday.Add(time.Minute),
+			ProjectID: "1",
+			Name:      "sealed.late",
+			Type:      model.MetricTypeCounter,
+			Value:     90,
+		}},
+		Logs: []model.LogRecord{{
+			Timestamp: now,
+			ProjectID: "1",
+			Level:     "info",
+			Body:      "sacrificed valid log",
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Storage admission rejections must NEVER increment observe.ingest.envelopes_rejected
+	// or observe.ingest.envelopes_accepted.
+	assert.Zero(t, store.EnvelopesRejected())
+	assert.Equal(t, int64(1), store.EnvelopesAccepted())
+
+	metricsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/metrics", nil)
+	require.NoError(t, err)
+	metricsReq.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+	metricsResp, err := http.DefaultClient.Do(metricsReq)
+	require.NoError(t, err)
+	metricsBodyBytes, readErr := io.ReadAll(metricsResp.Body)
+	_ = metricsResp.Body.Close()
+	require.NoError(t, readErr)
+	metricsBody := string(metricsBodyBytes)
+
+	assert.Contains(t, metricsBody, `observe_storage_envelopes_rejected{project_id="1",reason="day_sealed"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_items_rejected{kind="metric",project_id="1",reason="day_sealed"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_items_rejected{kind="log",project_id="1",reason="envelope_rejected"} 1`)
+	assert.Contains(t, metricsBody, "observe_ingest_envelopes_rejected 0\n")
+
+	// Tick self-ingest and verify storage rejection counters are queryable under project "observe".
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "observe",
+		Name:         storage.StorageEnvelopesRejectedMetricName,
+		From:         now.Add(-5 * time.Minute),
+		To:           now.Add(5 * time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"sum"},
+		Where:        map[string]string{"project_id": "1", "reason": storage.PartitionAdmissionReasonDaySealed},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Series, 1)
+	assert.InDelta(t, 1.0, res.Series[0].Summary["sum"], 1e-9)
 }

@@ -21,9 +21,9 @@ import (
 	"github.com/cafecito-games/observe/server/internal/model"
 )
 
-func openTestUsageStore(t *testing.T, dataDir string, retentionDays int) *Store {
+func openTestUsageStore(t *testing.T, dataDir string, retentionDays int, opts ...Option) *Store {
 	t.Helper()
-	store := openTestUsageStoreWithoutWarmupWait(t, dataDir, retentionDays)
+	store := openTestUsageStoreWithoutWarmupWait(t, dataDir, retentionDays, opts...)
 	// Open rebuilds per-project usage in the background; these tests assert on
 	// the rebuilt totals, so wait for it. A rebuild that fails leaves
 	// accounting unavailable, which some tests assert on directly.
@@ -31,7 +31,7 @@ func openTestUsageStore(t *testing.T, dataDir string, retentionDays int) *Store 
 	return store
 }
 
-func openTestUsageStoreWithoutWarmupWait(t *testing.T, dataDir string, retentionDays int) *Store {
+func openTestUsageStoreWithoutWarmupWait(t *testing.T, dataDir string, retentionDays int, opts ...Option) *Store {
 	t.Helper()
 	cfg := config.StorageConfig{
 		DataDir:             dataDir,
@@ -43,7 +43,7 @@ func openTestUsageStoreWithoutWarmupWait(t *testing.T, dataDir string, retention
 		{ID: "1", Slug: "public-a", PublicKeys: []string{"key-a"}},
 		{ID: "2", Slug: "trusted-b", PublicKeys: []string{"key-b"}},
 	}
-	store, err := Open(cfg, projects)
+	store, err := Open(cfg, projects, opts...)
 	require.NoError(t, err)
 	return store
 }
@@ -53,10 +53,9 @@ func TestProjectUsageAllItemTypesAndRestartParity(t *testing.T) {
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 14)
-
 	dayOne := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	dayTwo := time.Date(2026, 12, 11, 14, 0, 0, 0, time.UTC)
+	store := openTestUsageStore(t, dataDir, 14, fixedClock(dayTwo.Add(time.Hour)))
 
 	// Ingest every supported item type for project "1" across two days and
 	// separate data for project "2".
@@ -266,7 +265,11 @@ func TestProjectUsageSealingAndRetentionPruningReconcileWithoutDrift(t *testing.
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 5)
+	today := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	midDay := today.AddDate(0, 0, -2) // past day -> sealed, kept
+	oldDay := today.AddDate(0, 0, -8) // older than 5-day retention -> pruned
+	clock := newMutableTestClock(oldDay.Add(time.Hour))
+	store := openTestUsageStore(t, dataDir, 5, WithClock(clock.Now))
 	defer func() { _ = store.Close() }()
 
 	var (
@@ -278,10 +281,6 @@ func TestProjectUsageSealingAndRetentionPruningReconcileWithoutDrift(t *testing.
 		observedMap[projectID] = retainedBytes
 		obsMu.Unlock()
 	})
-
-	today := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	midDay := today.AddDate(0, 0, -2) // past day -> sealed, kept
-	oldDay := today.AddDate(0, 0, -8) // older than 5-day retention -> pruned
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
@@ -300,6 +299,8 @@ func TestProjectUsageSealingAndRetentionPruningReconcileWithoutDrift(t *testing.
 			Body:      "old day log to be pruned",
 		}},
 	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(today)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    midDay,
@@ -362,10 +363,9 @@ func TestProjectUsageTelemetryDeletionsReconcileWithoutDrift(t *testing.T) {
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 14)
-	defer func() { _ = store.Close() }()
-
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	store := openTestUsageStore(t, dataDir, 14, fixedClock(now.Add(time.Hour)))
+	defer func() { _ = store.Close() }()
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		EventID:   "del-evt-1",
@@ -467,6 +467,8 @@ func TestProjectUsageFailedWriteDoesNotDriftOrLeakCompletion(t *testing.T) {
 	// Disable span metrics here so the synthetic overflow-timestamp transaction
 	// below isolates writeDayItems rollback without flushing an independent
 	// derived metric bucket in the year-2500 partition.
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(now.Add(time.Hour))
 	store, err := Open(config.StorageConfig{
 		DataDir:             dataDir,
 		RetentionDays:       14,
@@ -480,12 +482,11 @@ func TestProjectUsageFailedWriteDoesNotDriftOrLeakCompletion(t *testing.T) {
 			SpanMetrics: config.SpanMetricsConfig{Enabled: new(false)},
 		},
 		{ID: "2", Slug: "trusted-b", PublicKeys: []string{"key-b"}},
-	})
+	}, WithClock(clock.Now))
 	require.NoError(t, err)
 	_ = store.WaitForProjectUsageWarmup(t.Context())
 	defer func() { _ = store.Close() }()
 
-	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    now,
@@ -506,6 +507,7 @@ func TestProjectUsageFailedWriteDoesNotDriftOrLeakCompletion(t *testing.T) {
 	// writeDayItems before tx.Commit(), exercising rollback without committing.
 	var completed atomic.Int32
 	overflowTime := time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock.Set(overflowTime)
 	require.NoError(t, store.IngestWithCallback(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    overflowTime,
@@ -546,9 +548,8 @@ func TestProjectUsageUnavailableOnCorruptPartitionAndRecoversOnReconcile(t *test
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 14)
-
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	store := openTestUsageStore(t, dataDir, 14, fixedClock(now.Add(time.Hour)))
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    now,
@@ -591,10 +592,9 @@ func TestProjectUsageFailedMetricFlushKeepsCompletionUntilRetryOrShutdown(t *tes
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 14)
-
 	// Block partition creation for 2026-12-16 by creating a directory at the .db path.
 	retryDay := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	store := openTestUsageStore(t, dataDir, 14, fixedClock(retryDay.AddDate(0, 0, 1).Add(time.Hour)))
 	blockedPath := filepath.Join(dataDir, "partitions", "2026-12-16.db")
 	require.NoError(t, os.MkdirAll(blockedPath, 0o700))
 
@@ -664,10 +664,9 @@ func TestProjectUsagePartialDeletionReconcilesCommittedPartition(t *testing.T) {
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 14)
-
 	olderDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	newerDay := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	store := openTestUsageStore(t, dataDir, 14, fixedClock(newerDay.Add(time.Hour)))
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
@@ -724,9 +723,8 @@ func TestProjectUsageUnattributableMetricBucketsFailClosed(t *testing.T) {
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 14)
-
 	day := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	store := openTestUsageStore(t, dataDir, 14, fixedClock(day.Add(time.Hour)))
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    day,
@@ -762,12 +760,11 @@ func TestProjectUsageCoarseRollupsAddPruneReconcileAndKeyIsolation(t *testing.T)
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	store := openTestUsageStore(t, dataDir, 30)
-
 	// Ingest a daily metric for project "2" on 2026-01-01 so meta.db holds a
 	// series entry we can use to verify the meta.db attribution fallback when
 	// the coarse file's metric_series snapshot lacks that series.
 	day := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	store := openTestUsageStore(t, dataDir, 30, fixedClock(day.Add(time.Hour)))
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "2",
 		SentAt:    day,

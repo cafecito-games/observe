@@ -578,7 +578,7 @@ func TestStore_SpanMetrics_EndToEndFromRealProtocolEnvelope(t *testing.T) {
 		FlushInterval: 20 * time.Millisecond,
 	}, []config.ProjectConfig{
 		{ID: "1", Slug: "api-service", PublicKeys: []string{"k1"}},
-	})
+	}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -701,7 +701,7 @@ func TestStore_SpanMetrics_QuantilesErrorRateGroupByAndErrorCountParity(t *testi
 		FlushInterval: 20 * time.Millisecond,
 	}, []config.ProjectConfig{
 		{ID: "1", Slug: "api-service", PublicKeys: []string{"k1"}},
-	})
+	}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -836,7 +836,7 @@ func TestStore_SpanMetrics_NegativeCasesAndFailureIsolation(t *testing.T) {
 			FlushInterval: 20 * time.Millisecond,
 		}, []config.ProjectConfig{
 			{ID: "1", Slug: "api", PublicKeys: []string{"k1"}},
-		})
+		}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -885,7 +885,7 @@ func TestStore_SpanMetrics_NegativeCasesAndFailureIsolation(t *testing.T) {
 				PublicKeys:  []string{"k1"},
 				SpanMetrics: config.SpanMetricsConfig{Enabled: new(false)},
 			},
-		})
+		}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -930,7 +930,7 @@ func TestStore_SpanMetrics_NegativeCasesAndFailureIsolation(t *testing.T) {
 			MaxSeriesPerProject: 1,
 		}, []config.ProjectConfig{
 			{ID: "1", Slug: "api", PublicKeys: []string{"k1"}},
-		})
+		}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -992,7 +992,7 @@ func TestStore_SpanMetrics_NegativeCasesAndFailureIsolation(t *testing.T) {
 			FlushInterval: 20 * time.Millisecond,
 		}, []config.ProjectConfig{
 			{ID: "1", Slug: "api", PublicKeys: []string{"k1"}},
-		})
+		}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -1045,7 +1045,7 @@ func TestStore_SpanMetrics_NegativeCasesAndFailureIsolation(t *testing.T) {
 		}, []config.ProjectConfig{
 			{ID: "1", Slug: "api", PublicKeys: []string{"k1"}},
 			config.SystemSelfTelemetryProject(),
-		})
+		}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -1102,7 +1102,7 @@ func TestStore_SpanMetrics_NegativeCasesAndFailureIsolation(t *testing.T) {
 		}, []config.ProjectConfig{
 			{ID: "1", Slug: "proj-a", PublicKeys: []string{"k1"}},
 			{ID: "2", Slug: "proj-b", PublicKeys: []string{"k2"}},
-		})
+		}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -1158,7 +1158,7 @@ func TestStore_SpanMetrics_RetainedBytesAccountingAndFailedCommitRetry(t *testin
 			PublicKeys:  []string{"k2"},
 			SpanMetrics: config.SpanMetricsConfig{Enabled: new(false)},
 		},
-	})
+	}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -1333,7 +1333,7 @@ func TestStore_SpanMetrics_VocabularyClosure(t *testing.T) {
 			PublicKeys:  []string{"k1"},
 			SpanMetrics: config.SpanMetricsConfig{MaxRoutes: new(1)},
 		},
-	})
+	}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -1517,7 +1517,7 @@ func TestStore_SpanMetrics_RouteBudgetOverflowRawURLRejectionAndMaxRoutesZero(t 
 		store, err := Open(config.StorageConfig{
 			DataDir:       t.TempDir(),
 			FlushInterval: 20 * time.Millisecond,
-		}, []config.ProjectConfig{projectCfg})
+		}, []config.ProjectConfig{projectCfg}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -1568,7 +1568,7 @@ func TestStore_SpanMetrics_RouteBudgetOverflowRawURLRejectionAndMaxRoutesZero(t 
 		store, err := Open(config.StorageConfig{
 			DataDir:       t.TempDir(),
 			FlushInterval: 20 * time.Millisecond,
-		}, []config.ProjectConfig{projectCfg})
+		}, []config.ProjectConfig{projectCfg}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -1659,7 +1659,7 @@ func TestStore_SpanMetrics_RouteBudgetOverflowRawURLRejectionAndMaxRoutesZero(t 
 		store, err := Open(config.StorageConfig{
 			DataDir:       t.TempDir(),
 			FlushInterval: 20 * time.Millisecond,
-		}, []config.ProjectConfig{projectCfg})
+		}, []config.ProjectConfig{projectCfg}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -1703,7 +1703,7 @@ func TestStore_SpanMetrics_RouteBudgetOverflowRawURLRejectionAndMaxRoutesZero(t 
 		store, err := Open(config.StorageConfig{
 			DataDir:       t.TempDir(),
 			FlushInterval: 20 * time.Millisecond,
-		}, []config.ProjectConfig{projectCfg})
+		}, []config.ProjectConfig{projectCfg}, fixedClock(time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 

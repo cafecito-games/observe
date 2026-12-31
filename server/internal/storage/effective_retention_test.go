@@ -148,16 +148,16 @@ func TestStore_QueryMetricsStrictBucketBounds(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
+	// Populate one unit sample in every 10s bucket across a 4-minute span crossing UTC midnight.
+	start := time.Date(2026, 12, 31, 23, 57, 0, 0, time.UTC)
 	st, err := Open(config.StorageConfig{
 		DataDir:       t.TempDir(),
 		RetentionDays: 14,
 		FlushInterval: 20 * time.Millisecond,
-	}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+	}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}}, fixedClock(start.Add(10*time.Minute)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 
-	// Populate one unit sample in every 10s bucket across a 4-minute span crossing UTC midnight.
-	start := time.Date(2026, 12, 31, 23, 57, 0, 0, time.UTC)
 	var samples []model.MetricSample
 	for offset := time.Duration(0); offset < 4*time.Minute; offset += 10 * time.Second {
 		samples = append(samples, model.MetricSample{

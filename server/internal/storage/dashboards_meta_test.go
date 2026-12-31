@@ -113,7 +113,7 @@ func TestDashboardsSurviveRetentionPruneAndArchiveRun(t *testing.T) {
 		RetentionDays:       7,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       50 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
 

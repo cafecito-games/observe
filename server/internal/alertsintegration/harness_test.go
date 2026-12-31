@@ -195,7 +195,8 @@ func startTestServer(t *testing.T) *testServer {
 		},
 	}
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	clock := newTestClock(time.Now().UTC())
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(clock.Now))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -206,7 +207,6 @@ func startTestServer(t *testing.T) *testServer {
 	})
 	require.NoError(t, err)
 
-	clock := newTestClock(time.Now().UTC())
 	evaluator := alerts.NewEvaluator(
 		cfg.Alerts,
 		store,

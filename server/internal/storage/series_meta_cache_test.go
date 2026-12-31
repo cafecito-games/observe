@@ -130,7 +130,7 @@ func tableScanMatching(t *testing.T, store *Store, projectID, metricName string,
 }
 
 func TestCachedSeriesMetaMatchesTableScan(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	ingestSeriesMetaFixture(t, store, base)
 
@@ -204,7 +204,7 @@ func TestSeriesMetaCacheReloadedOnOpen(t *testing.T) {
 	}
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
-	first, err := Open(cfg, testProjects())
+	first, err := Open(cfg, testProjects(), fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	ingestSeriesMetaFixture(t, first, base)
 	before := first.cachedSeriesMatching("", "", nil)
@@ -225,7 +225,7 @@ func TestSeriesMetaCacheReloadedOnOpen(t *testing.T) {
 }
 
 func TestSeriesMetaCacheRegistersNewSeriesDuringIngest(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 
@@ -263,7 +263,7 @@ func BenchmarkMatchMetricSeries(b *testing.B) {
 		MaxSeriesPerProject: 100000,
 		FlushInterval:       time.Hour,
 	}
-	store, err := Open(cfg, testProjects())
+	store, err := Open(cfg, testProjects(), fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	if err != nil {
 		b.Fatal(err)
 	}

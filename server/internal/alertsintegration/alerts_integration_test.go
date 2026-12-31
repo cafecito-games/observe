@@ -898,13 +898,13 @@ func TestAPNsMultiPlatformLiveServerRoundTrip(t *testing.T) {
 		},
 	}
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	clock := newTestClock(time.Now().UTC())
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(clock.Now))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
 	registry, err := alerts.NewNotifierRegistry(cfg.Alerts, alerts.WithRegistryHTTPClient(mockAPNs.Client()))
 	require.NoError(t, err)
-	clock := newTestClock(time.Now().UTC())
 	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, registry, alerts.WithClock(clock.Now))
 
 	srv, err := server.New(cfg, store, server.WithEvaluator(evaluator))

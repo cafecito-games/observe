@@ -101,11 +101,10 @@ func TestHTTPQueryAPIArchiveParity(t *testing.T) {
 		}},
 	}
 
-	liveStore, err := storage.Open(liveCfg.Storage, liveCfg.Projects)
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	liveStore, err := storage.Open(liveCfg.Storage, liveCfg.Projects, storage.WithClock(func() time.Time { return base.Add(time.Hour) }))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = liveStore.Close() })
-
-	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	tiedTS := base.Add(time.Minute + 500*time.Nanosecond)
 	var metrics []model.MetricSample
 	for sec := range 120 {
@@ -565,11 +564,17 @@ func TestHTTPQueryAPICoarseArchiveParity(t *testing.T) {
 		}},
 	}
 
-	liveStore, err := storage.Open(liveCfg.Storage, liveCfg.Projects)
+	base := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
+	maintNow := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	clockNow := base.Add(time.Hour)
+	liveStore, err := storage.Open(liveCfg.Storage, liveCfg.Projects, storage.WithClock(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return clockNow
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = liveStore.Close() })
-
-	base := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
 	var metrics []model.MetricSample
 	for sec := range 120 {
 		ts := base.Add(time.Duration(sec) * time.Second)
@@ -604,7 +609,10 @@ func TestHTTPQueryAPICoarseArchiveParity(t *testing.T) {
 
 	// Run maintenance after November ends so daily 2026-11-05 is sealed, uploaded,
 	// pruned, and coarse 1h/2026-11 is sealed and uploaded to mock S3.
-	require.NoError(t, liveStore.RunMaintenance(ctx, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC), s3Archiver))
+	clockMu.Lock()
+	clockNow = maintNow
+	clockMu.Unlock()
+	require.NoError(t, liveStore.RunMaintenance(ctx, maintNow, s3Archiver))
 
 	liveSrv, err := New(liveCfg, liveStore)
 	require.NoError(t, err)

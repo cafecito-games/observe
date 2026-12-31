@@ -883,7 +883,9 @@ func captureMidnightLogFixtures(ctx context.Context, httpClient *http.Client, da
 		}},
 	}
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	}))
 	if err != nil {
 		return fmt.Errorf("open midnight fixture storage: %w", err)
 	}

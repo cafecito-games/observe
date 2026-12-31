@@ -273,7 +273,7 @@ func populateNoiseAndTargetTrace(t *testing.T, store *Store, baseTime time.Time,
 func TestGetTraceQueryPlansUseNamedIndexes(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	dayTime := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	day := dayTime.Format(dayLayout)
 	targetTraceID := "trace-non-hex-target-01"
@@ -291,7 +291,7 @@ func TestGetTraceQueryPlansUseNamedIndexes(t *testing.T) {
 func TestGetTraceUpgradeWriterReopenAndIdempotency(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	dayTime := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
 	day := dayTime.Format(dayLayout)
@@ -386,7 +386,7 @@ func TestGetTraceUpgradeDirectFirstSealAndIdempotency(t *testing.T) {
 
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 400
-	})
+	}, fixedClock(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	dayTime := time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
 	day := dayTime.Format(dayLayout)
@@ -604,7 +604,7 @@ func TestGetTraceWarmHandleSkipsExtraSchemaProbeAndLegacyArchiveReads(t *testing
 	t.Run("warm handle uses cached symbolication capability without re-probing", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 		dayTime := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
 		day := dayTime.Format(dayLayout)
 		const traceID = "trace-warm-handle-cache"
@@ -653,7 +653,7 @@ func TestGetTraceWarmHandleSkipsExtraSchemaProbeAndLegacyArchiveReads(t *testing
 func TestGetTraceMixedDaysFidelityAndFailClosed(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	day1 := time.Date(2026, 12, 10, 23, 59, 50, 0, time.UTC)
@@ -922,7 +922,7 @@ func TestGetTraceMixedDaysFidelityAndFailClosed(t *testing.T) {
 func TestGetTracePrunedDayReturnsNotFoundWhenNoOtherDayMatches(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	dayTime := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	day := dayTime.Format(dayLayout)

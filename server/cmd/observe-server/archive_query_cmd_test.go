@@ -31,9 +31,9 @@ func TestArchiveQueryMetricsCLICoarseArchiveAndFailClosed(t *testing.T) {
 	cfg, err := config.Load(cfgPath)
 	require.NoError(t, err)
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithoutProjectUsageWarmup())
-	require.NoError(t, err)
 	day := time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithoutProjectUsageWarmup(), storage.WithClock(func() time.Time { return day.Add(time.Hour) }))
+	require.NoError(t, err)
 	var samples []model.MetricSample
 	for minute := range 5 {
 		samples = append(samples, model.MetricSample{

@@ -181,7 +181,7 @@ func loadBenchProfileSpec(tb testing.TB) benchProfileSpec {
 	return spec
 }
 
-func openBenchStore(tb testing.TB, retentionDays int, compactOnSeal bool, flushInterval time.Duration) (*Store, string) {
+func openBenchStore(tb testing.TB, retentionDays int, compactOnSeal bool, flushInterval time.Duration, opts ...Option) (*Store, string) {
 	tb.Helper()
 	dataDir := tb.TempDir()
 	cfg := config.StorageConfig{
@@ -191,7 +191,12 @@ func openBenchStore(tb testing.TB, retentionDays int, compactOnSeal bool, flushI
 		FlushInterval:       flushInterval,
 		CompactOnSeal:       compactOnSeal,
 	}
-	store, err := Open(cfg, testProjects())
+	allOpts := make([]Option, 0, 1+len(opts))
+	allOpts = append(allOpts, WithClock(func() time.Time {
+		return benchReferenceTime.Truncate(24 * time.Hour).Add(23*time.Hour + 59*time.Minute)
+	}))
+	allOpts = append(allOpts, opts...)
+	store, err := Open(cfg, testProjects(), allOpts...)
 	if err != nil {
 		tb.Fatalf("open bench store: %v", err)
 	}

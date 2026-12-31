@@ -225,7 +225,7 @@ func TestAlertRuleSetListOrderingDeleteAndReopen(t *testing.T) {
 		RetentionDays:       14,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       50 * time.Millisecond,
-	}, nil)
+	}, nil, fixedClock(time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	ctx := context.Background()
 
@@ -404,7 +404,7 @@ func TestAlertRuleSetReadOnlyArchiveStore(t *testing.T) {
 		RetentionDays:       14,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       50 * time.Millisecond,
-	}, nil)
+	}, nil, fixedClock(time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	ctx := context.Background()
 
