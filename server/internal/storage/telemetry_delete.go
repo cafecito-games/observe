@@ -179,7 +179,6 @@ func (s *Store) deleteMetricsLocked(
 	if err != nil {
 		return nil, err
 	}
-	daysToMutate := make([]string, 0, len(targetDays))
 	for _, day := range targetDays {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -207,16 +206,8 @@ func (s *Store) deleteMetricsLocked(
 		if preview10s == 0 && preview1mDeleted == 0 {
 			continue
 		}
-		daysToMutate = append(daysToMutate, day)
-	}
-	for _, day := range daysToMutate {
 		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
 			return nil, err
-		}
-	}
-	for _, day := range daysToMutate {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
 		}
 
 		var day10s, day1m int64
@@ -398,7 +389,6 @@ func (s *Store) deleteLogsLocked(
 	if err != nil {
 		return nil, err
 	}
-	daysToMutate := make([]string, 0, len(days))
 	for _, day := range days {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -410,16 +400,8 @@ func (s *Store) deleteLogsLocked(
 		if !hasMatches {
 			continue
 		}
-		daysToMutate = append(daysToMutate, day)
-	}
-	for _, day := range daysToMutate {
 		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
 			return nil, err
-		}
-	}
-	for _, day := range daysToMutate {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
 		}
 
 		var deleted int64
@@ -817,7 +799,6 @@ func (s *Store) deleteTracesLocked(
 	if err != nil {
 		return nil, err
 	}
-	daysToMutate := make([]string, 0, len(days))
 	for _, day := range days {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -829,16 +810,8 @@ func (s *Store) deleteTracesLocked(
 		if !hasMatches {
 			continue
 		}
-		daysToMutate = append(daysToMutate, day)
-	}
-	for _, day := range daysToMutate {
 		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
 			return nil, err
-		}
-	}
-	for _, day := range daysToMutate {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
 		}
 
 		var deleted int64
@@ -1662,7 +1635,6 @@ func (s *Store) pruneSeriesMetadata(
 		return err
 	}
 
-	snapshotDaysToMutate := make([]string, 0, len(allDays))
 	for _, day := range allDays {
 		if !manifest[day].sealed {
 			continue
@@ -1707,16 +1679,8 @@ func (s *Store) pruneSeriesMetadata(
 		if snapshotMatches == 0 {
 			continue
 		}
-		snapshotDaysToMutate = append(snapshotDaysToMutate, day)
-	}
-	for _, day := range snapshotDaysToMutate {
 		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
 			return fmt.Errorf("prune metric_series snapshot in partition %q: %w", day, err)
-		}
-	}
-	for _, day := range snapshotDaysToMutate {
-		if ctx.Err() != nil {
-			return ctx.Err()
 		}
 
 		partErr := s.withExistingWritePartition(ctx, day, true, func(db *sql.DB) error {
