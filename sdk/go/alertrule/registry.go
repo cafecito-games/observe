@@ -25,6 +25,11 @@ const (
 	// aggregate or matching log count against a previous or lagged baseline window.
 	TypePercentChange = "percent_change"
 
+	// TypeSeasonalBaseline evaluates whether a metric aggregate deviates from a
+	// baseline computed across the same window in the last N prior periods by
+	// more than a configured tolerance band.
+	TypeSeasonalBaseline = "seasonal_baseline"
+
 	// UnknownRuleTypeLabel is the fallback metric label used for unrecognized
 	// rule types so self-telemetry attribute cardinality stays bounded.
 	UnknownRuleTypeLabel = "other"
@@ -55,6 +60,7 @@ type RuleTypeSpec struct {
 var (
 	comparisonOperators = []string{">", ">=", "<", "<=", "=="}
 	baselines           = []string{BaselinePrevious, BaselineLag}
+	baselineAggs        = []string{BaselineAggMedian, BaselineAggAvg}
 
 	ruleTypeRegistry = []RuleTypeSpec{
 		{
@@ -241,4 +247,16 @@ func Baselines() []string {
 // baseline mode.
 func IsValidBaseline(baseline string) bool {
 	return slices.Contains(baselines, baseline)
+}
+
+// BaselineAggs returns a fresh slice containing the allowed seasonal_baseline
+// baseline combination functions.
+func BaselineAggs() []string {
+	return slices.Clone(baselineAggs)
+}
+
+// IsValidBaselineAgg reports whether baselineAgg is an allowed
+// seasonal_baseline baseline combination function.
+func IsValidBaselineAgg(baselineAgg string) bool {
+	return slices.Contains(baselineAggs, baselineAgg)
 }

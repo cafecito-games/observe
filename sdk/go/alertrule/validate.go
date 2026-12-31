@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // IdentifierPattern is the regular expression matched by alert rule set names,
@@ -129,7 +130,13 @@ func ValidateRules(rules []AlertRuleEntry, destinations []string, qualify string
 			errs = append(errs, spec.Validate(rule, label)...)
 		}
 		if rule.Type != TypePercentChange {
-			errs = append(errs, rejectPercentChangeFields(rule, label)...)
+			errs = append(errs, rejectPercentChangeOnlyFields(rule, label)...)
+		}
+		if rule.Type != TypePercentChange && rule.Type != TypeSeasonalBaseline {
+			errs = append(errs, rejectComparativeGuardFields(rule, label)...)
+		}
+		if rule.Type != TypeSeasonalBaseline {
+			errs = append(errs, rejectSeasonalBaselineFields(rule, label)...)
 		}
 	}
 
@@ -252,6 +259,107 @@ func ValidatePercentChangeRule(rule AlertRuleEntry, label string) []error {
 		}
 	}
 
+	errs = append(errs, validateComparativeGuards(rule, label)...)
+
+	return errs
+}
+
+// ValidateSeasonalBaselineRule checks type-specific invariants for a
+// seasonal_baseline alert rule, prefixing every returned error with label (for
+// example "alerts.rules[ruleset/id]"). When label is empty, errors are returned
+// without a prefix.
+func ValidateSeasonalBaselineRule(rule AlertRuleEntry, label string) []error {
+	var errs []error
+
+	if rule.Metric == "" {
+		errs = append(errs, formatRuleError(label, "metric is required (seasonal_baseline rules are metrics-only and have no log form)"))
+	}
+	if rule.Agg == "" {
+		errs = append(errs, formatRuleError(label, "agg is required (seasonal_baseline rules are metrics-only and have no log form)"))
+	}
+	if len(rule.Levels) > 0 || rule.Service != "" || rule.ServerID != "" || rule.Search != "" {
+		errs = append(errs, formatRuleError(label, "log fields (levels, service, server_id, q) are not supported for seasonal_baseline rules (metrics-only, no log form)"))
+	}
+	if rule.Op != "" {
+		errs = append(errs, formatRuleError(label, "op is not supported for seasonal_baseline rules"))
+	}
+
+	effectiveWindow := rule.Window
+	if effectiveWindow == 0 {
+		effectiveWindow = DefaultWindow
+	}
+
+	if rule.Period == nil {
+		errs = append(errs, formatRuleError(label, "period is required"))
+	} else if *rule.Period < 0 {
+		errs = append(errs, formatRuleError(label, "period must not be negative"))
+	} else if *rule.Period == 0 {
+		errs = append(errs, formatRuleError(label, "period must be positive"))
+	} else if effectiveWindow > 0 && *rule.Period < effectiveWindow {
+		errs = append(errs, formatRuleError(label, "period (%s) must be at least window (%s) to avoid overlapping baseline", *rule.Period, effectiveWindow))
+	}
+
+	if rule.Periods == nil {
+		errs = append(errs, formatRuleError(label, "periods is required"))
+	} else if *rule.Periods < 1 {
+		errs = append(errs, formatRuleError(label, "periods must be at least 1"))
+	} else if *rule.Periods > MaxSeasonalPeriods {
+		errs = append(errs, formatRuleError(label, "periods (%d) must not exceed %d", *rule.Periods, MaxSeasonalPeriods))
+	}
+
+	if rule.Period != nil && *rule.Period > 0 &&
+		rule.Periods != nil && *rule.Periods >= 1 && *rule.Periods <= MaxSeasonalPeriods &&
+		effectiveWindow > 0 &&
+		*rule.Period > (math.MaxInt64-effectiveWindow)/time.Duration(*rule.Periods) {
+		errs = append(errs, formatRuleError(label, "period * periods + window exceeds maximum supported duration"))
+	}
+
+	if rule.MinPeriods != nil {
+		if *rule.MinPeriods < 1 {
+			errs = append(errs, formatRuleError(label, "min_periods must be at least 1"))
+		} else if rule.Periods != nil && *rule.Periods >= 1 && *rule.MinPeriods > *rule.Periods {
+			errs = append(errs, formatRuleError(label, "min_periods (%d) must not exceed periods (%d)", *rule.MinPeriods, *rule.Periods))
+		}
+	}
+
+	if rule.BaselineAgg != nil && !IsValidBaselineAgg(*rule.BaselineAgg) {
+		errs = append(errs, formatRuleError(label, "invalid baseline_agg %q (must be %q or %q)", *rule.BaselineAgg, BaselineAggMedian, BaselineAggAvg))
+	}
+
+	switch {
+	case rule.BandPercent == nil && rule.BandAbsolute == nil:
+		errs = append(errs, formatRuleError(label, "must specify exactly one of band_percent or band_absolute"))
+	case rule.BandPercent != nil && rule.BandAbsolute != nil:
+		errs = append(errs, formatRuleError(label, "cannot specify both band_percent and band_absolute"))
+	}
+
+	if rule.BandPercent != nil {
+		bandPercent := *rule.BandPercent
+		switch {
+		case math.IsNaN(bandPercent) || math.IsInf(bandPercent, 0):
+			errs = append(errs, formatRuleError(label, "band_percent must be a finite number"))
+		case bandPercent <= 0:
+			errs = append(errs, formatRuleError(label, "band_percent must be positive"))
+		}
+	}
+
+	if rule.BandAbsolute != nil {
+		bandAbsolute := *rule.BandAbsolute
+		switch {
+		case math.IsNaN(bandAbsolute) || math.IsInf(bandAbsolute, 0):
+			errs = append(errs, formatRuleError(label, "band_absolute must be a finite number"))
+		case bandAbsolute <= 0:
+			errs = append(errs, formatRuleError(label, "band_absolute must be positive"))
+		}
+	}
+
+	errs = append(errs, validateComparativeGuards(rule, label)...)
+
+	return errs
+}
+
+func validateComparativeGuards(rule AlertRuleEntry, label string) []error {
+	var errs []error
 	if rule.MinSamples != nil && *rule.MinSamples < 0 {
 		errs = append(errs, formatRuleError(label, "min_samples must not be negative"))
 	}
@@ -267,11 +375,10 @@ func ValidatePercentChangeRule(rule AlertRuleEntry, label string) []error {
 			errs = append(errs, formatRuleError(label, "floor must not be negative"))
 		}
 	}
-
 	return errs
 }
 
-func rejectPercentChangeFields(rule AlertRuleEntry, label string) []error {
+func rejectPercentChangeOnlyFields(rule AlertRuleEntry, label string) []error {
 	var errs []error
 	if rule.Baseline != "" {
 		errs = append(errs, formatRuleError(label, "baseline is not supported for %s rules", rule.Type))
@@ -282,6 +389,11 @@ func rejectPercentChangeFields(rule AlertRuleEntry, label string) []error {
 	if rule.ChangePercent != nil {
 		errs = append(errs, formatRuleError(label, "change_percent is not supported for %s rules", rule.Type))
 	}
+	return errs
+}
+
+func rejectComparativeGuardFields(rule AlertRuleEntry, label string) []error {
+	var errs []error
 	if rule.MinSamples != nil {
 		errs = append(errs, formatRuleError(label, "min_samples is not supported for %s rules", rule.Type))
 	}
@@ -290,6 +402,29 @@ func rejectPercentChangeFields(rule AlertRuleEntry, label string) []error {
 	}
 	if rule.Floor != nil {
 		errs = append(errs, formatRuleError(label, "floor is not supported for %s rules", rule.Type))
+	}
+	return errs
+}
+
+func rejectSeasonalBaselineFields(rule AlertRuleEntry, label string) []error {
+	var errs []error
+	if rule.Period != nil {
+		errs = append(errs, formatRuleError(label, "period is not supported for %s rules", rule.Type))
+	}
+	if rule.Periods != nil {
+		errs = append(errs, formatRuleError(label, "periods is not supported for %s rules", rule.Type))
+	}
+	if rule.BaselineAgg != nil {
+		errs = append(errs, formatRuleError(label, "baseline_agg is not supported for %s rules", rule.Type))
+	}
+	if rule.BandPercent != nil {
+		errs = append(errs, formatRuleError(label, "band_percent is not supported for %s rules", rule.Type))
+	}
+	if rule.BandAbsolute != nil {
+		errs = append(errs, formatRuleError(label, "band_absolute is not supported for %s rules", rule.Type))
+	}
+	if rule.MinPeriods != nil {
+		errs = append(errs, formatRuleError(label, "min_periods is not supported for %s rules", rule.Type))
 	}
 	return errs
 }

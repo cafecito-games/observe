@@ -34,7 +34,15 @@ components:
       properties:
         Agg:
           type: string
+        BandAbsolute:
+          format: double
+          type: number
+        BandPercent:
+          format: double
+          type: number
         Baseline:
+          type: string
+        BaselineAgg:
           type: string
         ChangePercent:
           format: double
@@ -65,6 +73,9 @@ components:
         MinBaselineSamples:
           format: int64
           type: integer
+        MinPeriods:
+          format: int64
+          type: integer
         MinSamples:
           format: int64
           type: integer
@@ -74,6 +85,12 @@ components:
           type: boolean
         Op:
           type: string
+        Period:
+          format: int64
+          type: integer
+        Periods:
+          format: int64
+          type: integer
         Project:
           type: string
         RepeatInterval:

@@ -67,6 +67,12 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 	_, ok := alertrule.RuleTypeByName("nonexistent")
 	assert.False(t, ok)
 
+	// TypeSeasonalBaseline is exported for Part 1 schema/validation preparation
+	// and is not registered in RuleTypes until evaluator wiring lands in Part 2.
+	assert.Equal(t, "seasonal_baseline", alertrule.TypeSeasonalBaseline)
+	_, ok = alertrule.RuleTypeByName(alertrule.TypeSeasonalBaseline)
+	assert.False(t, ok)
+
 	// Verify expected default windows on registered rule types.
 	mt, _ := alertrule.RuleTypeByName(alertrule.TypeMetricThreshold)
 	assert.Equal(t, time.Minute, mt.DefaultWindow)
@@ -103,6 +109,9 @@ func TestRegistryAccessorsReturnImmutableCopies(t *testing.T) {
 	baselines := alertrule.Baselines()
 	baselines[0] = "mutated"
 
+	baselineAggs := alertrule.BaselineAggs()
+	baselineAggs[0] = "mutated"
+
 	// Subsequent reads must be completely unaffected.
 	freshSpecs := alertrule.RuleTypes()
 	assert.Equal(t, alertrule.TypeMetricThreshold, freshSpecs[0].Name)
@@ -118,6 +127,7 @@ func TestRegistryAccessorsReturnImmutableCopies(t *testing.T) {
 
 	assert.Equal(t, []string{">", ">=", "<", "<=", "=="}, alertrule.ComparisonOperators())
 	assert.Equal(t, []string{alertrule.BaselinePrevious, alertrule.BaselineLag}, alertrule.Baselines())
+	assert.Equal(t, []string{alertrule.BaselineAggMedian, alertrule.BaselineAggAvg}, alertrule.BaselineAggs())
 }
 
 func TestNormalizeRuleTypeLabel(t *testing.T) {
@@ -152,6 +162,18 @@ func TestBaselines(t *testing.T) {
 	}
 	for _, baseline := range []string{"", "PREVIOUS", "LAG", "previous ", " lag", "seasonal"} {
 		assert.False(t, alertrule.IsValidBaseline(baseline), "baseline %q should be invalid", baseline)
+	}
+}
+
+func TestBaselineAggs(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"median", "avg"}, alertrule.BaselineAggs())
+	for _, agg := range []string{alertrule.BaselineAggMedian, alertrule.BaselineAggAvg} {
+		assert.True(t, alertrule.IsValidBaselineAgg(agg), "baseline_agg %q should be valid", agg)
+	}
+	for _, agg := range []string{"", "MEDIAN", "AVG", "median ", " avg", "mean", "p95"} {
+		assert.False(t, alertrule.IsValidBaselineAgg(agg), "baseline_agg %q should be invalid", agg)
 	}
 }
 
