@@ -25,12 +25,27 @@ func TestSpanMetricsConstantsMatchSDKContract(t *testing.T) {
 	assert.Equal(t, "unknown", SpanOpUnknown)
 	assert.Equal(t, "invalid", SpanOpInvalid)
 	assert.Positive(t, SpanOpMaxLength)
+	assert.Equal(t, "span.route", SpanRouteAttributeKey)
+	assert.Equal(t, "__other__", SpanRouteOverflowValue)
+	assert.Equal(t, 100, DefaultSpanMetricsMaxRoutes)
+	assert.Positive(t, SpanRouteMaxLength)
 }
 
 func TestSpanMetricsConfig_ZeroValueDefaultsEnabled(t *testing.T) {
 	var zero SpanMetricsConfig
 	assert.True(t, zero.IsEnabled())
 	assert.False(t, zero.IncludeServerID)
+	assert.Equal(t, DefaultSpanMetricsMaxRoutes, zero.EffectiveMaxRoutes())
+
+	zeroRoutes := SpanMetricsConfig{MaxRoutes: new(0)}
+	assert.Zero(t, zeroRoutes.EffectiveMaxRoutes())
+
+	negativeRoutes := SpanMetricsConfig{MaxRoutes: new(-5)}
+	assert.Zero(t, negativeRoutes.EffectiveMaxRoutes())
+	errs := negativeRoutes.validate("projects[0] (1)")
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0].Error(), "projects[0] (1)")
+	assert.Contains(t, errs[0].Error(), "span_metrics.max_routes")
 }
 
 func TestParse_SpanMetricsDefaultsAndExplicitValues(t *testing.T) {
@@ -39,36 +54,49 @@ func TestParse_SpanMetricsDefaultsAndExplicitValues(t *testing.T) {
 		spanMetricsYAML string
 		wantEnabled     bool
 		wantServerID    bool
+		wantMaxRoutes   int
 	}{
 		{
-			name:            "absent block defaults to enabled true and include_server_id false",
+			name:            "absent block defaults to enabled true, include_server_id false, and max_routes 100",
 			spanMetricsYAML: "",
 			wantEnabled:     true,
 			wantServerID:    false,
+			wantMaxRoutes:   DefaultSpanMetricsMaxRoutes,
 		},
 		{
-			name:            "empty mapping defaults to enabled true and include_server_id false",
+			name:            "empty mapping defaults to enabled true, include_server_id false, and max_routes 100",
 			spanMetricsYAML: "    span_metrics: {}\n",
 			wantEnabled:     true,
 			wantServerID:    false,
+			wantMaxRoutes:   DefaultSpanMetricsMaxRoutes,
 		},
 		{
 			name:            "explicit enabled false disables derivation",
 			spanMetricsYAML: "    span_metrics:\n      enabled: false\n",
 			wantEnabled:     false,
 			wantServerID:    false,
+			wantMaxRoutes:   DefaultSpanMetricsMaxRoutes,
 		},
 		{
-			name:            "explicit include_server_id true preserves default enabled true",
+			name:            "explicit include_server_id true preserves defaults",
 			spanMetricsYAML: "    span_metrics:\n      include_server_id: true\n",
 			wantEnabled:     true,
 			wantServerID:    true,
+			wantMaxRoutes:   DefaultSpanMetricsMaxRoutes,
 		},
 		{
-			name:            "explicit both fields",
-			spanMetricsYAML: "    span_metrics:\n      enabled: true\n      include_server_id: true\n",
+			name:            "explicit max_routes zero disables route dimension",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: 0\n",
+			wantEnabled:     true,
+			wantServerID:    false,
+			wantMaxRoutes:   0,
+		},
+		{
+			name:            "explicit all fields",
+			spanMetricsYAML: "    span_metrics:\n      enabled: true\n      include_server_id: true\n      max_routes: 25\n",
 			wantEnabled:     true,
 			wantServerID:    true,
+			wantMaxRoutes:   25,
 		},
 	}
 
@@ -81,8 +109,10 @@ func TestParse_SpanMetricsDefaultsAndExplicitValues(t *testing.T) {
 			project, found := cfg.FindProject("1")
 			require.True(t, found)
 			require.NotNil(t, project.SpanMetrics.Enabled)
+			require.NotNil(t, project.SpanMetrics.MaxRoutes)
 			assert.Equal(t, testCase.wantEnabled, project.SpanMetrics.IsEnabled())
 			assert.Equal(t, testCase.wantServerID, project.SpanMetrics.IncludeServerID)
+			assert.Equal(t, testCase.wantMaxRoutes, project.SpanMetrics.EffectiveMaxRoutes())
 
 			// System self-telemetry project explicitly disables span metrics derivation.
 			systemProject, foundSystem := cfg.FindProject(SelfTelemetryProjectID)
@@ -100,8 +130,53 @@ func TestParse_SpanMetricsMalformedFailsClosedNamingProject(t *testing.T) {
 	}{
 		{
 			name:            "unknown field fails naming project",
-			spanMetricsYAML: "    span_metrics:\n      max_routes: 100\n",
-			wantErrContains: []string{"projects[0]", "game-server", "unknown field", "max_routes"},
+			spanMetricsYAML: "    span_metrics:\n      unknown_option: 100\n",
+			wantErrContains: []string{"projects[0]", "game-server", "unknown field", "unknown_option"},
+		},
+		{
+			name:            "negative max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: -1\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", ">= 0"},
+		},
+		{
+			name:            "string max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: \"100\"\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
+		},
+		{
+			name:            "float max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: 10.5\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
+		},
+		{
+			name:            "boolean max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: true\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
+		},
+		{
+			name:            "null max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: null\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
+		},
+		{
+			name:            "blank max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes:\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
+		},
+		{
+			name:            "sequence max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: [100]\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
+		},
+		{
+			name:            "mapping max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: {limit: 100}\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
+		},
+		{
+			name:            "overflow max_routes fails naming project",
+			spanMetricsYAML: "    span_metrics:\n      max_routes: 99999999999999999999999999\n",
+			wantErrContains: []string{"projects[0]", "game-server", "span_metrics.max_routes", "non-negative integer"},
 		},
 		{
 			name:            "non-boolean string enabled fails naming project",
@@ -183,4 +258,5 @@ func TestParse_ExampleYAMLIncludesValidSpanMetrics(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, gameServer.SpanMetrics.IsEnabled())
 	assert.False(t, gameServer.SpanMetrics.IncludeServerID)
+	assert.Equal(t, DefaultSpanMetricsMaxRoutes, gameServer.SpanMetrics.EffectiveMaxRoutes())
 }

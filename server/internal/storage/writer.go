@@ -625,7 +625,7 @@ func (s *Store) foldEnvelope(
 
 		derivedRecord := txRecord
 		derivedRecord.ProjectID = derivedProjectID
-		derivation := deriveSpanMetrics(derivedRecord, spanConfig, defaultTS)
+		derivation := deriveSpanMetrics(derivedRecord, spanConfig, defaultTS, s.spanRoutes)
 		for _, reason := range derivation.dropReasons {
 			s.recordSpanMetricDropped(reason)
 		}

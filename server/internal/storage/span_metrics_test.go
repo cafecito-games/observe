@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ func TestDeriveSpanMetrics_FailClosedTable(t *testing.T) {
 		wantSamples     int
 		wantOp          string
 		wantOutcome     string
+		wantRoute       string
 		wantServerID    string
 		wantTimestamp   time.Time
 		wantDurationMs  float64
@@ -315,13 +317,113 @@ func TestDeriveSpanMetrics_FailClosedTable(t *testing.T) {
 			wantDurationMs:  5,
 			wantHasDuration: true,
 		},
+		{
+			name: "safe route attaches span.route to both span.calls and span.duration",
+			record: model.TransactionRecord{
+				EventID:    "evt-16",
+				ProjectID:  "1",
+				Timestamp:  baseTime,
+				Op:         "http.server",
+				Route:      "/orders/{id}",
+				Status:     "ok",
+				DurationMs: 18,
+			},
+			spanConfig:      config.SpanMetricsConfig{},
+			wantSamples:     2,
+			wantOp:          "http.server",
+			wantOutcome:     config.SpanOutcomeOK,
+			wantRoute:       "/orders/{id}",
+			wantTimestamp:   baseTime,
+			wantDurationMs:  18,
+			wantHasDuration: true,
+		},
+		{
+			name: "max_routes zero omits span.route even when record carries a route",
+			record: model.TransactionRecord{
+				EventID:    "evt-17",
+				ProjectID:  "1",
+				Timestamp:  baseTime,
+				Op:         "http.server",
+				Route:      "/orders/{id}",
+				Status:     "ok",
+				DurationMs: 18,
+			},
+			spanConfig:      config.SpanMetricsConfig{MaxRoutes: new(0)},
+			wantSamples:     2,
+			wantOp:          "http.server",
+			wantOutcome:     config.SpanOutcomeOK,
+			wantRoute:       "",
+			wantTimestamp:   baseTime,
+			wantDurationMs:  18,
+			wantHasDuration: true,
+		},
+		{
+			name: "max_routes zero omits literal __other__ route",
+			record: model.TransactionRecord{
+				EventID:    "evt-18",
+				ProjectID:  "1",
+				Timestamp:  baseTime,
+				Op:         "http.server",
+				Route:      config.SpanRouteOverflowValue,
+				Status:     "ok",
+				DurationMs: 18,
+			},
+			spanConfig:      config.SpanMetricsConfig{MaxRoutes: new(0)},
+			wantSamples:     2,
+			wantOp:          "http.server",
+			wantOutcome:     config.SpanOutcomeOK,
+			wantRoute:       "",
+			wantTimestamp:   baseTime,
+			wantDurationMs:  18,
+			wantHasDuration: true,
+		},
+		{
+			name: "literal __other__ route maps directly to overflow without drop reason",
+			record: model.TransactionRecord{
+				EventID:    "evt-19",
+				ProjectID:  "1",
+				Timestamp:  baseTime,
+				Op:         "http.server",
+				Route:      config.SpanRouteOverflowValue,
+				Status:     "ok",
+				DurationMs: 18,
+			},
+			spanConfig:      config.SpanMetricsConfig{MaxRoutes: new(1)},
+			wantSamples:     2,
+			wantOp:          "http.server",
+			wantOutcome:     config.SpanOutcomeOK,
+			wantRoute:       config.SpanRouteOverflowValue,
+			wantTimestamp:   baseTime,
+			wantDurationMs:  18,
+			wantHasDuration: true,
+		},
+		{
+			name: "direct Go oversized or control-char route is dropped fail-closed",
+			record: model.TransactionRecord{
+				EventID:    "evt-20",
+				ProjectID:  "1",
+				Timestamp:  baseTime,
+				Op:         "http.server",
+				Route:      "/bad\nroute",
+				Status:     "ok",
+				DurationMs: 18,
+			},
+			spanConfig:      config.SpanMetricsConfig{},
+			wantSamples:     2,
+			wantOp:          "http.server",
+			wantOutcome:     config.SpanOutcomeOK,
+			wantRoute:       "",
+			wantTimestamp:   baseTime,
+			wantDurationMs:  18,
+			wantHasDuration: true,
+		},
 	}
 
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			result := deriveSpanMetrics(testCase.record, testCase.spanConfig, fallbackTime)
+			result := deriveSpanMetrics(testCase.record, testCase.spanConfig, fallbackTime, nil)
 			require.Len(t, result.samples, testCase.wantSamples)
 			assert.Equal(t, testCase.wantDropReasons, result.dropReasons)
 
@@ -340,10 +442,18 @@ func TestDeriveSpanMetrics_FailClosedTable(t *testing.T) {
 			assert.Equal(t, testCase.record.Environment, calls.Environment)
 			assert.Equal(t, testCase.record.Release, calls.Release)
 			assert.Equal(t, testCase.wantTimestamp, calls.Timestamp)
-			assert.Equal(t, map[string]any{
+			wantCallsAttrs := map[string]any{
 				config.SpanOpAttributeKey:      testCase.wantOp,
 				config.SpanOutcomeAttributeKey: testCase.wantOutcome,
-			}, calls.Attributes)
+			}
+			if testCase.wantRoute != "" {
+				wantCallsAttrs[config.SpanRouteAttributeKey] = testCase.wantRoute
+			}
+			assert.Equal(t, wantCallsAttrs, calls.Attributes)
+			if testCase.wantRoute == "" {
+				_, hasRoute := calls.Attributes[config.SpanRouteAttributeKey]
+				assert.False(t, hasRoute, "span.route must be omitted when empty")
+			}
 
 			if testCase.wantHasDuration {
 				require.Len(t, result.samples, 2)
@@ -358,9 +468,13 @@ func TestDeriveSpanMetrics_FailClosedTable(t *testing.T) {
 				assert.Equal(t, testCase.record.Environment, duration.Environment)
 				assert.Equal(t, testCase.record.Release, duration.Release)
 				assert.Equal(t, testCase.wantTimestamp, duration.Timestamp)
-				assert.Equal(t, map[string]any{
+				wantDurationAttrs := map[string]any{
 					config.SpanOpAttributeKey: testCase.wantOp,
-				}, duration.Attributes)
+				}
+				if testCase.wantRoute != "" {
+					wantDurationAttrs[config.SpanRouteAttributeKey] = testCase.wantRoute
+				}
+				assert.Equal(t, wantDurationAttrs, duration.Attributes)
 				_, hasOutcome := duration.Attributes[config.SpanOutcomeAttributeKey]
 				assert.False(t, hasOutcome, "span.duration must not carry span.outcome")
 			}
@@ -387,7 +501,7 @@ func TestDeriveSpanMetrics_OutcomeMatchesIsErrorTransactionStatus(t *testing.T) 
 			Op:         "http.server",
 			Status:     status,
 			DurationMs: 10,
-		}, config.SpanMetricsConfig{}, now)
+		}, config.SpanMetricsConfig{}, now, nil)
 		require.Len(t, derivation.samples, 2)
 		wantOutcome := config.SpanOutcomeOK
 		if isErrorTransactionStatus(status) {
@@ -1210,40 +1324,47 @@ func TestStore_SpanMetrics_VocabularyClosure(t *testing.T) {
 	store, err := Open(config.StorageConfig{
 		DataDir:             t.TempDir(),
 		FlushInterval:       20 * time.Millisecond,
-		MaxSeriesPerProject: 4,
+		MaxSeriesPerProject: 6,
 	}, []config.ProjectConfig{
-		{ID: "1", Slug: "vocab", PublicKeys: []string{"k1"}},
+		{
+			ID:          "1",
+			Slug:        "vocab",
+			PublicKeys:  []string{"k1"},
+			SpanMetrics: config.SpanMetricsConfig{MaxRoutes: new(1)},
+		},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
 	// Trigger every single derived metric name and drop reason:
-	// 1) Normal tx -> span.calls + span.duration (2 series used).
+	// 1) Normal tx on /a -> span.calls + span.duration (2 series used, 1/1 route slot used).
 	// 2) Duplicate replay -> reason=duplicate.
-	// 3) Zero duration -> reason=no_duration.
-	// 4) Control-char op -> reason=invalid_op (uses 2 more series -> 4/4 budget full).
-	// 5) Novel op after budget full -> reason=series_budget.
+	// 3) Zero duration on /a -> reason=no_duration.
+	// 4) Second distinct route /b -> collapses to __other__ -> reason=route_budget (2 more series -> 4/6 used).
+	// 5) Control-char op -> reason=invalid_op (uses 2 more series -> 6/6 budget full).
+	// 6) Novel op after budget full -> reason=series_budget.
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    now,
 		Transactions: []model.TransactionRecord{
-			{EventID: "v-1", TraceID: "t", SpanID: "s1", Timestamp: now, Op: "http.server", Status: "ok", DurationMs: 10, RawPayload: []byte(`{}`)},
-			{EventID: "v-1", TraceID: "t", SpanID: "s1", Timestamp: now, Op: "http.server", Status: "ok", DurationMs: 10, RawPayload: []byte(`{}`)},
-			{EventID: "v-2", TraceID: "t", SpanID: "s2", Timestamp: now, Op: "http.server", Status: "ok", DurationMs: 0, RawPayload: []byte(`{}`)},
+			{EventID: "v-1", TraceID: "t", SpanID: "s1", Timestamp: now, Op: "http.server", Route: "/a", Status: "ok", DurationMs: 10, RawPayload: []byte(`{}`)},
+			{EventID: "v-1", TraceID: "t", SpanID: "s1", Timestamp: now, Op: "http.server", Route: "/a", Status: "ok", DurationMs: 10, RawPayload: []byte(`{}`)},
+			{EventID: "v-2", TraceID: "t", SpanID: "s2", Timestamp: now, Op: "http.server", Route: "/a", Status: "ok", DurationMs: 0, RawPayload: []byte(`{}`)},
+			{EventID: "v-route-over", TraceID: "t", SpanID: "s2b", Timestamp: now, Op: "http.server", Route: "/b", Status: "ok", DurationMs: 10, RawPayload: []byte(`{}`)},
 			{EventID: "v-4", TraceID: "t", SpanID: "s4", Timestamp: now, Op: "bad\nop", Status: "ok", DurationMs: 5, RawPayload: []byte(`{}`)},
 			{EventID: "v-5", TraceID: "t", SpanID: "s5", Timestamp: now, Op: "grpc.server", Status: "ok", DurationMs: 5, RawPayload: []byte(`{}`)},
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
 
-	// 6) Negative duration -> reason=invalid_duration (derives span.calls into the
-	// existing http.server series even though writeDayItems rejects the corrupt
+	// 7) Negative duration -> reason=invalid_duration (derives span.calls into the
+	// existing http.server /a series even though writeDayItems rejects the corrupt
 	// negative-duration transaction row).
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    now,
 		Transactions: []model.TransactionRecord{
-			{EventID: "v-3", TraceID: "t", SpanID: "s3", Timestamp: now, Op: "http.server", Status: "ok", DurationMs: -1, RawPayload: []byte(`{}`)},
+			{EventID: "v-3", TraceID: "t", SpanID: "s3", Timestamp: now, Op: "http.server", Route: "/a", Status: "ok", DurationMs: -1, RawPayload: []byte(`{}`)},
 		},
 	}))
 	require.Error(t, store.Flush(ctx))
@@ -1259,4 +1380,269 @@ func TestStore_SpanMetrics_VocabularyClosure(t *testing.T) {
 		assert.Positive(t, droppedCounts[reason], "expected dropped counter for reason=%q", reason)
 	}
 	assert.Len(t, droppedCounts, len(SpanMetricDropReasons), "unexpected drop reason emitted")
+}
+
+func TestSpanRouteTracker_PerProjectOpBudgetLiteralOtherAndMemoryBounds(t *testing.T) {
+	t.Parallel()
+
+	tracker := newSpanRouteTracker(5)
+
+	// max_routes == 0 disables route dimension and tracks nothing.
+	route, collapsed := tracker.resolve("1", "http.server", "/orders/{id}", 0)
+	assert.Empty(t, route)
+	assert.False(t, collapsed)
+	assert.Empty(t, tracker.snapshotProjectCounts())
+
+	// Literal __other__ maps directly to overflow without consuming a slot or collapsing.
+	route, collapsed = tracker.resolve("1", "http.server", config.SpanRouteOverflowValue, 2)
+	assert.Equal(t, config.SpanRouteOverflowValue, route)
+	assert.False(t, collapsed)
+	assert.Empty(t, tracker.snapshotProjectCounts())
+
+	// First two real routes are admitted for ("1", "http.server"); re-seeing them is idempotent.
+	route, collapsed = tracker.resolve("1", "http.server", "/orders/{id}", 2)
+	assert.Equal(t, "/orders/{id}", route)
+	assert.False(t, collapsed)
+
+	route, collapsed = tracker.resolve("1", "http.server", "/health", 2)
+	assert.Equal(t, "/health", route)
+	assert.False(t, collapsed)
+
+	route, collapsed = tracker.resolve("1", "http.server", "/orders/{id}", 2)
+	assert.Equal(t, "/orders/{id}", route)
+	assert.False(t, collapsed)
+
+	// Third distinct route for ("1", "http.server") collapses to __other__.
+	route, collapsed = tracker.resolve("1", "http.server", "/checkout", 2)
+	assert.Equal(t, config.SpanRouteOverflowValue, route)
+	assert.True(t, collapsed)
+	assert.Equal(t, 2, tracker.snapshotProjectCounts()["1"])
+
+	// Different op in same project has its own per-(project, op) budget.
+	route, collapsed = tracker.resolve("1", "http.client", "/upstream/{id}", 2)
+	assert.Equal(t, "/upstream/{id}", route)
+	assert.False(t, collapsed)
+	assert.Equal(t, 3, tracker.snapshotProjectCounts()["1"])
+
+	// Different project has an isolated budget.
+	route, collapsed = tracker.resolve("2", "http.server", "/orders/{id}", 1)
+	assert.Equal(t, "/orders/{id}", route)
+	assert.False(t, collapsed)
+	assert.Equal(t, 1, tracker.snapshotProjectCounts()["2"])
+
+	// Per-project cap (5) bounds memory across arbitrary distinct ops without allocating empty buckets.
+	_, collapsed = tracker.resolve("1", "op-a", "/r1", 2)
+	assert.False(t, collapsed)
+	_, collapsed = tracker.resolve("1", "op-b", "/r1", 2)
+	assert.False(t, collapsed)
+	assert.Equal(t, 5, tracker.snapshotProjectCounts()["1"])
+
+	bucketsBefore := len(tracker.byBucket)
+	route, collapsed = tracker.resolve("1", "untrusted-random-op", "/r1", 2)
+	assert.Equal(t, config.SpanRouteOverflowValue, route)
+	assert.True(t, collapsed)
+	assert.Len(t, tracker.byBucket, bucketsBefore, "rejected untrusted op must not allocate a bucket")
+	assert.Equal(t, 5, tracker.snapshotProjectCounts()["1"])
+
+	// Concurrent snapshot reads remain race-free while writerLoop resolves routes.
+	raceTracker := newSpanRouteTracker(64)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 50 {
+			_ = raceTracker.snapshotProjectCounts()
+		}
+	})
+	for index := range 32 {
+		_, _ = raceTracker.resolve("p", "http.server", "/r/"+strings.Repeat("a", index+1), 16)
+	}
+	wg.Wait()
+	assert.Equal(t, 16, raceTracker.snapshotProjectCounts()["p"])
+}
+
+func TestStore_SpanMetrics_RouteBudgetOverflowRawURLRejectionAndMaxRoutesZero(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 15, 17, 0, 0, 0, time.UTC)
+
+	t.Run("raw numeric transaction names omit span.route and produce one series per op", func(t *testing.T) {
+		t.Parallel()
+
+		projectCfg := config.ProjectConfig{ID: "1", Slug: "api", PublicKeys: []string{"k1"}}
+		store, err := Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{projectCfg})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		for idx, orderID := range []string{"8831", "8832", "8833"} {
+			eventID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + string(rune('1'+idx))
+			rawEnv := strings.Join([]string{
+				`{"event_id":"` + eventID + `"}`,
+				`{"type":"transaction"}`,
+				`{"event_id":"` + eventID + `","type":"transaction","transaction":"/orders/` + orderID + `","start_timestamp":1797354000.0,"timestamp":1797354000.100,"tags":{"service":"api"},"contexts":{"trace":{"trace_id":"t1","span_id":"s1","op":"http.server","status":"ok"}}}`,
+				"",
+			}, "\n")
+			decoded, decodeErr := protocol.DecodeEnvelopeAt(
+				projectCfg,
+				[]byte(rawEnv),
+				"",
+				config.DefaultMaxEnvelopeBytes,
+				config.DefaultMaxAttachmentBytes,
+				protocol.EnvelopeLimits{},
+				now,
+			)
+			require.NoError(t, decodeErr)
+			require.Len(t, decoded.Transactions, 1)
+			assert.Empty(t, decoded.Transactions[0].Route)
+			require.NoError(t, store.Ingest(ctx, decoded))
+		}
+		require.NoError(t, store.Flush(ctx))
+
+		names, err := store.ListMetricNames(ctx, "1")
+		require.NoError(t, err)
+		require.Len(t, names, 2)
+		for _, info := range names {
+			assert.Equal(t, 1, info.Series, "metric %s must have exactly one series per op, not one per order id", info.Name)
+			_, hasRouteAttr := info.Attributes[config.SpanRouteAttributeKey]
+			assert.False(t, hasRouteAttr, "metric %s must omit span.route for raw URLs", info.Name)
+		}
+		assert.Equal(t, int64(0), sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")["1"])
+	})
+
+	t.Run("max_routes 2 yields two real routes plus __other__, merges literal __other__, and dedupe preserves budget", func(t *testing.T) {
+		t.Parallel()
+
+		projectCfg := config.ProjectConfig{
+			ID:          "1",
+			Slug:        "api",
+			PublicKeys:  []string{"k1"},
+			SpanMetrics: config.SpanMetricsConfig{MaxRoutes: new(2)},
+		}
+		store, err := Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{projectCfg})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		ingestDecoded := func(t *testing.T, txJSON string) {
+			t.Helper()
+			rawEnv := "{\"sent_at\":\"2026-12-15T17:00:00Z\"}\n{\"type\":\"transaction\"}\n" + txJSON + "\n"
+			decoded, decodeErr := protocol.DecodeEnvelopeAt(
+				projectCfg,
+				[]byte(rawEnv),
+				"",
+				config.DefaultMaxEnvelopeBytes,
+				config.DefaultMaxAttachmentBytes,
+				protocol.EnvelopeLimits{},
+				now,
+			)
+			require.NoError(t, decodeErr)
+
+			reserved := store.EstimateEnvelopeRetainedBytes(decoded)
+			var released atomic.Int64
+			require.NoError(t, store.IngestWithCallbacks(ctx, decoded, IngestCallbacks{
+				OnStorageRelease: func(bytes int64) { released.Add(bytes) },
+			}))
+			require.NoError(t, store.Flush(ctx))
+			assert.Equal(t, reserved, released.Load(), "retained-byte reservation must balance exactly")
+		}
+
+		// Literal __other__ first: goes straight into overflow bucket without taking a real slot or incrementing route_budget.
+		ingestDecoded(t, `{"event_id":"e0","type":"transaction","transaction":"/raw/1","start_timestamp":1797354000.0,"timestamp":1797354000.050,"contexts":{"trace":{"trace_id":"t0","span_id":"s0","op":"http.server","status":"ok","data":{"http.route":"__other__"}}}}`)
+		assert.Equal(t, int64(0), sampleCountMap(store.SpanMetricsDroppedSamples(), "reason")[SpanMetricDropReasonRouteBudget])
+		assert.Equal(t, int64(0), sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")["1"])
+
+		// Route 1 via http.route (wins over tags.route).
+		txRoute1 := `{"event_id":"e1","type":"transaction","transaction":"GET /orders/{id}","start_timestamp":1797354000.0,"timestamp":1797354000.100,"tags":{"route":"/ignored"},"contexts":{"trace":{"trace_id":"t1","span_id":"s1","op":"http.server","status":"ok","data":{"http.route":"/orders/{id}"}}}}`
+		ingestDecoded(t, txRoute1)
+		// Replay of e1: deduplicated before route tracker; does not consume budget or increment route_budget.
+		ingestDecoded(t, txRoute1)
+
+		// Route 2 via tags.route when contexts.trace.data is a JSON string (Acceptance Criteria 6 & 9).
+		ingestDecoded(t, `{"event_id":"e2","type":"transaction","transaction":"/raw/2","start_timestamp":1797354000.0,"timestamp":1797354000.080,"tags":{"route":"/checkout"},"contexts":{"trace":{"trace_id":"t2","span_id":"s2","op":"http.server","status":"ok","data":"not-an-object"}}}`)
+
+		// Route 3 exceeds max_routes=2 -> collapses into __other__ and increments route_budget once.
+		txRoute3 := `{"event_id":"e3","type":"transaction","transaction":"/raw/3","start_timestamp":1797354000.0,"timestamp":1797354000.090,"contexts":{"trace":{"trace_id":"t3","span_id":"s3","op":"http.server","status":"ok","data":{"http.route":"/users/{id}"}}}}`
+		ingestDecoded(t, txRoute3)
+		// Replaying e3 is deduplicated and does not double-increment route_budget.
+		ingestDecoded(t, txRoute3)
+
+		// UUID in http.route (Acceptance Criterion 7): rejected, not normalized, span.route omitted.
+		ingestDecoded(t, `{"event_id":"e4","type":"transaction","transaction":"/orders/550e8400-e29b-41d4-a716-446655440000","start_timestamp":1797354000.0,"timestamp":1797354000.070,"contexts":{"trace":{"trace_id":"t4","span_id":"s4","op":"http.server","status":"ok","data":{"http.route":"/orders/550e8400-e29b-41d4-a716-446655440000"}}}}`)
+
+		callsRes, err := store.QueryMetrics(ctx, model.MetricQuery{
+			Project:      "1",
+			Name:         config.SpanCallsMetricName,
+			From:         now.Add(-time.Minute),
+			To:           now.Add(time.Minute),
+			Step:         time.Minute,
+			Aggregations: []string{"sum"},
+			GroupBy:      []string{config.SpanRouteAttributeKey},
+		})
+		require.NoError(t, err)
+
+		sumByRoute := make(map[string]float64, len(callsRes.Series))
+		for _, series := range callsRes.Series {
+			sumByRoute[series.Labels[config.SpanRouteAttributeKey]] = series.Summary["sum"]
+		}
+		assert.InDelta(t, 1.0, sumByRoute["/orders/{id}"], 1e-9)
+		assert.InDelta(t, 1.0, sumByRoute["/checkout"], 1e-9)
+		// Literal __other__ (e0) and collapsed /users/{id} (e3) share one __other__ series with sum == 2.
+		assert.InDelta(t, 2.0, sumByRoute[config.SpanRouteOverflowValue], 1e-9)
+		// Rejected UUID route (e4) has no span.route attribute (empty group label).
+		assert.InDelta(t, 1.0, sumByRoute[""], 1e-9)
+		assert.Len(t, sumByRoute, 4)
+
+		dropped := sampleCountMap(store.SpanMetricsDroppedSamples(), "reason")
+		assert.Equal(t, int64(1), dropped[SpanMetricDropReasonRouteBudget])
+		assert.Equal(t, int64(2), dropped[SpanMetricDropReasonDuplicate])
+		assert.Equal(t, int64(2), sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")["1"])
+	})
+
+	t.Run("max_routes 0 omits span.route from every derived series", func(t *testing.T) {
+		t.Parallel()
+
+		projectCfg := config.ProjectConfig{
+			ID:          "1",
+			Slug:        "api",
+			PublicKeys:  []string{"k1"},
+			SpanMetrics: config.SpanMetricsConfig{MaxRoutes: new(0)},
+		}
+		store, err := Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{projectCfg})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		env := &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    now,
+			Transactions: []model.TransactionRecord{
+				{EventID: "z1", TraceID: "t1", SpanID: "s1", Timestamp: now, Name: "GET /orders/{id}", Route: "/orders/{id}", Op: "http.server", Status: "ok", DurationMs: 25, RawPayload: []byte(`{}`)},
+				{EventID: "z2", TraceID: "t2", SpanID: "s2", Timestamp: now, Name: "GET /checkout", Route: "/checkout", Op: "http.server", Status: "ok", DurationMs: 35, RawPayload: []byte(`{}`)},
+			},
+		}
+		reserved := store.EstimateEnvelopeRetainedBytes(env)
+		var released atomic.Int64
+		require.NoError(t, store.IngestWithCallbacks(ctx, env, IngestCallbacks{
+			OnStorageRelease: func(bytes int64) { released.Add(bytes) },
+		}))
+		require.NoError(t, store.Flush(ctx))
+		assert.Equal(t, reserved, released.Load())
+
+		names, err := store.ListMetricNames(ctx, "1")
+		require.NoError(t, err)
+		require.Len(t, names, 2)
+		for _, info := range names {
+			assert.Equal(t, 1, info.Series)
+			_, hasRoute := info.Attributes[config.SpanRouteAttributeKey]
+			assert.False(t, hasRoute, "max_routes=0 must omit span.route from %s", info.Name)
+		}
+		assert.Equal(t, int64(0), sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")["1"])
+		assert.Empty(t, store.SpanMetricsDroppedSamples())
+	})
 }

@@ -380,6 +380,7 @@ type TransactionRecord struct {
 	Timestamp   time.Time         `json:"timestamp"`
 	ProjectID   string            `json:"project_id"`
 	Name        string            `json:"name"`
+	Route       string            `json:"-"`
 	Op          string            `json:"op,omitempty"`
 	Status      string            `json:"status,omitempty"`
 	DurationMs  float64           `json:"duration_ms"`

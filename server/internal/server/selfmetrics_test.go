@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	observe "github.com/cafecito-games/observe/sdk/go"
+	"github.com/cafecito-games/observe/sdk/go/observehttp"
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
@@ -478,6 +480,11 @@ projects:
 	assert.Equal(t, selfmetrics.KindCounter, droppedSpec.Kind)
 	assert.Equal(t, []string{"reason"}, droppedSpec.AllowedAttributes)
 
+	routesSpec, ok := specByName[storage.SpanMetricsRoutesMetricName]
+	require.True(t, ok, "observe.storage.span_metrics_routes must be registered")
+	assert.Equal(t, selfmetrics.KindGauge, routesSpec.Kind)
+	assert.Equal(t, []string{"project_id"}, routesSpec.AllowedAttributes)
+
 	// Ingest a real Sentry transaction envelope twice to produce both derived
 	// and duplicate-dropped self-telemetry counters.
 	now := time.Now().UTC().Truncate(time.Second)
@@ -518,6 +525,7 @@ projects:
 	assert.Contains(t, metricsBody, `observe_storage_span_metrics_derived{metric="span.calls"} 1`)
 	assert.Contains(t, metricsBody, `observe_storage_span_metrics_derived{metric="span.duration"} 1`)
 	assert.Contains(t, metricsBody, `observe_storage_span_metrics_dropped{reason="duplicate"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_span_metrics_routes{project_id="1"} 1`)
 
 	// Tick self-ingest and verify both counters are queryable under project "observe".
 	require.NoError(t, srv.TickSelfMetrics(ctx))
@@ -541,4 +549,159 @@ projects:
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), stats.EnvelopesAccepted)
 	assert.Equal(t, int64(0), stats.MetricsIngested)
+}
+
+func TestSpanRoute_EndToEndObserveHTTPAlertGroupingAndRouteBudgetSelfTelemetry(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "query-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: orders-api
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+    span_metrics:
+      enabled: true
+      max_routes: 2
+alerts:
+  notifier:
+    type: noop
+  rules:
+    - id: slow-route-p95
+      type: metric_threshold
+      severity: critical
+      project: orders-api
+      metric: span.duration
+      agg: p95
+      window: 5m
+      where:
+        span.op: http.server
+      group_by:
+        - span.route
+      op: ">"
+      threshold: 25
+      for: 0s
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	notifiers, err := alerts.NewNotifierRegistry(cfg.Alerts)
+	require.NoError(t, err)
+	evaluator := alerts.NewEvaluator(cfg.Alerts, store, store, notifiers)
+
+	srv, err := New(cfg, store, WithEvaluator(evaluator))
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	sdkClient, err := observe.New(observe.Config{
+		Endpoint:      "http://" + srv.IngestAddr(),
+		ProjectID:     "1",
+		ProjectKey:    "abcdef0123456789abcdef0123456789",
+		Service:       "orders-api",
+		FlushInterval: 10 * time.Millisecond,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = sdkClient.Shutdown(shutdownCtx)
+	})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/orders/{id}", func(writer http.ResponseWriter, _ *http.Request) {
+		time.Sleep(45 * time.Millisecond)
+		writer.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/health", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/extra/{id}", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	})
+	handler := observehttp.Middleware(sdkClient, nil)(mux)
+
+	// Hit slow /orders/{id} (route 1), fast /health (route 2), and overflow /extra/{id} (route 3 -> __other__).
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/orders/8831", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/extra/99", nil))
+
+	flushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	require.NoError(t, sdkClient.Flush(flushCtx))
+	require.NoError(t, srv.Flush(ctx))
+
+	now := time.Now().UTC()
+	durationRes, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "orders-api",
+		Name:         config.SpanDurationMetricName,
+		From:         now.Add(-5 * time.Minute),
+		To:           now.Add(5 * time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"p95", "count"},
+		Where:        map[string]string{config.SpanOpAttributeKey: "http.server"},
+		GroupBy:      []string{config.SpanRouteAttributeKey},
+	})
+	require.NoError(t, err)
+	routesSeen := make([]string, 0, len(durationRes.Series))
+	for _, series := range durationRes.Series {
+		routesSeen = append(routesSeen, series.Labels[config.SpanRouteAttributeKey])
+	}
+	assert.ElementsMatch(t, []string{"/orders/{id}", "/health", config.SpanRouteOverflowValue}, routesSeen)
+
+	// Acceptance Criterion 3: metric_threshold grouped by span.route fires ONLY for slow /orders/{id}.
+	require.NoError(t, evaluator.EvaluateOnce(ctx))
+	snapshot, err := store.GetAlerts(ctx, 10)
+	require.NoError(t, err)
+
+	var firingGroups []string
+	for _, state := range snapshot.States {
+		if state.RuleID == "slow-route-p95" && state.State == model.AlertStatusFiring {
+			firingGroups = append(firingGroups, state.GroupKey)
+		}
+	}
+	assert.Equal(t, []string{"span.route=/orders/{id}"}, firingGroups)
+
+	// Verify /metrics exposes both route_budget drop reason and tracked routes gauge == 2.
+	metricsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/metrics", nil)
+	require.NoError(t, err)
+	metricsReq.Header.Set("Authorization", "Bearer query-token")
+	metricsResp, err := http.DefaultClient.Do(metricsReq)
+	require.NoError(t, err)
+	metricsBodyBytes, readErr := io.ReadAll(metricsResp.Body)
+	_ = metricsResp.Body.Close()
+	require.NoError(t, readErr)
+	metricsBody := string(metricsBodyBytes)
+
+	assert.Contains(t, metricsBody, `observe_storage_span_metrics_dropped{reason="route_budget"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_span_metrics_routes{project_id="1"} 2`)
+
+	// Tick self-ingest and verify observe.storage.span_metrics_routes is queryable under project "observe".
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	routeGaugeRes, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "observe",
+		Name:         storage.SpanMetricsRoutesMetricName,
+		From:         now.Add(-5 * time.Minute),
+		To:           now.Add(5 * time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"last"},
+		Where:        map[string]string{"project_id": "1"},
+	})
+	require.NoError(t, err)
+	require.Len(t, routeGaugeRes.Series, 1)
+	assert.InDelta(t, 2.0, routeGaugeRes.Series[0].Summary["last"], 1e-9)
 }

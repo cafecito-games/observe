@@ -376,6 +376,15 @@ func (s *Server) registerSelfMetrics() {
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.SpanMetricsRoutesMetricName,
+		Kind:              selfmetrics.KindGauge,
+		Help:              "Distinct span.route values currently tracked per project by the span metrics route budget.",
+		AllowedAttributes: []string{"project_id"},
+	}, func() []selfmetrics.Sample {
+		return s.store.SpanMetricsRoutesSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
 		Name:              "observe.storage.disk_bytes",
 		Kind:              selfmetrics.KindGauge,
 		Unit:              "byte",

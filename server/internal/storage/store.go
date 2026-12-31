@@ -255,6 +255,7 @@ type Store struct {
 	retentionPruned    *selfmetrics.LabeledCounter
 	spanMetricsDerived *selfmetrics.LabeledCounter
 	spanMetricsDropped *selfmetrics.LabeledCounter
+	spanRoutes         *spanRouteTracker
 
 	spanMetricDedupeCapacity int
 
@@ -395,6 +396,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		retentionPruned:     selfmetrics.NewLabeledCounter(),
 		spanMetricsDerived:  selfmetrics.NewLabeledCounter(),
 		spanMetricsDropped:  selfmetrics.NewLabeledCounter(),
+		spanRoutes:          newSpanRouteTracker(max(cfg.MaxSeriesPerProject, config.DefaultSpanMetricsMaxRoutes)),
 		projectUsage:        newProjectUsageTracker(),
 		usageWarmup:         newProjectUsageWarmupState(),
 	}

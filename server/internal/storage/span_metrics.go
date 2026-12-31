@@ -6,8 +6,10 @@ package storage
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"maps"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -27,6 +29,10 @@ const (
 	// SpanMetricsDroppedMetricName is the self-telemetry counter for derived
 	// span metric samples skipped or normalized by reason.
 	SpanMetricsDroppedMetricName = "observe.storage.span_metrics_dropped"
+
+	// SpanMetricsRoutesMetricName is the self-telemetry gauge for distinct
+	// span.route values currently tracked per project by the writer route budget.
+	SpanMetricsRoutesMetricName = "observe.storage.span_metrics_routes"
 
 	// SpanMetricDropReasonNoDuration records a transaction with DurationMs == 0
 	// whose span.duration observation was skipped while span.calls still folded.
@@ -48,6 +54,11 @@ const (
 	// SpanMetricDropReasonDuplicate records a transaction skipped from
 	// derivation because its event_id was already seen in the replay window.
 	SpanMetricDropReasonDuplicate = "duplicate"
+
+	// SpanMetricDropReasonRouteBudget records a transaction whose extracted
+	// span.route was collapsed into config.SpanRouteOverflowValue because the
+	// per-(project, span.op) route budget was already full.
+	SpanMetricDropReasonRouteBudget = "route_budget"
 )
 
 // SpanDerivedMetricNames is the closed vocabulary of metric attribute values
@@ -65,6 +76,7 @@ var SpanMetricDropReasons = []string{
 	SpanMetricDropReasonInvalidOp,
 	SpanMetricDropReasonSeriesBudget,
 	SpanMetricDropReasonDuplicate,
+	SpanMetricDropReasonRouteBudget,
 }
 
 // spanMetricDerivation holds the pure result of deriving span metrics from a
@@ -92,13 +104,111 @@ func normalizeSpanOp(raw string) (string, bool) {
 	return trimmed, false
 }
 
+// spanRouteBucketKey scopes distinct span.route tracking per (project, span.op).
+type spanRouteBucketKey struct {
+	projectID string
+	op        string
+}
+
+// spanRouteTracker enforces per-(project, span.op) span_metrics.max_routes
+// budgets and collapses overflow routes into config.SpanRouteOverflowValue.
+//
+// Mutation happens exclusively on Store.writerLoop (single-threaded, lock-free
+// on already-known and overflow routes). A leaf RWMutex protects only
+// snapshotCounts so self-telemetry scrapers can read per-project tracked route
+// counts concurrently without synchronizing with the writer hot path.
+//
+// Tracker state is intentionally in-memory only and restarts from zero on
+// server restart; previously minted metric_series rows remain matched by
+// canonical series hash while new routes count against a fresh budget.
+type spanRouteTracker struct {
+	maxPerProject int
+	byBucket      map[spanRouteBucketKey]map[string]struct{}
+	projectCounts map[string]int
+
+	mu             sync.RWMutex
+	snapshotCounts map[string]int
+}
+
+func newSpanRouteTracker(maxPerProject int) *spanRouteTracker {
+	return &spanRouteTracker{
+		maxPerProject:  maxPerProject,
+		byBucket:       make(map[spanRouteBucketKey]map[string]struct{}),
+		projectCounts:  make(map[string]int),
+		snapshotCounts: make(map[string]int),
+	}
+}
+
+func sanitizeStoredSpanRoute(route string) string {
+	if route == "" || len(route) > config.SpanRouteMaxLength || strings.ContainsFunc(route, unicode.IsControl) {
+		return ""
+	}
+	if strings.TrimSpace(route) == "" {
+		return ""
+	}
+	return route
+}
+
+// resolve returns the effective span.route attribute value (empty when omitted)
+// and whether the route was collapsed to config.SpanRouteOverflowValue due to
+// reaching maxRoutes or the per-project tracker ceiling.
+func (t *spanRouteTracker) resolve(projectID, operation, rawRoute string, maxRoutes int) (resolvedRoute string, collapsed bool) {
+	if maxRoutes <= 0 {
+		return "", false
+	}
+	route := sanitizeStoredSpanRoute(rawRoute)
+	if route == "" {
+		return "", false
+	}
+	if route == config.SpanRouteOverflowValue {
+		return config.SpanRouteOverflowValue, false
+	}
+	if t == nil {
+		return route, false
+	}
+
+	key := spanRouteBucketKey{projectID: projectID, op: operation}
+	routes := t.byBucket[key]
+	if _, exists := routes[route]; exists {
+		return route, false
+	}
+	if len(routes) >= maxRoutes || (t.maxPerProject > 0 && t.projectCounts[projectID] >= t.maxPerProject) {
+		return config.SpanRouteOverflowValue, true
+	}
+
+	if routes == nil {
+		routes = make(map[string]struct{}, min(maxRoutes, 16))
+		t.byBucket[key] = routes
+	}
+	routes[route] = struct{}{}
+	t.projectCounts[projectID]++
+
+	t.mu.Lock()
+	t.snapshotCounts[projectID] = t.projectCounts[projectID]
+	t.mu.Unlock()
+	return route, false
+}
+
+func (t *spanRouteTracker) snapshotProjectCounts() map[string]int {
+	if t == nil {
+		return nil
+	}
+	t.mu.RLock()
+	copied := maps.Clone(t.snapshotCounts)
+	t.mu.RUnlock()
+	return copied
+}
+
 // deriveSpanMetrics synthesizes span.calls and (when duration is finite and
 // positive) span.duration MetricSamples from a decoded root TransactionRecord.
-// It is pure and holds no store state.
+// When routeTracker is non-nil, it enforces spanConfig.EffectiveMaxRoutes()
+// per (project, span.op) once per transaction so both samples carry identical
+// span.route attributes.
 func deriveSpanMetrics(
 	record model.TransactionRecord,
 	spanConfig config.SpanMetricsConfig,
 	fallbackTime time.Time,
+	routeTracker *spanRouteTracker,
 ) spanMetricDerivation {
 	if !spanConfig.IsEnabled() {
 		return spanMetricDerivation{}
@@ -115,6 +225,16 @@ func deriveSpanMetrics(
 		dropReasons = append(dropReasons, SpanMetricDropReasonInvalidOp)
 	}
 
+	resolvedRoute, routeCollapsed := routeTracker.resolve(
+		record.ProjectID,
+		operation,
+		record.Route,
+		spanConfig.EffectiveMaxRoutes(),
+	)
+	if routeCollapsed {
+		dropReasons = append(dropReasons, SpanMetricDropReasonRouteBudget)
+	}
+
 	outcome := config.SpanOutcomeOK
 	if isErrorTransactionStatus(record.Status) {
 		outcome = config.SpanOutcomeError
@@ -123,6 +243,14 @@ func deriveSpanMetrics(
 	serverID := ""
 	if spanConfig.IncludeServerID {
 		serverID = record.ServerID
+	}
+
+	callsAttrs := map[string]any{
+		config.SpanOpAttributeKey:      operation,
+		config.SpanOutcomeAttributeKey: outcome,
+	}
+	if resolvedRoute != "" {
+		callsAttrs[config.SpanRouteAttributeKey] = resolvedRoute
 	}
 
 	samples := make([]model.MetricSample, 0, 2)
@@ -136,10 +264,7 @@ func deriveSpanMetrics(
 		ServerID:    serverID,
 		Environment: record.Environment,
 		Release:     record.Release,
-		Attributes: map[string]any{
-			config.SpanOpAttributeKey:      operation,
-			config.SpanOutcomeAttributeKey: outcome,
-		},
+		Attributes:  callsAttrs,
 	})
 
 	switch {
@@ -148,6 +273,12 @@ func deriveSpanMetrics(
 	case record.DurationMs == 0:
 		dropReasons = append(dropReasons, SpanMetricDropReasonNoDuration)
 	default:
+		durationAttrs := map[string]any{
+			config.SpanOpAttributeKey: operation,
+		}
+		if resolvedRoute != "" {
+			durationAttrs[config.SpanRouteAttributeKey] = resolvedRoute
+		}
 		samples = append(samples, model.MetricSample{
 			Timestamp:   timestamp,
 			ProjectID:   record.ProjectID,
@@ -159,9 +290,7 @@ func deriveSpanMetrics(
 			ServerID:    serverID,
 			Environment: record.Environment,
 			Release:     record.Release,
-			Attributes: map[string]any{
-				config.SpanOpAttributeKey: operation,
-			},
+			Attributes:  durationAttrs,
 		})
 	}
 

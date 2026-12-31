@@ -217,6 +217,47 @@ func (s *Store) SpanMetricsDroppedSamples() []selfmetrics.Sample {
 	return s.spanMetricsDropped.Samples(SpanMetricsDroppedMetricName, "")
 }
 
+// SpanMetricsRoutesSamples returns the current number of distinct span.route
+// entries tracked in memory per project.
+func (s *Store) SpanMetricsRoutesSamples() []selfmetrics.Sample {
+	if s == nil || s.spanRoutes == nil {
+		return nil
+	}
+	counts := s.spanRoutes.snapshotProjectCounts()
+	seen := make(map[string]struct{}, len(s.projects)+len(counts))
+	projectIDs := make([]string, 0, len(s.projects)+len(counts))
+	for _, project := range s.projects {
+		if project.System || project.ID == "" {
+			continue
+		}
+		if _, exists := seen[project.ID]; !exists {
+			seen[project.ID] = struct{}{}
+			projectIDs = append(projectIDs, project.ID)
+		}
+	}
+	for projectID := range counts {
+		if projectID == "" {
+			continue
+		}
+		if _, exists := seen[projectID]; !exists {
+			seen[projectID] = struct{}{}
+			projectIDs = append(projectIDs, projectID)
+		}
+	}
+	slices.Sort(projectIDs)
+
+	samples := make([]selfmetrics.Sample, 0, len(projectIDs))
+	for _, projectID := range projectIDs {
+		samples = append(samples, selfmetrics.Sample{
+			Name:       SpanMetricsRoutesMetricName,
+			Kind:       selfmetrics.KindGauge,
+			Attributes: map[string]string{"project_id": projectID},
+			Value:      float64(counts[projectID]),
+		})
+	}
+	return samples
+}
+
 func (s *Store) recordSpanMetricDerived(metricName string) {
 	if s == nil || s.spanMetricsDerived == nil || metricName == "" {
 		return
