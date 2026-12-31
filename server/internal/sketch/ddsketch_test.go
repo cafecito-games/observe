@@ -255,3 +255,121 @@ func TestDDSketchTwoSamplesQuantiles(t *testing.T) {
 	assert.InDelta(t, 42.2, sk.Quantile(0.95), 0.5)
 	assert.InDelta(t, 42.2, sk.Quantile(0.99), 0.5)
 }
+
+func TestDDSketchHierarchicalEqualsFlatMerge(t *testing.T) {
+	rng := rand.New(rand.NewPCG(590, 1440))
+
+	t.Run("24-way hourly merge", func(t *testing.T) {
+		hours := make([]*DDSketch, 24)
+		for hour := range 24 {
+			sk := New()
+			for range 200 {
+				// Wide dynamic range across hours to exercise bin collapsing as well.
+				base := math.Pow(10, -2.0+float64(hour)*0.35)
+				sk.Add(base * (1.0 + rng.Float64()*50.0))
+			}
+			hours[hour] = sk
+		}
+
+		flat := New()
+		for _, sk := range hours {
+			flat.Merge(sk)
+		}
+
+		// Hierarchical 4 x 6h -> 1d merge.
+		hierarchical := New()
+		for quarter := range 4 {
+			qSketch := New()
+			for offset := range 6 {
+				qSketch.Merge(hours[quarter*6+offset])
+			}
+			hierarchical.Merge(qSketch)
+		}
+
+		flatBytes, err := flat.MarshalBinary()
+		require.NoError(t, err)
+		hierarchicalBytes, err := hierarchical.MarshalBinary()
+		require.NoError(t, err)
+		assert.Equal(t, flatBytes, hierarchicalBytes)
+	})
+
+	t.Run("1440-way 1m to 1h to 1d vs flat 1m to 1d", func(t *testing.T) {
+		const (
+			hoursPerDay   = 24
+			minutesPerHr  = 60
+			minutesPerDay = hoursPerDay * minutesPerHr
+		)
+		minutes := make([]*DDSketch, minutesPerDay)
+		for minute := range minutesPerDay {
+			sk := New()
+			for range 20 {
+				var value float64
+				roll := rng.Float64()
+				switch {
+				case roll < 0.02:
+					// Small low-tail values that force bin collapsing when combined with high spikes.
+					value = 1e-4 * (1.0 + rng.Float64()*9.0)
+				case roll < 0.95:
+					value = 1.0 + rng.Float64()*40.0
+				default:
+					value = 100.0 + rng.Float64()*5000.0
+				}
+				sk.Add(value)
+			}
+			minutes[minute] = sk
+		}
+
+		flat1d := New()
+		for _, sk := range minutes {
+			flat1d.Merge(sk)
+		}
+
+		hierarchical1d := New()
+		for hour := range hoursPerDay {
+			hourSketch := New()
+			for minute := range minutesPerHr {
+				hourSketch.Merge(minutes[hour*minutesPerHr+minute])
+			}
+			hierarchical1d.Merge(hourSketch)
+		}
+
+		assert.Equal(t, flat1d.Count(), hierarchical1d.Count())
+		for _, q := range []float64{0.0, 0.5, 0.95, 0.99, 1.0} {
+			assert.Equal(t, math.Float64bits(flat1d.Quantile(q)), math.Float64bits(hierarchical1d.Quantile(q)))
+		}
+
+		flatBytes, err := flat1d.MarshalBinary()
+		require.NoError(t, err)
+		hierarchicalBytes, err := hierarchical1d.MarshalBinary()
+		require.NoError(t, err)
+		assert.Equal(t, flatBytes, hierarchicalBytes)
+	})
+}
+
+func TestDDSketchMaxBinsEncodedSizeCeiling(t *testing.T) {
+	sk := New()
+	// Populate MaxBins distinct positive bins directly via exponentially spaced
+	// values, each with a large count, to pin the worst-case encoded size ceiling.
+	for i := range MaxBins + 64 {
+		val := math.Pow(gamma, float64(i))
+		sk.Add(val)
+	}
+	require.Equal(t, MaxBins, len(sk.posBins)+len(sk.negBins))
+
+	// Inflate every populated bin count to a large multi-year sample count so
+	// varint lengths reflect maximal realistic counts.
+	var total int64
+	for key := range sk.posBins {
+		sk.posBins[key] = 10_000_000_000
+		total += 10_000_000_000
+	}
+	sk.count = total
+
+	encoded, err := sk.MarshalBinary()
+	require.NoError(t, err)
+	assert.Less(t, len(encoded), 5000, "MaxBins sketch encoded size must stay under 5000 bytes (got %d)", len(encoded))
+
+	decoded := New()
+	require.NoError(t, decoded.UnmarshalBinary(encoded))
+	assert.Equal(t, sk.Count(), decoded.Count())
+}

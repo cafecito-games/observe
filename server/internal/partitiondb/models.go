@@ -66,3 +66,14 @@ type MetricBuckets10 struct {
 	Last     float64
 	Sketch   []byte
 }
+
+type MetricBuckets1m struct {
+	SeriesID int64
+	BucketTs int64
+	Count    int64
+	Sum      float64
+	Min      float64
+	Max      float64
+	Last     float64
+	Sketch   []byte
+}

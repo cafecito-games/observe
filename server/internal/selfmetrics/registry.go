@@ -74,6 +74,7 @@ var allowedAttributeKeys = map[string]struct{}{
 	"reason":       {},
 	"rule_type":    {},
 	"status_class": {},
+	"tier":         {},
 }
 
 // IsAllowedAttributeKey reports whether key is in the server-controlled

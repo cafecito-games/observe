@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/selfmetrics"
@@ -271,4 +272,52 @@ func (s *Store) recordSpanMetricDropped(reason string) {
 		return
 	}
 	s.spanMetricsDropped.Inc(map[string]string{"reason": reason})
+}
+
+// RollupBuildDurationSamples returns cumulative per-tier coarse metric rollup
+// build duration histograms in milliseconds.
+func (s *Store) RollupBuildDurationSamples() []selfmetrics.Sample {
+	if s == nil || s.rollupBuildDurationMs == nil {
+		return nil
+	}
+	return s.rollupBuildDurationMs.Samples(RollupBuildDurationMetricName, "millisecond")
+}
+
+// RollupRowsWrittenSamples returns cumulative per-tier coarse metric bucket
+// row write counts.
+func (s *Store) RollupRowsWrittenSamples() []selfmetrics.Sample {
+	if s == nil || s.rollupRowsWritten == nil {
+		return nil
+	}
+	return s.rollupRowsWritten.Samples(RollupRowsWrittenMetricName, "")
+}
+
+// RollupSketchDecodeFailedSamples returns cumulative per-tier counts of 1m
+// sketch blobs that failed UnmarshalBinary during coarse rollup builds.
+func (s *Store) RollupSketchDecodeFailedSamples() []selfmetrics.Sample {
+	if s == nil || s.rollupSketchDecodeFailed == nil {
+		return nil
+	}
+	return s.rollupSketchDecodeFailed.Samples(RollupSketchDecodeFailedMetricName, "")
+}
+
+func (s *Store) recordRollupBuildDuration(tier string, elapsed time.Duration) {
+	if s == nil || s.rollupBuildDurationMs == nil || tier == "" {
+		return
+	}
+	s.rollupBuildDurationMs.Observe(map[string]string{"tier": tier}, float64(elapsed)/float64(time.Millisecond))
+}
+
+func (s *Store) recordRollupRowsWritten(tier string, rows int64) {
+	if s == nil || s.rollupRowsWritten == nil || tier == "" || rows <= 0 {
+		return
+	}
+	s.rollupRowsWritten.Add(map[string]string{"tier": tier}, rows)
+}
+
+func (s *Store) recordRollupSketchDecodeFailed(tier string, count int64) {
+	if s == nil || s.rollupSketchDecodeFailed == nil || tier == "" || count <= 0 {
+		return
+	}
+	s.rollupSketchDecodeFailed.Add(map[string]string{"tier": tier}, count)
 }

@@ -66,10 +66,16 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		}
 
 		status := manifest[day]
-		sealErrs, sealed := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
+		wasSealed := status.sealed
+		sealErrs, sealed, rollupsComplete := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
 		errs = append(errs, sealErrs...)
 		if !sealed {
 			continue
+		}
+		if wasSealed {
+			catchUpErrs, ok := s.catchUpCoarseRollupsForDay(ctx, day, now)
+			errs = append(errs, catchUpErrs...)
+			rollupsComplete = ok
 		}
 
 		dayTime, parseErr := time.Parse(dayLayout, day)
@@ -78,6 +84,9 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 		}
 		if dayTime.Before(cutoff) {
 			if s.cfg.Archive.RequireBeforeDelete && !status.partitionUploaded {
+				continue
+			}
+			if !rollupsComplete {
 				continue
 			}
 			if pruneErr := s.pruneDay(day); pruneErr != nil {
@@ -209,7 +218,7 @@ func (s *Store) pruneForDiskPressureLocked(
 
 			status := manifest[day]
 			if archiver != nil && (!status.partitionUploaded || !status.attachmentsUploaded) {
-				sealErrs, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
+				sealErrs, _, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
 				errs = append(errs, sealErrs...)
 			}
 
@@ -396,12 +405,18 @@ func (s *Store) sealAndArchiveDay(
 	now time.Time,
 	status *manifestStatus,
 	archiver archive.Archiver,
-) ([]error, bool) {
+) ([]error, bool, bool) {
 	var errs []error
+	rollupsComplete := true
 	if !status.sealed {
-		if sealErr := s.sealPartition(ctx, day, now); sealErr != nil {
+		rollupErrs, sealErr := s.sealPartitionWithRollups(ctx, day, now)
+		if len(rollupErrs) > 0 {
+			rollupsComplete = false
+			errs = append(errs, rollupErrs...)
+		}
+		if sealErr != nil {
 			errs = append(errs, fmt.Errorf("seal partition %q: %w", day, sealErr))
-			return errs, false
+			return errs, false, false
 		}
 		status.sealed = true
 	}
@@ -440,10 +455,23 @@ func (s *Store) sealAndArchiveDay(
 		}
 	}
 
-	return errs, true
+	return errs, true, rollupsComplete
 }
 
 func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) error {
+	rollupErrs, sealErr := s.sealPartitionWithRollups(ctx, day, now)
+	if sealErr == nil && len(rollupErrs) == 0 {
+		return nil
+	}
+	all := make([]error, 0, 1+len(rollupErrs))
+	if sealErr != nil {
+		all = append(all, sealErr)
+	}
+	all = append(all, rollupErrs...)
+	return errors.Join(all...)
+}
+
+func (s *Store) sealPartitionWithRollups(ctx context.Context, day string, now time.Time) ([]error, error) {
 	start := time.Now()
 	defer func() {
 		if s.sealDurationMs != nil {
@@ -453,10 +481,10 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 
 	// Close any cached read/write handles so WAL checkpoint and journal_mode switch succeed cleanly.
 	if err := s.closeReadPartition(day); err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.closeWritePartition(day); err != nil {
-		return err
+		return nil, err
 	}
 
 	dbPath := s.partitionPath(day)
@@ -464,44 +492,49 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 	// file-backed temporary storage: see openCompactionDB.
 	db, err := openCompactionDB(dbPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = db.Close() }()
 
 	if err := rollup10sTo1m(ctx, db); err != nil {
-		return fmt.Errorf("rollup 10s->1m: %w", err)
+		return nil, fmt.Errorf("rollup 10s->1m: %w", err)
 	}
 
 	if err := s.snapshotSeriesIntoPartition(ctx, db); err != nil {
-		return fmt.Errorf("snapshot metric_series: %w", err)
+		return nil, fmt.Errorf("snapshot metric_series: %w", err)
 	}
 
+	// Build configured coarse rollup tiers directly from metric_buckets_1m
+	// while the daily partition is still open and warm in page cache. Coarse
+	// rollup errors are collected and reported, but never abort the daily seal.
+	rollupErrs := s.buildCoarseRollupsForDay(ctx, db, day, now)
+
 	if err := optimizeLogSearchIndex(ctx, db); err != nil {
-		return fmt.Errorf("optimize log search index: %w", err)
+		return rollupErrs, fmt.Errorf("optimize log search index: %w", err)
 	}
 
 	if err := ensureEventTraceIndex(ctx, db); err != nil {
-		return fmt.Errorf("ensure event trace index for %q: %w", day, err)
+		return rollupErrs, fmt.Errorf("ensure event trace index for %q: %w", day, err)
 	}
 
 	if err := ensureTransactionTimeIndex(ctx, db); err != nil {
-		return fmt.Errorf("ensure transaction time index for %q: %w", day, err)
+		return rollupErrs, fmt.Errorf("ensure transaction time index for %q: %w", day, err)
 	}
 
 	if _, err := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
-		return fmt.Errorf("wal_checkpoint: %w", err)
+		return rollupErrs, fmt.Errorf("wal_checkpoint: %w", err)
 	}
 
 	s.compactSealedPartition(ctx, db)
 
 	if _, err := db.ExecContext(ctx, `PRAGMA optimize;`); err != nil {
-		return fmt.Errorf("pragma optimize: %w", err)
+		return rollupErrs, fmt.Errorf("pragma optimize: %w", err)
 	}
 	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`); err != nil {
-		return fmt.Errorf("switch journal_mode to DELETE: %w", err)
+		return rollupErrs, fmt.Errorf("switch journal_mode to DELETE: %w", err)
 	}
 	if err := db.Close(); err != nil {
-		return err
+		return rollupErrs, err
 	}
 
 	_ = os.Remove(dbPath + "-wal")
@@ -514,12 +547,12 @@ func (s *Store) sealPartition(ctx context.Context, day string, now time.Time) er
 	})
 	s.metaWriteMu.Unlock()
 	if err != nil {
-		return err
+		return rollupErrs, err
 	}
 	if reconcileErr := s.reconcilePartitionDayWithBarrier(ctx, day); reconcileErr != nil {
-		return fmt.Errorf("reconcile project usage after sealing %q: %w", day, reconcileErr)
+		return rollupErrs, fmt.Errorf("reconcile project usage after sealing %q: %w", day, reconcileErr)
 	}
-	return nil
+	return rollupErrs, nil
 }
 
 // compactSealedPartition repacks a sealed partition, reclaiming the space that

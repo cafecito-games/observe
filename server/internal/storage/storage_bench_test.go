@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/partitiondb"
+	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
 // cloneEnvelopeWithIterIDs returns a shallow copy of env with unique event and
@@ -1750,4 +1754,163 @@ func BenchmarkStorageLargePayloads(b *testing.B) {
 		reportDiskAmplification(b, diskBytes, jsonRawBytes+attachmentRawBytes)
 		memTracker.finishAndReport(b)
 	})
+}
+
+// BenchmarkSealPartitionCoarseRollups measures sealing a synthetic day with
+// 10,000 metric series with coarse rollups disabled versus enabled (1h + 1d),
+// reporting seal duration alongside a baseline scan of metric_buckets_1m.
+func BenchmarkSealPartitionCoarseRollups(b *testing.B) {
+	ctx := context.Background()
+	const (
+		seriesCount    = 10000
+		hoursPopulated = 24
+	)
+
+	dayStart := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
+	day := dayStart.Format(dayLayout)
+	nextDay := dayStart.AddDate(0, 0, 1).Add(time.Hour)
+
+	// Precompute a representative DDSketch blob once for synthetic 1m buckets.
+	templateSketch := sketch.New()
+	for sample := 1; sample <= 20; sample++ {
+		templateSketch.Add(float64(sample) * 2.5)
+	}
+	templateBlob, err := templateSketch.MarshalBinary()
+	if err != nil {
+		b.Fatalf("marshal template sketch: %v", err)
+	}
+
+	seedSyntheticDay := func(b *testing.B, rollupsEnabled bool) *Store {
+		b.Helper()
+		enabled := rollupsEnabled
+		store, openErr := Open(config.StorageConfig{
+			DataDir:             b.TempDir(),
+			RetentionDays:       30,
+			MaxSeriesPerProject: seriesCount + 1000,
+			FlushInterval:       time.Hour,
+			MetricRollups: config.MetricRollupsConfig{
+				Enabled: &enabled,
+			},
+		}, testProjects())
+		if openErr != nil {
+			b.Fatalf("open bench store: %v", openErr)
+		}
+
+		// Seed metric_series in meta.db and 1m buckets in the day partition directly
+		// so benchmark setup stays fast while exercising the full 10,000-series seal.
+		metaTx, txErr := store.metaWriteDB.BeginTx(ctx, nil)
+		if txErr != nil {
+			b.Fatalf("begin meta tx: %v", txErr)
+		}
+		metaStmt, prepErr := metaTx.PrepareContext(ctx, `INSERT INTO metric_series (
+			series_id, project_id, name, metric_type, unit, service, server_id,
+			environment, release, attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+		) VALUES (?, '1', ?, 'distribution', 'millisecond', 'api', 'node-01', 'prod', 'v1', ?, ?, ?, ?)`)
+		if prepErr != nil {
+			b.Fatalf("prepare meta series insert: %v", prepErr)
+		}
+		for id := int64(1); id <= seriesCount; id++ {
+			name := fmt.Sprintf("bench.series.%05d", id)
+			attrs := fmt.Sprintf("id=%d", id)
+			if _, execErr := metaStmt.ExecContext(ctx, id, name, attrs, []byte(attrs), dayStart.Unix(), nextDay.Unix()); execErr != nil {
+				b.Fatalf("insert meta series %d: %v", id, execErr)
+			}
+		}
+		_ = metaStmt.Close()
+		if commitErr := metaTx.Commit(); commitErr != nil {
+			b.Fatalf("commit meta series: %v", commitErr)
+		}
+
+		partDB, partErr := openWriterDB(store.partitionPath(day))
+		if partErr != nil {
+			b.Fatalf("open synthetic day partition: %v", partErr)
+		}
+		if err := installPartitionSchema(partDB); err != nil {
+			b.Fatalf("install partition schema: %v", err)
+		}
+		partTx, txErr := partDB.BeginTx(ctx, nil)
+		if txErr != nil {
+			b.Fatalf("begin partition tx: %v", txErr)
+		}
+		bucketStmt, prepErr := partTx.PrepareContext(ctx, partitiondb.WriteMinuteBucket)
+		if prepErr != nil {
+			b.Fatalf("prepare 1m bucket insert: %v", prepErr)
+		}
+		for hour := range hoursPopulated {
+			bucketTS := dayStart.Add(time.Duration(hour) * time.Hour).Unix()
+			for id := int64(1); id <= seriesCount; id++ {
+				if _, execErr := bucketStmt.ExecContext(ctx, id, bucketTS, 20, 525.0, 2.5, 50.0, 25.0, templateBlob); execErr != nil {
+					b.Fatalf("insert 1m bucket: %v", execErr)
+				}
+			}
+		}
+		_ = bucketStmt.Close()
+		if commitErr := partTx.Commit(); commitErr != nil {
+			b.Fatalf("commit 1m buckets: %v", commitErr)
+		}
+		if closeErr := partDB.Close(); closeErr != nil {
+			b.Fatalf("close synthetic day partition: %v", closeErr)
+		}
+		return store
+	}
+
+	// Measure one baseline scan of metric_buckets_1m for comparison.
+	baselineStore := seedSyntheticDay(b, false)
+	scanStart := time.Now()
+	if scanErr := baselineStore.withReadPartition(day, func(db *sql.DB) error {
+		rows, queryErr := db.QueryContext(ctx, partitiondb.ReadMinuteBucketsForDay)
+		if queryErr != nil {
+			return queryErr
+		}
+		defer func() { _ = rows.Close() }()
+		var (
+			seriesID, bucketTS, count int64
+			sumV, minV, maxV, lastV   float64
+			blob                      []byte
+		)
+		for rows.Next() {
+			if err := rows.Scan(&seriesID, &bucketTS, &count, &sumV, &minV, &maxV, &lastV, &blob); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	}); scanErr != nil {
+		b.Fatalf("baseline 1m scan: %v", scanErr)
+	}
+	scan1mMs := float64(time.Since(scanStart)) / float64(time.Millisecond)
+	_ = baselineStore.Close()
+
+	for _, tc := range []struct {
+		name           string
+		rollupsEnabled bool
+	}{
+		{name: "RollupsDisabled", rollupsEnabled: false},
+		{name: "RollupsEnabled", rollupsEnabled: true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			var totalSeal time.Duration
+			for range b.N {
+				b.StopTimer()
+				store := seedSyntheticDay(b, tc.rollupsEnabled)
+				b.StartTimer()
+
+				start := time.Now()
+				if err := store.sealPartition(ctx, day, nextDay); err != nil {
+					b.Fatalf("sealPartition: %v", err)
+				}
+				totalSeal += time.Since(start)
+
+				b.StopTimer()
+				_ = store.Close()
+				b.StartTimer()
+			}
+			b.StopTimer()
+			if b.N > 0 {
+				b.ReportMetric(float64(totalSeal)/float64(time.Millisecond)/float64(b.N), "seal_ms/op")
+			}
+			b.ReportMetric(scan1mMs, "scan_1m_ms")
+		})
+	}
 }
