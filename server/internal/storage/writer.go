@@ -615,10 +615,9 @@ func (s *Store) foldEnvelope(
 		}
 		spanConfig := s.spanMetricsConfigForProject(derivedProjectID)
 		if !spanConfig.IsEnabled() {
-			droppedMetricBytes += maxDerivedSpanMetricBytesPerTransaction
 			continue
 		}
-		if recentTransactionEventIDs != nil && recentTransactionEventIDs.add(txRecord.EventID) {
+		if recentTransactionEventIDs != nil && recentTransactionEventIDs.add(derivedProjectID, txRecord.EventID) {
 			s.recordSpanMetricDropped(SpanMetricDropReasonDuplicate)
 			droppedMetricBytes += maxDerivedSpanMetricBytesPerTransaction
 			continue

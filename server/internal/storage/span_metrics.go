@@ -4,6 +4,8 @@
 package storage
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"math"
 	"strings"
 	"time"
@@ -170,12 +172,15 @@ func deriveSpanMetrics(
 }
 
 // recentEventIDSet is a bounded, oldest-first (FIFO) deduplication set owned
-// exclusively by the single-threaded Store.writerLoop goroutine.
+// exclusively by the single-threaded Store.writerLoop goroutine. Entries are
+// stored as fixed-size SHA-256 digests of length-prefixed (projectID, eventID)
+// pairs so untrusted, arbitrarily large event_id strings are never retained in
+// writer memory and identical event_ids across different projects never collide.
 type recentEventIDSet struct {
 	capacity int
-	ring     []string
+	ring     [][32]byte
 	head     int
-	present  map[string]struct{}
+	present  map[[32]byte]struct{}
 }
 
 func newRecentEventIDSet(capacity int) *recentEventIDSet {
@@ -184,30 +189,45 @@ func newRecentEventIDSet(capacity int) *recentEventIDSet {
 	}
 	return &recentEventIDSet{
 		capacity: capacity,
-		ring:     make([]string, 0, min(capacity, 256)),
-		present:  make(map[string]struct{}, min(capacity, 256)),
+		ring:     make([][32]byte, 0, min(capacity, 256)),
+		present:  make(map[[32]byte]struct{}, min(capacity, 256)),
 	}
 }
 
-// add records eventID and reports whether it was already present in the window.
-// Empty event IDs are never deduplicated and always return false.
-func (r *recentEventIDSet) add(eventID string) bool {
+func hashTransactionEventKey(projectID, eventID string) [32]byte {
+	hasher := sha256.New()
+	var lengthPrefix [8]byte
+	binary.BigEndian.PutUint64(lengthPrefix[:], uint64(len(projectID)))
+	_, _ = hasher.Write(lengthPrefix[:])
+	_, _ = hasher.Write([]byte(projectID))
+	binary.BigEndian.PutUint64(lengthPrefix[:], uint64(len(eventID)))
+	_, _ = hasher.Write(lengthPrefix[:])
+	_, _ = hasher.Write([]byte(eventID))
+	var digest [32]byte
+	copy(digest[:], hasher.Sum(nil))
+	return digest
+}
+
+// add records (projectID, eventID) and reports whether it was already present
+// in the window. Empty event IDs are never deduplicated and always return false.
+func (r *recentEventIDSet) add(projectID, eventID string) bool {
 	if r == nil || r.capacity <= 0 || eventID == "" {
 		return false
 	}
-	if _, exists := r.present[eventID]; exists {
+	digest := hashTransactionEventKey(projectID, eventID)
+	if _, exists := r.present[digest]; exists {
 		return true
 	}
 	if len(r.ring) < r.capacity {
-		r.ring = append(r.ring, eventID)
-		r.present[eventID] = struct{}{}
+		r.ring = append(r.ring, digest)
+		r.present[digest] = struct{}{}
 		return false
 	}
 	evicted := r.ring[r.head]
 	delete(r.present, evicted)
-	r.ring[r.head] = eventID
+	r.ring[r.head] = digest
 	r.head = (r.head + 1) % r.capacity
-	r.present[eventID] = struct{}{}
+	r.present[digest] = struct{}{}
 	return false
 }
 

@@ -397,29 +397,53 @@ func TestDeriveSpanMetrics_OutcomeMatchesIsErrorTransactionStatus(t *testing.T) 
 	}
 }
 
-func TestRecentEventIDSet_FIFOEvictionAndEmptyPassThrough(t *testing.T) {
+func TestRecentEventIDSet_FIFOEvictionFixedDigestAndProjectIsolation(t *testing.T) {
 	t.Parallel()
 
 	dedupe := newRecentEventIDSet(3)
-	assert.False(t, dedupe.add(""), "empty event_id must never be deduplicated")
-	assert.False(t, dedupe.add(""), "repeated empty event_id must never be deduplicated")
+	assert.False(t, dedupe.add("1", ""), "empty event_id must never be deduplicated")
+	assert.False(t, dedupe.add("1", ""), "repeated empty event_id must never be deduplicated")
 
-	assert.False(t, dedupe.add("a"))
-	assert.False(t, dedupe.add("b"))
-	assert.False(t, dedupe.add("c"))
-	assert.True(t, dedupe.add("a"))
-	assert.True(t, dedupe.add("b"))
-	assert.True(t, dedupe.add("c"))
+	assert.False(t, dedupe.add("1", "a"))
+	assert.False(t, dedupe.add("1", "b"))
+	assert.False(t, dedupe.add("1", "c"))
+	assert.True(t, dedupe.add("1", "a"))
+	assert.True(t, dedupe.add("1", "b"))
+	assert.True(t, dedupe.add("1", "c"))
 
 	// Adding "d" evicts oldest ("a"), keeping "b", "c", "d".
-	assert.False(t, dedupe.add("d"))
-	assert.True(t, dedupe.add("b"))
-	assert.True(t, dedupe.add("c"))
-	assert.True(t, dedupe.add("d"))
+	assert.False(t, dedupe.add("1", "d"))
+	assert.True(t, dedupe.add("1", "b"))
+	assert.True(t, dedupe.add("1", "c"))
+	assert.True(t, dedupe.add("1", "d"))
 
 	// "a" is no longer in the window and is accepted again, evicting "b".
-	assert.False(t, dedupe.add("a"))
-	assert.False(t, dedupe.add("b"))
+	assert.False(t, dedupe.add("1", "a"))
+	assert.False(t, dedupe.add("1", "b"))
+
+	// Cross-project and length-prefix boundary isolation: identical event_id
+	// across different projects and shifted boundaries ("1"+"23" vs "12"+"3")
+	// must never collide.
+	iso := newRecentEventIDSet(8)
+	assert.False(t, iso.add("1", "shared-event"))
+	assert.False(t, iso.add("2", "shared-event"))
+	assert.True(t, iso.add("1", "shared-event"))
+	assert.True(t, iso.add("2", "shared-event"))
+	assert.False(t, iso.add("1", "23"))
+	assert.False(t, iso.add("12", "3"))
+
+	// Large untrusted event_id (64 KiB) is stored strictly as a fixed-size
+	// 32-byte SHA-256 digest rather than retaining the raw 64 KiB string.
+	largeID := strings.Repeat("z", 64<<10)
+	largeSet := newRecentEventIDSet(4)
+	assert.False(t, largeSet.add("1", largeID))
+	assert.True(t, largeSet.add("1", largeID))
+	require.Len(t, largeSet.ring, 1)
+	require.Len(t, largeSet.present, 1)
+	expectedDigest := hashTransactionEventKey("1", largeID)
+	assert.Equal(t, expectedDigest, largeSet.ring[0])
+	_, ok := largeSet.present[expectedDigest]
+	assert.True(t, ok)
 }
 
 func sampleCountMap(samples []selfmetrics.Sample, attrKey string) map[string]int64 {
@@ -954,6 +978,53 @@ func TestStore_SpanMetrics_NegativeCasesAndFailureIsolation(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, proj1Names, 2)
 	})
+
+	t.Run("cross-project identical event_id does not collide in replay dedupe", func(t *testing.T) {
+		t.Parallel()
+		store, err := Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{
+			{ID: "1", Slug: "proj-a", PublicKeys: []string{"k1"}},
+			{ID: "2", Slug: "proj-b", PublicKeys: []string{"k2"}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		for _, projectID := range []string{"1", "2"} {
+			require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+				ProjectID: projectID,
+				SentAt:    now,
+				Transactions: []model.TransactionRecord{{
+					EventID:    "same-event-id",
+					TraceID:    "trace-" + projectID,
+					SpanID:     "span-" + projectID,
+					Timestamp:  now,
+					Name:       "GET /shared",
+					Op:         "http.server",
+					Status:     "ok",
+					DurationMs: 25,
+					RawPayload: []byte(`{"type":"transaction"}`),
+				}},
+			}))
+		}
+		require.NoError(t, store.Flush(ctx))
+
+		for _, projectID := range []string{"1", "2"} {
+			res, queryErr := store.QueryMetrics(ctx, model.MetricQuery{
+				Project:      projectID,
+				Name:         config.SpanCallsMetricName,
+				From:         now.Add(-time.Minute),
+				To:           now.Add(time.Minute),
+				Step:         time.Minute,
+				Aggregations: []string{"sum"},
+			})
+			require.NoError(t, queryErr)
+			require.Len(t, res.Series, 1, "project %s must derive its own span.calls", projectID)
+			assert.InDelta(t, 1.0, res.Series[0].Summary["sum"], 1e-9)
+		}
+		assert.Empty(t, store.SpanMetricsDroppedSamples())
+	})
 }
 
 func TestStore_SpanMetrics_RetainedBytesAccountingAndFailedCommitRetry(t *testing.T) {
@@ -1059,7 +1130,13 @@ func TestStore_SpanMetrics_RetainedBytesAccountingAndFailedCommitRetry(t *testin
 	}
 
 	for _, testCase := range cases {
-		reserved := EstimateEnvelopeRetainedBytes(testCase.env)
+		reserved := store.EstimateEnvelopeRetainedBytes(testCase.env)
+		batchOnly := EstimateEnvelopeBatchRetainedBytes(testCase.env)
+		if testCase.env.ProjectID == "2" {
+			assert.Equal(t, batchOnly, reserved, "disabled project must not reserve derived span metric bytes")
+		} else {
+			assert.Equal(t, batchOnly+maxDerivedSpanMetricBytesPerTransaction, reserved, "enabled project must reserve derived span metric bytes")
+		}
 		var released atomic.Int64
 		var completed atomic.Int32
 		require.NoError(t, store.IngestWithCallbacks(ctx, testCase.env, IngestCallbacks{
@@ -1071,7 +1148,7 @@ func TestStore_SpanMetrics_RetainedBytesAccountingAndFailedCommitRetry(t *testin
 			},
 		}))
 		require.NoError(t, store.Flush(ctx))
-		assert.Equal(t, reserved, released.Load(), "case %q: total released storage bytes must exactly equal EstimateEnvelopeRetainedBytes", testCase.name)
+		assert.Equal(t, reserved, released.Load(), "case %q: total released storage bytes must exactly equal Store.EstimateEnvelopeRetainedBytes", testCase.name)
 		assert.Equal(t, int32(1), completed.Load(), "case %q: OnComplete must fire exactly once", testCase.name)
 	}
 

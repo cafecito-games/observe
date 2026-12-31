@@ -29,6 +29,7 @@ type projectIsolationPolicy struct {
 	maxOutstandingEnvelopes int
 	maxRetainedBytes        int64
 	resumeRetainedBytes     int64
+	spanMetrics             config.SpanMetricsConfig
 }
 
 func (p projectIsolationPolicy) hasQueueBudget() bool {
@@ -169,6 +170,7 @@ func newProjectIsolationManager(
 			maxOutstandingEnvelopes: project.QueueBudget.MaxOutstandingEnvelopes,
 			maxRetainedBytes:        project.StorageQuota.MaxRetainedBytes,
 			resumeRetainedBytes:     project.StorageQuota.EffectiveResumeRetainedBytes(),
+			spanMetrics:             project.SpanMetrics,
 		}
 		if !policy.configured() {
 			continue
@@ -407,6 +409,16 @@ func (m *projectIsolationManager) logStorageTransition(policy projectIsolationPo
 	)
 }
 
+func (m *projectIsolationManager) spanMetricsConfig(projectID string) config.SpanMetricsConfig {
+	if m == nil {
+		return config.SpanMetricsConfig{}
+	}
+	if state, ok := m.projects[projectID]; ok {
+		return state.policy.spanMetrics
+	}
+	return config.SpanMetricsConfig{}
+}
+
 func (s *Server) reserveProjectIsolation(
 	w http.ResponseWriter,
 	projectID string,
@@ -417,7 +429,7 @@ func (s *Server) reserveProjectIsolation(
 		return nil, true
 	}
 	queueBytes := max(envelopeBytes, storage.EnvelopeQueueBytes(decoded))
-	storageBytes := storage.EstimateEnvelopeRetainedBytes(decoded)
+	storageBytes := storage.EstimateEnvelopeRetainedBytesForConfig(decoded, s.projectIsolation.spanMetricsConfig(projectID))
 
 	reservation, reason := s.projectIsolation.reserve(projectID, queueBytes, storageBytes)
 	if reason == "" {

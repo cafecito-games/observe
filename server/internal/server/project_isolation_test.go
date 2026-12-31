@@ -23,6 +23,7 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/protocol"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
@@ -1003,4 +1004,106 @@ func TestProjectIsolationRestartPreservesHysteresisInBand(t *testing.T) {
 
 	rec = postProjectEnvelope(t, srv2.ingestHandler(), "1", "key-1", buildTimestampedAttachmentEnvelope("inband-after-restart", now, 1000))
 	assert.Equal(t, http.StatusTooManyRequests, rec.Code, "project must remain shed after restart until retained usage drops below resume_retained_bytes")
+}
+
+func TestProjectIsolationStorageQuotaRespectsDisabledSpanMetrics(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	startUnix := float64(now.Add(-50*time.Millisecond).UnixNano()) / 1e9
+	endUnix := float64(now.UnixNano()) / 1e9
+
+	buildTransactionEnvelope := func(eventID string) []byte {
+		return fmt.Appendf(nil,
+			"{\"event_id\":%q}\n{\"type\":\"transaction\"}\n{\"event_id\":%q,\"type\":\"transaction\",\"transaction\":\"GET /health\",\"start_timestamp\":%.6f,\"timestamp\":%.6f,\"tags\":{\"service\":\"api\"},\"contexts\":{\"trace\":{\"trace_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"span_id\":\"bbbbbbbbbbbbbbbb\",\"op\":\"http.server\",\"status\":\"ok\"}},\"spans\":[]}\n",
+			eventID, eventID, startUnix, endUnix,
+		)
+	}
+
+	probeBody := buildTransactionEnvelope("11111111111111111111111111111111")
+	decodedProbe, err := protocol.DecodeEnvelopeAt(
+		config.ProjectConfig{ID: "1", Slug: "disabled", PublicKeys: []string{"key-1"}},
+		probeBody,
+		"",
+		config.DefaultMaxEnvelopeBytes,
+		config.DefaultMaxAttachmentBytes,
+		protocol.EnvelopeLimits{},
+		now,
+	)
+	require.NoError(t, err)
+
+	disabledEstimate := storage.EstimateEnvelopeRetainedBytesForConfig(decodedProbe, config.SpanMetricsConfig{Enabled: new(false)})
+	enabledEstimate := storage.EstimateEnvelopeRetainedBytesForConfig(decodedProbe, config.SpanMetricsConfig{Enabled: new(true)})
+	require.Less(t, disabledEstimate, enabledEstimate, "enabled span metrics must reserve additional derived bucket bytes")
+
+	// Tight quota sits strictly between transaction-only bytes and transaction+derived bytes.
+	tightQuota := disabledEstimate + 1
+	require.Less(t, tightQuota, enabledEstimate)
+
+	cfg := newTestConfig(t,
+		config.ProjectConfig{
+			ID:          "1",
+			Slug:        "span-disabled",
+			PublicKeys:  []string{"key-1"},
+			SpanMetrics: config.SpanMetricsConfig{Enabled: new(false)},
+			StorageQuota: config.ProjectStorageQuotaConfig{
+				MaxRetainedBytes: tightQuota,
+			},
+		},
+		config.ProjectConfig{
+			ID:          "2",
+			Slug:        "span-enabled-tight",
+			PublicKeys:  []string{"key-2"},
+			SpanMetrics: config.SpanMetricsConfig{Enabled: new(true)},
+			StorageQuota: config.ProjectStorageQuotaConfig{
+				MaxRetainedBytes: tightQuota,
+			},
+		},
+		config.ProjectConfig{
+			ID:          "3",
+			Slug:        "span-enabled-exact",
+			PublicKeys:  []string{"key-3"},
+			SpanMetrics: config.SpanMetricsConfig{Enabled: new(true)},
+			StorageQuota: config.ProjectStorageQuotaConfig{
+				MaxRetainedBytes: enabledEstimate,
+			},
+		},
+	)
+	cfg.Storage.FlushInterval = 10 * time.Second
+	srv, store := startTestServer(t, cfg)
+	handler := srv.ingestHandler()
+
+	// Project 1 (span_metrics.enabled: false) admits the transaction under tightQuota.
+	rec1 := postProjectEnvelope(t, handler, "1", "key-1", buildTransactionEnvelope("11111111111111111111111111111111"))
+	require.Equal(t, http.StatusOK, rec1.Code)
+
+	// Project 2 (span_metrics.enabled: true) rejects with 429 because derived
+	// metric bytes push the reservation above tightQuota.
+	rec2 := postProjectEnvelope(t, handler, "2", "key-2", buildTransactionEnvelope("22222222222222222222222222222222"))
+	assert.Equal(t, http.StatusTooManyRequests, rec2.Code)
+	assert.Contains(t, rec2.Body.String(), "project storage quota exhausted")
+
+	// Project 3 (span_metrics.enabled: true) admits when quota covers transaction + derived bytes.
+	rec3 := postProjectEnvelope(t, handler, "3", "key-3", buildTransactionEnvelope("33333333333333333333333333333333"))
+	require.Equal(t, http.StatusOK, rec3.Code)
+
+	require.NoError(t, srv.Flush(ctx))
+
+	// Pending storage reservations must drain cleanly back to zero for all projects.
+	for _, projectID := range []string{"1", "2", "3"} {
+		snap, ok := srv.projectIsolation.snapshot(projectID)
+		require.True(t, ok)
+		assert.Zero(t, snap.PendingStorageBytes, "project %s pending storage bytes must return to 0 after flush", projectID)
+		assert.Zero(t, snap.QueuedBytes, "project %s queued bytes must return to 0 after flush", projectID)
+	}
+
+	// Project 1 stored the transaction and derived zero metrics; Project 3 derived both.
+	p1Names, err := store.ListMetricNames(ctx, "1")
+	require.NoError(t, err)
+	assert.Empty(t, p1Names)
+
+	p3Names, err := store.ListMetricNames(ctx, "3")
+	require.NoError(t, err)
+	assert.Len(t, p3Names, 2)
 }

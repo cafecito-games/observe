@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/partitiondb"
@@ -340,9 +341,20 @@ const maxDerivedSpanMetricBytesPerTransaction = int64(metricBucketRowFixedBytes)
 
 // EstimateEnvelopeRetainedBytes returns a conservative upper-bound estimate of
 // the retained logical bytes a decoded envelope will occupy across daily SQLite
-// partitions and attachment files. Reservations hold this estimate while an
-// envelope is in flight; once committed, exact committed row bytes replace it.
+// partitions and attachment files, assuming default span-metric derivation
+// (enabled). Callers that know the target project's span_metrics configuration
+// should use EstimateEnvelopeRetainedBytesForConfig or
+// Store.EstimateEnvelopeRetainedBytes.
 func EstimateEnvelopeRetainedBytes(env *model.DecodedEnvelope) int64 {
+	return EstimateEnvelopeRetainedBytesForConfig(env, config.SpanMetricsConfig{})
+}
+
+// EstimateEnvelopeRetainedBytesForConfig returns a conservative upper-bound
+// estimate of the retained logical bytes a decoded envelope will occupy across
+// daily SQLite partitions and attachment files, including derived span metric
+// buckets only when spanMetrics.IsEnabled() is true and env is not internal
+// self-telemetry.
+func EstimateEnvelopeRetainedBytesForConfig(env *model.DecodedEnvelope, spanMetrics config.SpanMetricsConfig) int64 {
 	if env == nil {
 		return 0
 	}
@@ -350,10 +362,21 @@ func EstimateEnvelopeRetainedBytes(env *model.DecodedEnvelope) int64 {
 	for _, sample := range env.Metrics {
 		total += estimateMetricSampleRetainedBytes(sample)
 	}
-	if !env.SelfTelemetry {
+	if !env.SelfTelemetry && spanMetrics.IsEnabled() {
 		total += int64(len(env.Transactions)) * maxDerivedSpanMetricBytesPerTransaction
 	}
 	return total
+}
+
+// EstimateEnvelopeRetainedBytes returns the project-aware conservative
+// upper-bound retained logical bytes for env using the store's resolved
+// per-project span_metrics configuration.
+func (s *Store) EstimateEnvelopeRetainedBytes(env *model.DecodedEnvelope) int64 {
+	if env == nil {
+		return 0
+	}
+	projectID := s.resolveProjectID(env.ProjectID)
+	return EstimateEnvelopeRetainedBytesForConfig(env, s.spanMetricsConfigForProject(projectID))
 }
 
 // EstimateEnvelopeBatchRetainedBytes returns the estimated retained logical
