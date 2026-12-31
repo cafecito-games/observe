@@ -861,3 +861,369 @@ func TestParse_ExampleContainerAndLegacyConfigs(t *testing.T) {
 		assert.Equal(t, 2160*time.Hour, cfg.Storage.EffectiveMaxQueryWindow())
 	})
 }
+
+func TestParse_MetricRollupsLongDailyRetentionUpgrade(t *testing.T) {
+	t.Parallel()
+
+	baseHeader := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["k1"]
+`
+
+	t.Run("retention_days 500 with omitted metric_rollups raises default 1h tier to 500d", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(baseHeader+`
+storage:
+  retention_days: 500
+`), func(string) string { return "" })
+		require.NoError(t, err)
+
+		snapshot := append([]MetricRollupTier(nil), cfg.Storage.MetricRollups.Tiers...)
+		require.NoError(t, cfg.Validate())
+		require.NoError(t, cfg.Validate())
+		assert.Equal(t, snapshot, cfg.Storage.MetricRollups.Tiers)
+
+		assert.Equal(t, 500, cfg.Storage.RetentionDays)
+		assert.Equal(t, 500, cfg.Storage.RetentionDaysForResolution("10s"))
+		assert.Equal(t, 500, cfg.Storage.RetentionDaysForResolution("1m"))
+		assert.Equal(t, 500, cfg.Storage.RetentionDaysForResolution("1h"))
+		assert.Equal(t, 1095, cfg.Storage.RetentionDaysForResolution("1d"))
+		assert.Equal(t, 1096*24*time.Hour, cfg.Storage.EffectiveMaxQueryWindow())
+	})
+
+	t.Run("retention_days 1500 with omitted metric_rollups raises both default tiers to 1500d", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(baseHeader+`
+storage:
+  retention_days: 1500
+`), func(string) string { return "" })
+		require.NoError(t, err)
+
+		snapshot := append([]MetricRollupTier(nil), cfg.Storage.MetricRollups.Tiers...)
+		require.NoError(t, cfg.Validate())
+		require.NoError(t, cfg.Validate())
+		assert.Equal(t, snapshot, cfg.Storage.MetricRollups.Tiers)
+
+		assert.Equal(t, 1500, cfg.Storage.RetentionDays)
+		assert.Equal(t, 1500, cfg.Storage.RetentionDaysForResolution("1h"))
+		assert.Equal(t, 1500, cfg.Storage.RetentionDaysForResolution("1d"))
+		assert.Equal(t, 1501*24*time.Hour, cfg.Storage.EffectiveMaxQueryWindow())
+	})
+
+	t.Run("retention_days 500 with enabled true and omitted tiers raises default 1h tier", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(baseHeader+`
+storage:
+  retention_days: 500
+  metric_rollups:
+    enabled: true
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.Equal(t, 500, cfg.Storage.RetentionDaysForResolution("1h"))
+		assert.Equal(t, 1095, cfg.Storage.RetentionDaysForResolution("1d"))
+	})
+
+	t.Run("direct Go struct with retention_days 500 and zero MetricRollups validates idempotently", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := &Config{
+			Server:   ServerConfig{QueryToken: "secret"},
+			Storage:  StorageConfig{RetentionDays: 500},
+			Projects: []ProjectConfig{{ID: "1", PublicKeys: []string{"k1"}}},
+			Alerts:   AlertsConfig{Notifier: NotifierConfig{Type: "noop"}},
+		}
+
+		require.NoError(t, cfg.Validate())
+		first := cfg.Storage.MetricRollups
+		require.NoError(t, cfg.Validate())
+		assert.Equal(t, first, cfg.Storage.MetricRollups)
+		assert.Equal(t, 500, cfg.Storage.RetentionDaysForResolution("1h"))
+		assert.Equal(t, 1095, cfg.Storage.RetentionDaysForResolution("1d"))
+	})
+
+	t.Run("explicit tiers below retention_days 500 still fail closed", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := Parse([]byte(baseHeader+`
+storage:
+  retention_days: 500
+  metric_rollups:
+    tiers:
+      - resolution: 1h
+        retention_days: 400
+      - resolution: 24h
+        retention_days: 1095
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.metric_rollups.tiers[0].retention_days")
+		assert.Contains(t, err.Error(), "storage.retention_days")
+	})
+}
+
+func TestParse_MetricRollupsYAMLMergeHandling(t *testing.T) {
+	t.Parallel()
+
+	baseHeader := `
+server:
+  query_token: static-secret
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["k1"]
+`
+
+	t.Run("valid YAML merge override in tiers succeeds with child precedence", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(baseHeader+`
+storage:
+  retention_days: 14
+  metric_rollups:
+    tiers:
+      - &hourly
+        resolution: 1h
+        retention_days: 400
+      - <<: *hourly
+        resolution: 1d
+`), func(string) string { return "" })
+		require.NoError(t, err)
+
+		tiers := cfg.Storage.EffectiveMetricRollupTiers()
+		require.Len(t, tiers, 2)
+		assert.Equal(t, "1h", tiers[0].Resolution.Name)
+		assert.Equal(t, 400, tiers[0].RetentionDays)
+		assert.Equal(t, "1d", tiers[1].Resolution.Name)
+		assert.Equal(t, 400, tiers[1].RetentionDays)
+	})
+
+	t.Run("valid sequence merge in tiers applies earlier mapping precedence", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(baseHeader+`
+storage:
+  retention_days: 14
+  metric_rollups:
+    tiers:
+      - &hourly
+        resolution: 1h
+        retention_days: 400
+      - <<:
+          - {resolution: 1d, retention_days: 1095}
+          - *hourly
+`), func(string) string { return "" })
+		require.NoError(t, err)
+
+		tiers := cfg.Storage.EffectiveMetricRollupTiers()
+		require.Len(t, tiers, 2)
+		assert.Equal(t, "1h", tiers[0].Resolution.Name)
+		assert.Equal(t, 400, tiers[0].RetentionDays)
+		assert.Equal(t, "1d", tiers[1].Resolution.Name)
+		assert.Equal(t, 1095, tiers[1].RetentionDays)
+	})
+
+	t.Run("valid YAML merge override on metric_rollups mapping succeeds", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := Parse([]byte(baseHeader+`
+storage:
+  retention_days: 14
+  metric_rollups:
+    <<:
+      enabled: true
+      tiers:
+        - resolution: 1h
+          retention_days: 400
+    enabled: false
+`), func(string) string { return "" })
+		require.NoError(t, err)
+		assert.False(t, cfg.Storage.MetricRollups.IsEnabled())
+		assert.Empty(t, cfg.Storage.EffectiveMetricRollupTiers())
+	})
+
+	t.Run("duplicate key in same mapping still fails closed", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := Parse([]byte(baseHeader+`
+storage:
+  metric_rollups:
+    tiers:
+      - resolution: 1h
+        resolution: 24h
+        retention_days: 400
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "storage.metric_rollups.tiers[0]")
+		assert.Contains(t, err.Error(), `duplicate field "resolution"`)
+	})
+
+	t.Run("duplicate key inside merged anchor fails closed", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := Parse([]byte(baseHeader+`
+storage:
+  metric_rollups:
+    tiers:
+      - &bad
+        resolution: 1h
+        retention_days: 400
+        retention_days: 500
+      - <<: *bad
+        resolution: 1d
+`), func(string) string { return "" })
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `duplicate field "retention_days"`)
+	})
+
+	t.Run("malformed merge operands fail closed in Parse", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name            string
+			storageBlock    string
+			wantErrContains []string
+		}{
+			{
+				name: "scalar merge operand in tier",
+				storageBlock: `
+storage:
+  metric_rollups:
+    tiers:
+      - resolution: 1h
+        retention_days: 400
+        <<: defaults
+`,
+				wantErrContains: []string{"storage.metric_rollups.tiers[0].<<", "defaults"},
+			},
+			{
+				name: "null merge operand in tier",
+				storageBlock: `
+storage:
+  metric_rollups:
+    tiers:
+      - resolution: 1h
+        retention_days: 400
+        <<: null
+`,
+				wantErrContains: []string{"storage.metric_rollups.tiers[0].<<", "not null"},
+			},
+			{
+				name: "sequence merge operand with scalar element in tier",
+				storageBlock: `
+storage:
+  metric_rollups:
+    tiers:
+      - resolution: 1h
+        retention_days: 400
+        <<: [defaults]
+`,
+				wantErrContains: []string{"storage.metric_rollups.tiers[0].<<[0]", "defaults"},
+			},
+			{
+				name: "sequence merge operand with null element in tier",
+				storageBlock: `
+storage:
+  metric_rollups:
+    tiers:
+      - resolution: 1h
+        retention_days: 400
+        <<: [null]
+`,
+				wantErrContains: []string{"storage.metric_rollups.tiers[0].<<[0]", "not null"},
+			},
+			{
+				name: "nested sequence merge operand in tier",
+				storageBlock: `
+storage:
+  metric_rollups:
+    tiers:
+      - &hourly
+        resolution: 1h
+        retention_days: 400
+      - <<: [[*hourly]]
+        resolution: 1d
+`,
+				wantErrContains: []string{"storage.metric_rollups.tiers[1].<<[0]", "must be a mapping"},
+			},
+			{
+				name: "scalar merge operand in metric_rollups block",
+				storageBlock: `
+storage:
+  metric_rollups:
+    <<: defaults
+    enabled: true
+`,
+				wantErrContains: []string{"storage.metric_rollups.<<", "defaults"},
+			},
+			{
+				name: "null merge operand in metric_rollups block",
+				storageBlock: `
+storage:
+  metric_rollups:
+    <<: null
+    enabled: true
+`,
+				wantErrContains: []string{"storage.metric_rollups.<<", "not null"},
+			},
+			{
+				name: "sequence merge operand with non-mapping in metric_rollups block",
+				storageBlock: `
+storage:
+  metric_rollups:
+    <<: [defaults]
+    enabled: true
+`,
+				wantErrContains: []string{"storage.metric_rollups.<<[0]", "defaults"},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				_, err := Parse([]byte(baseHeader+tc.storageBlock), func(string) string { return "" })
+				require.Error(t, err)
+				for _, fragment := range tc.wantErrContains {
+					assert.Contains(t, err.Error(), fragment)
+				}
+			})
+		}
+	})
+
+	t.Run("direct yaml.Unmarshal on MetricRollupTier supports merge overrides and rejects bad merges", func(t *testing.T) {
+		t.Parallel()
+
+		var tiers []MetricRollupTier
+		require.NoError(t, yaml.Unmarshal([]byte(`
+- &hourly
+  resolution: 1h
+  retention_days: 400
+- <<: *hourly
+  resolution: 1d
+`), &tiers))
+		require.Len(t, tiers, 2)
+		assert.Equal(t, time.Hour, tiers[0].Resolution)
+		assert.Equal(t, 400, tiers[0].RetentionDays)
+		assert.Equal(t, 24*time.Hour, tiers[1].Resolution)
+		assert.Equal(t, 400, tiers[1].RetentionDays)
+
+		for _, badYAML := range []string{
+			"resolution: 1h\nretention_days: 400\n<<: defaults\n",
+			"resolution: 1h\nretention_days: 400\n<<: null\n",
+			"resolution: 1h\nretention_days: 400\n<<: [defaults]\n",
+			"resolution: 1h\nretention_days: 400\n<<: [null]\n",
+			"resolution: 1h\nretention_days: 400\n<<: [[{resolution: 1h}]]\n",
+		} {
+			var tier MetricRollupTier
+			err := yaml.Unmarshal([]byte(badYAML), &tier)
+			require.Error(t, err, "badYAML=%q", badYAML)
+			assert.Contains(t, err.Error(), "<<")
+		}
+	})
+}

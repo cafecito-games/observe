@@ -174,8 +174,9 @@ type MetricRollupTier struct {
 }
 
 // UnmarshalYAML decodes one tier entry while accepting canonical resolution
-// names (such as "1d") alongside Go duration strings (such as "24h") and
-// rejecting unknown or duplicate keys.
+// names (such as "1d") alongside Go duration strings (such as "24h"), honoring
+// YAML merge (<<) precedence, and rejecting unknown/duplicate keys or malformed
+// merge operands.
 func (t *MetricRollupTier) UnmarshalYAML(value *yaml.Node) error {
 	resolved := derefYAMLAlias(value)
 	if resolved == nil || resolved.Kind != yaml.MappingNode {
@@ -183,10 +184,10 @@ func (t *MetricRollupTier) UnmarshalYAML(value *yaml.Node) error {
 	}
 
 	var (
-		parsed   MetricRollupTier
-		seenKeys = make(map[string]struct{}, 2)
+		parsed       MetricRollupTier
+		resolvedKeys = make(map[string]struct{}, 2)
 	)
-	if err := decodeMetricRollupTierMapping(resolved, &parsed, seenKeys, make(map[*yaml.Node]struct{})); err != nil {
+	if err := decodeMetricRollupTierMapping(resolved, &parsed, resolvedKeys, make(map[*yaml.Node]struct{})); err != nil {
 		return err
 	}
 	*t = parsed
@@ -196,19 +197,22 @@ func (t *MetricRollupTier) UnmarshalYAML(value *yaml.Node) error {
 func decodeMetricRollupTierMapping(
 	mapping *yaml.Node,
 	dst *MetricRollupTier,
-	seenKeys map[string]struct{},
+	resolvedKeys map[string]struct{},
 	visited map[*yaml.Node]struct{},
 ) error {
 	mapping = derefYAMLAlias(mapping)
 	if mapping == nil || mapping.Kind != yaml.MappingNode {
-		return nil
+		return errors.New("metric rollup tier must be a mapping")
 	}
 	if _, seen := visited[mapping]; seen {
 		return nil
 	}
 	visited[mapping] = struct{}{}
 
-	var merges []*yaml.Node
+	var (
+		localKeys = make(map[string]struct{}, 3)
+		merges    []*yaml.Node
+	)
 	for index := 0; index+1 < len(mapping.Content); index += 2 {
 		keyNode := derefYAMLAlias(mapping.Content[index])
 		valNode := mapping.Content[index+1]
@@ -216,6 +220,10 @@ func decodeMetricRollupTierMapping(
 			return errors.New("metric rollup tier contains a non-scalar key")
 		}
 		if keyNode.Value == "<<" && keyNode.ShortTag() == "!!merge" {
+			if _, dup := localKeys["<<"]; dup {
+				return errors.New(`metric rollup tier: duplicate field "<<"`)
+			}
+			localKeys["<<"] = struct{}{}
 			merges = append(merges, valNode)
 			continue
 		}
@@ -223,10 +231,18 @@ func decodeMetricRollupTierMapping(
 		if err := keyNode.Decode(&keyName); err != nil {
 			return fmt.Errorf("metric rollup tier key %q is invalid: %w", keyNode.Value, err)
 		}
-		if _, dup := seenKeys[keyName]; dup {
+		if _, dup := localKeys[keyName]; dup {
 			return fmt.Errorf("metric rollup tier: duplicate field %q", keyName)
 		}
-		seenKeys[keyName] = struct{}{}
+		localKeys[keyName] = struct{}{}
+
+		if _, overridden := resolvedKeys[keyName]; overridden {
+			if keyName != "resolution" && keyName != "retention_days" {
+				return fmt.Errorf("metric rollup tier: unknown field %q (allowed: resolution, retention_days)", keyName)
+			}
+			continue
+		}
+		resolvedKeys[keyName] = struct{}{}
 
 		switch keyName {
 		case "resolution":
@@ -259,24 +275,46 @@ func decodeMetricRollupTierMapping(
 	}
 
 	for _, mergeVal := range merges {
-		mergeResolved := derefYAMLAlias(mergeVal)
-		if mergeResolved == nil {
-			continue
+		mergeTargets, err := resolveYAMLMergeMappings("metric rollup tier.<<", mergeVal)
+		if err != nil {
+			return err
 		}
-		switch mergeResolved.Kind {
-		case yaml.MappingNode:
-			if err := decodeMetricRollupTierMapping(mergeResolved, dst, seenKeys, visited); err != nil {
+		for _, target := range mergeTargets {
+			if err := decodeMetricRollupTierMapping(target, dst, resolvedKeys, visited); err != nil {
 				return err
-			}
-		case yaml.SequenceNode:
-			for _, elem := range mergeResolved.Content {
-				if err := decodeMetricRollupTierMapping(elem, dst, seenKeys, visited); err != nil {
-					return err
-				}
 			}
 		}
 	}
 	return nil
+}
+
+// resolveYAMLMergeMappings validates and expands a YAML merge (<<) operand,
+// accepting either a single mapping or a sequence of mappings and failing
+// closed on scalars, nulls, nested sequences, or non-mapping sequence elements.
+func resolveYAMLMergeMappings(fieldPath string, mergeVal *yaml.Node) ([]*yaml.Node, error) {
+	resolved := derefYAMLAlias(mergeVal)
+	if resolved == nil || (resolved.Kind == yaml.ScalarNode && resolved.ShortTag() == "!!null") {
+		return nil, fmt.Errorf("%s: invalid merge operand (must be a mapping or sequence of mappings, not null)", fieldPath)
+	}
+	switch resolved.Kind {
+	case yaml.MappingNode:
+		return []*yaml.Node{resolved}, nil
+	case yaml.SequenceNode:
+		targets := make([]*yaml.Node, 0, len(resolved.Content))
+		for index, rawElem := range resolved.Content {
+			elem := derefYAMLAlias(rawElem)
+			if elem == nil || (elem.Kind == yaml.ScalarNode && elem.ShortTag() == "!!null") {
+				return nil, fmt.Errorf("%s[%d]: invalid merge operand element (must be a mapping, not null)", fieldPath, index)
+			}
+			if elem.Kind != yaml.MappingNode {
+				return nil, fmt.Errorf("%s[%d]: invalid merge operand element %q (must be a mapping)", fieldPath, index, elem.Value)
+			}
+			targets = append(targets, elem)
+		}
+		return targets, nil
+	default:
+		return nil, fmt.Errorf("%s: invalid merge operand %q (must be a mapping or sequence of mappings)", fieldPath, resolved.Value)
+	}
 }
 
 func parseTierResolutionDuration(raw string) (time.Duration, error) {
@@ -328,7 +366,22 @@ func DefaultMetricRollupTiers() []MetricRollupTier {
 	return tiers
 }
 
-func (c *MetricRollupsConfig) applyDefaults() {
+func defaultMetricRollupTiersForRetention(dailyRetentionDays int) []MetricRollupTier {
+	if dailyRetentionDays <= 0 {
+		dailyRetentionDays = DefaultRetentionDays
+	}
+	tiers := DefaultMetricRollupTiers()
+	prev := dailyRetentionDays
+	for index := range tiers {
+		if tiers[index].RetentionDays < prev {
+			tiers[index].RetentionDays = prev
+		}
+		prev = tiers[index].RetentionDays
+	}
+	return tiers
+}
+
+func (c *MetricRollupsConfig) applyDefaults(dailyRetentionDays int) {
 	if c == nil {
 		return
 	}
@@ -337,7 +390,7 @@ func (c *MetricRollupsConfig) applyDefaults() {
 		c.Enabled = &enabled
 	}
 	if c.IsEnabled() && c.Tiers == nil {
-		c.Tiers = DefaultMetricRollupTiers()
+		c.Tiers = defaultMetricRollupTiersForRetention(dailyRetentionDays)
 	}
 }
 
@@ -364,7 +417,7 @@ func (c StorageConfig) EffectiveMetricRollupTiers() []ResolvedMetricTier {
 	}
 	configured := c.MetricRollups.Tiers
 	if configured == nil {
-		configured = DefaultMetricRollupTiers()
+		configured = defaultMetricRollupTiersForRetention(c.effectiveRetentionDays())
 	}
 	resolved := make([]ResolvedMetricTier, 0, len(configured))
 	for _, tier := range configured {
@@ -452,7 +505,7 @@ func coarseResolutionsBySeconds() map[int64]MetricResolution {
 func (c MetricRollupsConfig) validate(dailyRetentionDays int) []error {
 	tiers := c.Tiers
 	if tiers == nil && c.IsEnabled() {
-		tiers = DefaultMetricRollupTiers()
+		tiers = defaultMetricRollupTiersForRetention(dailyRetentionDays)
 	}
 	if len(tiers) == 0 {
 		return nil
@@ -605,10 +658,14 @@ func validateMetricRollupsYAML(data []byte) error {
 		return errors.New("storage.metric_rollups must be a mapping")
 	}
 
-	return errors.Join(validateMetricRollupsMappingNode(resolved, make(map[*yaml.Node]struct{}))...)
+	return errors.Join(validateMetricRollupsMappingNode(resolved, make(map[string]struct{}, 2), make(map[*yaml.Node]struct{}))...)
 }
 
-func validateMetricRollupsMappingNode(mapping *yaml.Node, visited map[*yaml.Node]struct{}) []error {
+func validateMetricRollupsMappingNode(
+	mapping *yaml.Node,
+	resolvedKeys map[string]struct{},
+	visited map[*yaml.Node]struct{},
+) []error {
 	mapping = derefYAMLAlias(mapping)
 	if mapping == nil || mapping.Kind != yaml.MappingNode {
 		return nil
@@ -619,9 +676,9 @@ func validateMetricRollupsMappingNode(mapping *yaml.Node, visited map[*yaml.Node
 	visited[mapping] = struct{}{}
 
 	var (
-		errs     []error
-		seenKeys = make(map[string]struct{}, 2)
-		merges   []*yaml.Node
+		errs      []error
+		localKeys = make(map[string]struct{}, 3)
+		merges    []*yaml.Node
 	)
 
 	for index := 0; index+1 < len(mapping.Content); index += 2 {
@@ -632,6 +689,11 @@ func validateMetricRollupsMappingNode(mapping *yaml.Node, visited map[*yaml.Node
 			continue
 		}
 		if keyNode.Value == "<<" && keyNode.ShortTag() == "!!merge" {
+			if _, dup := localKeys["<<"]; dup {
+				errs = append(errs, errors.New(`storage.metric_rollups: duplicate field "<<"`))
+				continue
+			}
+			localKeys["<<"] = struct{}{}
 			merges = append(merges, valNode)
 			continue
 		}
@@ -645,11 +707,19 @@ func validateMetricRollupsMappingNode(mapping *yaml.Node, visited map[*yaml.Node
 			errs = append(errs, fmt.Errorf("storage.metric_rollups key %q is invalid: %w", keyNode.Value, err))
 			continue
 		}
-		if _, dup := seenKeys[keyName]; dup {
+		if _, dup := localKeys[keyName]; dup {
 			errs = append(errs, fmt.Errorf("storage.metric_rollups: duplicate field %q", keyName))
 			continue
 		}
-		seenKeys[keyName] = struct{}{}
+		localKeys[keyName] = struct{}{}
+
+		if _, overridden := resolvedKeys[keyName]; overridden {
+			if keyName != "enabled" && keyName != "tiers" {
+				errs = append(errs, fmt.Errorf("storage.metric_rollups: unknown field %q (allowed: enabled, tiers)", keyName))
+			}
+			continue
+		}
+		resolvedKeys[keyName] = struct{}{}
 
 		switch keyName {
 		case "enabled":
@@ -665,17 +735,13 @@ func validateMetricRollupsMappingNode(mapping *yaml.Node, visited map[*yaml.Node
 	}
 
 	for _, mergeVal := range merges {
-		resolved := derefYAMLAlias(mergeVal)
-		if resolved == nil {
+		mergeTargets, err := resolveYAMLMergeMappings("storage.metric_rollups.<<", mergeVal)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		switch resolved.Kind {
-		case yaml.MappingNode:
-			errs = append(errs, validateMetricRollupsMappingNode(resolved, visited)...)
-		case yaml.SequenceNode:
-			for _, elem := range resolved.Content {
-				errs = append(errs, validateMetricRollupsMappingNode(elem, visited)...)
-			}
+		for _, target := range mergeTargets {
+			errs = append(errs, validateMetricRollupsMappingNode(target, resolvedKeys, visited)...)
 		}
 	}
 
@@ -703,12 +769,22 @@ func validateMetricRollupTiersYAMLNode(rawTiers *yaml.Node) []error {
 			errs = append(errs, fmt.Errorf("%s must be a mapping", tierPath))
 			continue
 		}
-		errs = append(errs, validateMetricRollupTierYAMLMapping(tierPath, tierNode, make(map[*yaml.Node]struct{}))...)
+		resolvedKeys := make(map[string]struct{}, 2)
+		tierErrs := validateMetricRollupTierYAMLMapping(tierPath, tierNode, resolvedKeys, make(map[*yaml.Node]struct{}))
+		errs = append(errs, tierErrs...)
+		if _, hasResolution := resolvedKeys["resolution"]; !hasResolution && len(tierErrs) == 0 {
+			errs = append(errs, fmt.Errorf("%s.resolution is required (supported coarse resolutions: %s)", tierPath, supportedCoarseResolutionList()))
+		}
 	}
 	return errs
 }
 
-func validateMetricRollupTierYAMLMapping(tierPath string, mapping *yaml.Node, visited map[*yaml.Node]struct{}) []error {
+func validateMetricRollupTierYAMLMapping(
+	tierPath string,
+	mapping *yaml.Node,
+	resolvedKeys map[string]struct{},
+	visited map[*yaml.Node]struct{},
+) []error {
 	mapping = derefYAMLAlias(mapping)
 	if mapping == nil || mapping.Kind != yaml.MappingNode {
 		return nil
@@ -719,10 +795,9 @@ func validateMetricRollupTierYAMLMapping(tierPath string, mapping *yaml.Node, vi
 	visited[mapping] = struct{}{}
 
 	var (
-		errs          []error
-		seenKeys      = make(map[string]struct{}, 2)
-		merges        []*yaml.Node
-		hasResolution bool
+		errs      []error
+		localKeys = make(map[string]struct{}, 3)
+		merges    []*yaml.Node
 	)
 
 	for index := 0; index+1 < len(mapping.Content); index += 2 {
@@ -733,6 +808,11 @@ func validateMetricRollupTierYAMLMapping(tierPath string, mapping *yaml.Node, vi
 			continue
 		}
 		if keyNode.Value == "<<" && keyNode.ShortTag() == "!!merge" {
+			if _, dup := localKeys["<<"]; dup {
+				errs = append(errs, fmt.Errorf(`%s: duplicate field "<<"`, tierPath))
+				continue
+			}
+			localKeys["<<"] = struct{}{}
 			merges = append(merges, valNode)
 			continue
 		}
@@ -746,15 +826,22 @@ func validateMetricRollupTierYAMLMapping(tierPath string, mapping *yaml.Node, vi
 			errs = append(errs, fmt.Errorf("%s key %q is invalid: %w", tierPath, keyNode.Value, err))
 			continue
 		}
-		if _, dup := seenKeys[keyName]; dup {
+		if _, dup := localKeys[keyName]; dup {
 			errs = append(errs, fmt.Errorf("%s: duplicate field %q", tierPath, keyName))
 			continue
 		}
-		seenKeys[keyName] = struct{}{}
+		localKeys[keyName] = struct{}{}
+
+		if _, overridden := resolvedKeys[keyName]; overridden {
+			if keyName != "resolution" && keyName != "retention_days" {
+				errs = append(errs, fmt.Errorf("%s: unknown field %q (allowed: resolution, retention_days)", tierPath, keyName))
+			}
+			continue
+		}
+		resolvedKeys[keyName] = struct{}{}
 
 		switch keyName {
 		case "resolution":
-			hasResolution = true
 			errs = append(errs, validateTierResolutionYAMLNode(tierPath+".resolution", valNode)...)
 		case "retention_days":
 			resolved := derefYAMLAlias(valNode)
@@ -771,22 +858,14 @@ func validateMetricRollupTierYAMLMapping(tierPath string, mapping *yaml.Node, vi
 	}
 
 	for _, mergeVal := range merges {
-		resolved := derefYAMLAlias(mergeVal)
-		if resolved == nil {
+		mergeTargets, err := resolveYAMLMergeMappings(tierPath+".<<", mergeVal)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		switch resolved.Kind {
-		case yaml.MappingNode:
-			errs = append(errs, validateMetricRollupTierYAMLMapping(tierPath, resolved, visited)...)
-		case yaml.SequenceNode:
-			for _, elem := range resolved.Content {
-				errs = append(errs, validateMetricRollupTierYAMLMapping(tierPath, elem, visited)...)
-			}
+		for _, target := range mergeTargets {
+			errs = append(errs, validateMetricRollupTierYAMLMapping(tierPath, target, resolvedKeys, visited)...)
 		}
-	}
-
-	if !hasResolution && len(merges) == 0 {
-		errs = append(errs, fmt.Errorf("%s.resolution is required (supported coarse resolutions: %s)", tierPath, supportedCoarseResolutionList()))
 	}
 
 	return errs

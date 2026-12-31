@@ -970,7 +970,7 @@ func (c *Config) applyDefaults(lookupEnv func(string) string) {
 	if c.Storage.RetentionDays <= 0 {
 		c.Storage.RetentionDays = DefaultRetentionDays
 	}
-	c.Storage.MetricRollups.applyDefaults()
+	c.Storage.MetricRollups.applyDefaults(c.Storage.RetentionDays)
 	if c.Storage.MaxSeriesPerProject <= 0 {
 		c.Storage.MaxSeriesPerProject = DefaultMaxSeriesPerProject
 	}
