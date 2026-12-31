@@ -218,7 +218,7 @@ func (s *Store) SpanMetricsDroppedSamples() []selfmetrics.Sample {
 }
 
 // SpanMetricsRoutesSamples returns the current number of distinct span.route
-// entries tracked in memory per project.
+// values tracked in memory per project across operations.
 func (s *Store) SpanMetricsRoutesSamples() []selfmetrics.Sample {
 	if s == nil || s.spanRoutes == nil {
 		return nil

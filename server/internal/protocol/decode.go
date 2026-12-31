@@ -1222,9 +1222,11 @@ func decodeTransaction(
 
 // IsSafeSpanRoute reports whether candidate is a bounded, control-free,
 // low-cardinality route template suitable for the span.route attribute.
-// Dynamic token detection delegates directly to NormalizeMessage so there is
-// a single definition of dynamic tokens across the codebase; candidates
-// altered by NormalizeMessage are rejected rather than rewritten.
+// Recognizable raw URLs (containing a scheme separator, query string, or
+// fragment) are rejected outright. Dynamic token detection delegates directly
+// to NormalizeMessage so there is a single definition of dynamic tokens across
+// the codebase; candidates altered by NormalizeMessage are rejected rather than
+// rewritten.
 func IsSafeSpanRoute(candidate string) bool {
 	if candidate == "" || len(candidate) > config.SpanRouteMaxLength {
 		return false
@@ -1233,6 +1235,9 @@ func IsSafeSpanRoute(candidate string) bool {
 		return false
 	}
 	if strings.TrimSpace(candidate) == "" {
+		return false
+	}
+	if strings.Contains(candidate, "://") || strings.ContainsAny(candidate, "?#") {
 		return false
 	}
 	return NormalizeMessage(candidate) == candidate
@@ -1246,7 +1251,7 @@ func extractTransactionRoute(traceMap map[string]any, tags map[string]string, tr
 	}
 	for _, candidate := range candidates {
 		if IsSafeSpanRoute(candidate) {
-			return candidate
+			return strings.Clone(candidate)
 		}
 	}
 	return ""

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1418,10 +1419,20 @@ func TestSpanRouteTracker_PerProjectOpBudgetLiteralOtherAndMemoryBounds(t *testi
 	assert.True(t, collapsed)
 	assert.Equal(t, 2, tracker.snapshotProjectCounts()["1"])
 
-	// Different op in same project has its own per-(project, op) budget.
+	// Shared route "/health" admitted under a different op ("http.client") uses
+	// http.client's independent budget and counts toward projectEntries, but
+	// must NOT double-count distinct routes in snapshotProjectCounts.
+	route, collapsed = tracker.resolve("1", "http.client", "/health", 2)
+	assert.Equal(t, "/health", route)
+	assert.False(t, collapsed)
+	assert.Equal(t, 3, tracker.projectEntries["1"])
+	assert.Equal(t, 2, tracker.snapshotProjectCounts()["1"], "shared route across ops must not double-count project distinct routes")
+
+	// Second distinct route under http.client increments distinct routes to 3.
 	route, collapsed = tracker.resolve("1", "http.client", "/upstream/{id}", 2)
 	assert.Equal(t, "/upstream/{id}", route)
 	assert.False(t, collapsed)
+	assert.Equal(t, 4, tracker.projectEntries["1"])
 	assert.Equal(t, 3, tracker.snapshotProjectCounts()["1"])
 
 	// Different project has an isolated budget.
@@ -1430,19 +1441,53 @@ func TestSpanRouteTracker_PerProjectOpBudgetLiteralOtherAndMemoryBounds(t *testi
 	assert.False(t, collapsed)
 	assert.Equal(t, 1, tracker.snapshotProjectCounts()["2"])
 
-	// Per-project cap (5) bounds memory across arbitrary distinct ops without allocating empty buckets.
+	// Per-project entry cap (5) bounds memory across arbitrary distinct ops without allocating empty buckets.
 	_, collapsed = tracker.resolve("1", "op-a", "/r1", 2)
 	assert.False(t, collapsed)
-	_, collapsed = tracker.resolve("1", "op-b", "/r1", 2)
-	assert.False(t, collapsed)
-	assert.Equal(t, 5, tracker.snapshotProjectCounts()["1"])
+	assert.Equal(t, 5, tracker.projectEntries["1"])
+	assert.Equal(t, 4, tracker.snapshotProjectCounts()["1"])
 
 	bucketsBefore := len(tracker.byBucket)
-	route, collapsed = tracker.resolve("1", "untrusted-random-op", "/r1", 2)
+	route, collapsed = tracker.resolve("1", "untrusted-random-op", "/r2", 2)
 	assert.Equal(t, config.SpanRouteOverflowValue, route)
 	assert.True(t, collapsed)
 	assert.Len(t, tracker.byBucket, bucketsBefore, "rejected untrusted op must not allocate a bucket")
-	assert.Equal(t, 5, tracker.snapshotProjectCounts()["1"])
+	assert.Equal(t, 5, tracker.projectEntries["1"])
+	assert.Equal(t, 4, tracker.snapshotProjectCounts()["1"])
+
+	// Backing-buffer detachment: sliced substrings from large padded buffers
+	// must be cloned before retention in tracker maps or returned op/route values.
+	paddedRouteSrc := strings.Repeat(" ", 64<<10) + "/detached/{id}" + strings.Repeat(" ", 64<<10)
+	trimmedRouteSlice := strings.TrimSpace(paddedRouteSrc)
+	paddedOpSrc := strings.Repeat(" ", 64<<10) + "http.server" + strings.Repeat(" ", 64<<10)
+	trimmedOpSlice := strings.TrimSpace(paddedOpSrc)
+	paddedProjSrc := strings.Repeat(" ", 64<<10) + "proj-clone" + strings.Repeat(" ", 64<<10)
+	trimmedProjSlice := strings.TrimSpace(paddedProjSrc)
+
+	normOp, invalidOp := normalizeSpanOp(trimmedOpSlice)
+	assert.False(t, invalidOp)
+	assert.Equal(t, "http.server", normOp)
+	assert.NotSame(t, unsafe.StringData(trimmedOpSlice), unsafe.StringData(normOp), "normalizeSpanOp must detach backing buffer")
+
+	cloneTracker := newSpanRouteTracker(8)
+	resolved, collapsed := cloneTracker.resolve(trimmedProjSlice, trimmedOpSlice, trimmedRouteSlice, 4)
+	assert.False(t, collapsed)
+	assert.Equal(t, "/detached/{id}", resolved)
+	assert.NotSame(t, unsafe.StringData(trimmedRouteSlice), unsafe.StringData(resolved), "resolve must detach returned route")
+
+	for bucketKey, routeSet := range cloneTracker.byBucket {
+		assert.NotSame(t, unsafe.StringData(trimmedProjSlice), unsafe.StringData(bucketKey.projectID), "bucket projectID must be detached")
+		assert.NotSame(t, unsafe.StringData(trimmedOpSlice), unsafe.StringData(bucketKey.op), "bucket op must be detached")
+		for storedRoute := range routeSet {
+			assert.NotSame(t, unsafe.StringData(trimmedRouteSlice), unsafe.StringData(storedRoute), "bucket route must be detached")
+		}
+	}
+	for storedProj, routeSet := range cloneTracker.projectRoutes {
+		assert.NotSame(t, unsafe.StringData(trimmedProjSlice), unsafe.StringData(storedProj), "projectRoutes key must be detached")
+		for storedRoute := range routeSet {
+			assert.NotSame(t, unsafe.StringData(trimmedRouteSlice), unsafe.StringData(storedRoute), "projectRoutes entry must be detached")
+		}
+	}
 
 	// Concurrent snapshot reads remain race-free while writerLoop resolves routes.
 	raceTracker := newSpanRouteTracker(64)
@@ -1644,5 +1689,54 @@ func TestStore_SpanMetrics_RouteBudgetOverflowRawURLRejectionAndMaxRoutesZero(t 
 		}
 		assert.Equal(t, int64(0), sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")["1"])
 		assert.Empty(t, store.SpanMetricsDroppedSamples())
+	})
+
+	t.Run("shared route across operations reports one distinct route while keeping independent per-op budgets", func(t *testing.T) {
+		t.Parallel()
+
+		projectCfg := config.ProjectConfig{
+			ID:          "1",
+			Slug:        "api",
+			PublicKeys:  []string{"k1"},
+			SpanMetrics: config.SpanMetricsConfig{MaxRoutes: new(2)},
+		}
+		store, err := Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			FlushInterval: 20 * time.Millisecond,
+		}, []config.ProjectConfig{projectCfg})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		// Ingest /health under both http.server and http.client.
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    now,
+			Transactions: []model.TransactionRecord{
+				{EventID: "sh-1", TraceID: "t1", SpanID: "s1", Timestamp: now, Name: "GET /health", Route: "/health", Op: "http.server", Status: "ok", DurationMs: 10, RawPayload: []byte(`{}`)},
+				{EventID: "sh-2", TraceID: "t2", SpanID: "s2", Timestamp: now, Name: "GET /health", Route: "/health", Op: "http.client", Status: "ok", DurationMs: 12, RawPayload: []byte(`{}`)},
+			},
+		}))
+		require.NoError(t, store.Flush(ctx))
+
+		// Distinct route gauge must report 1 (not 2).
+		assert.Equal(t, int64(1), sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")["1"])
+		assert.Empty(t, store.SpanMetricsDroppedSamples())
+
+		// Fill http.server's second slot (/orders/{id}) and overflow with /checkout.
+		// http.client still has 1 free slot (/upstream/{id}), proving per-op budgets remain independent.
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    now,
+			Transactions: []model.TransactionRecord{
+				{EventID: "sh-3", TraceID: "t3", SpanID: "s3", Timestamp: now, Name: "GET /orders/{id}", Route: "/orders/{id}", Op: "http.server", Status: "ok", DurationMs: 20, RawPayload: []byte(`{}`)},
+				{EventID: "sh-4", TraceID: "t4", SpanID: "s4", Timestamp: now, Name: "POST /checkout", Route: "/checkout", Op: "http.server", Status: "ok", DurationMs: 30, RawPayload: []byte(`{}`)},
+				{EventID: "sh-5", TraceID: "t5", SpanID: "s5", Timestamp: now, Name: "GET /upstream/{id}", Route: "/upstream/{id}", Op: "http.client", Status: "ok", DurationMs: 15, RawPayload: []byte(`{}`)},
+			},
+		}))
+		require.NoError(t, store.Flush(ctx))
+
+		// Distinct routes: /health, /orders/{id}, /upstream/{id} = 3; /checkout collapsed once on http.server.
+		assert.Equal(t, int64(3), sampleCountMap(store.SpanMetricsRoutesSamples(), "project_id")["1"])
+		assert.Equal(t, int64(1), sampleCountMap(store.SpanMetricsDroppedSamples(), "reason")[SpanMetricDropReasonRouteBudget])
 	})
 }

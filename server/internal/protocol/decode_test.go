@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -99,6 +100,10 @@ func TestIsSafeSpanRoute(t *testing.T) {
 		{name: "raw prefixed hex id", candidate: "/mem/0xdeadbeef", wantSafe: false},
 		{name: "raw bare hex id", candidate: "/traces/4bf92f3577b34da6a3ce929d0e0e4736", wantSafe: false},
 		{name: "raw float number", candidate: "/price/19.99", wantSafe: false},
+		{name: "raw https url with text query", candidate: "https://shop.example/search?q=alice", wantSafe: false},
+		{name: "raw http url without digits", candidate: "http://shop.example/checkout", wantSafe: false},
+		{name: "path with text-only query string", candidate: "/search?q=alice", wantSafe: false},
+		{name: "path with url fragment", candidate: "/checkout#summary", wantSafe: false},
 	}
 
 	for _, testCase := range tests {
@@ -324,6 +329,63 @@ func TestDecodeTransaction_RoutePrecedenceAndFailClosedTable(t *testing.T) {
 			wantName:  "",
 			wantOp:    "task.run",
 		},
+		{
+			name: "raw url with text-only query in transaction name rejected and omitted",
+			payload: `{
+				"event_id":"11111111111111111111111111111123",
+				"type":"transaction",
+				"transaction":"https://shop.example/search?q=alice",
+				"start_timestamp":1797336000.0,
+				"timestamp":1797336000.120,
+				"contexts":{"trace":{"trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","span_id":"bbbbbbbbbbbbbbbb","op":"http.server","status":"ok"}}
+			}`,
+			wantRoute: "",
+			wantName:  "https://shop.example/search?q=alice",
+			wantOp:    "http.server",
+		},
+		{
+			name: "path with query string in transaction name rejected and omitted",
+			payload: `{
+				"event_id":"11111111111111111111111111111124",
+				"type":"transaction",
+				"transaction":"/search?q=alice",
+				"start_timestamp":1797336000.0,
+				"timestamp":1797336000.120,
+				"contexts":{"trace":{"trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","span_id":"bbbbbbbbbbbbbbbb","op":"http.server","status":"ok"}}
+			}`,
+			wantRoute: "",
+			wantName:  "/search?q=alice",
+			wantOp:    "http.server",
+		},
+		{
+			name: "path with url fragment in transaction name rejected and omitted",
+			payload: `{
+				"event_id":"11111111111111111111111111111125",
+				"type":"transaction",
+				"transaction":"/checkout#summary",
+				"start_timestamp":1797336000.0,
+				"timestamp":1797336000.120,
+				"contexts":{"trace":{"trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","span_id":"bbbbbbbbbbbbbbbb","op":"http.server","status":"ok"}}
+			}`,
+			wantRoute: "",
+			wantName:  "/checkout#summary",
+			wantOp:    "http.server",
+		},
+		{
+			name: "raw http url in http.route rejected and falls through to safe tags.route",
+			payload: `{
+				"event_id":"11111111111111111111111111111126",
+				"type":"transaction",
+				"transaction":"/checkout#summary",
+				"start_timestamp":1797336000.0,
+				"timestamp":1797336000.120,
+				"tags":{"route":"/checkout"},
+				"contexts":{"trace":{"trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","span_id":"bbbbbbbbbbbbbbbb","op":"http.server","status":"ok","data":{"http.route":"http://shop.example/checkout"}}}
+			}`,
+			wantRoute: "/checkout",
+			wantName:  "/checkout#summary",
+			wantOp:    "http.server",
+		},
 	}
 
 	for _, testCase := range tests {
@@ -493,4 +555,33 @@ func TestDecodeTransaction_RealObserveHTTPMiddlewareEnvelope(t *testing.T) {
 
 	assert.Equal(t, "/orders/{id}", routesByName["GET /orders/{id}"])
 	assert.Equal(t, "GET /users/{id}", routesByName["GET /users/{id}"])
+}
+
+func TestDecodeTransaction_ClonesTrimmedRouteBackingBuffer(t *testing.T) {
+	t.Parallel()
+
+	// Exercise extractTransactionRoute directly with a trimmed slice backed by
+	// a large whitespace-padded string (matching stringifyValue -> TrimSpace).
+	padded := strings.Repeat(" ", 64<<10) + "/orders/{id}" + strings.Repeat(" ", 64<<10)
+	trimmedTagRoute := strings.TrimSpace(padded)
+	require.Equal(t, "/orders/{id}", trimmedTagRoute)
+	assert.Same(t, unsafe.StringData(padded[64<<10:]), unsafe.StringData(trimmedTagRoute), "TrimSpace slices the padded backing buffer")
+
+	extractedFromTag := extractTransactionRoute(nil, map[string]string{"route": trimmedTagRoute}, "")
+	assert.Equal(t, "/orders/{id}", extractedFromTag)
+	assert.NotSame(
+		t,
+		unsafe.StringData(trimmedTagRoute),
+		unsafe.StringData(extractedFromTag),
+		"extracted tag route must be cloned off the padded backing buffer",
+	)
+
+	extractedFromName := extractTransactionRoute(nil, nil, trimmedTagRoute)
+	assert.Equal(t, "/orders/{id}", extractedFromName)
+	assert.NotSame(
+		t,
+		unsafe.StringData(trimmedTagRoute),
+		unsafe.StringData(extractedFromName),
+		"extracted transaction name route must be cloned off the padded backing buffer",
+	)
 }

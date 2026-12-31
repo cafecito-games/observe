@@ -101,7 +101,7 @@ func normalizeSpanOp(raw string) (string, bool) {
 	if trimmed == "" {
 		return config.SpanOpUnknown, false
 	}
-	return trimmed, false
+	return strings.Clone(trimmed), false
 }
 
 // spanRouteBucketKey scopes distinct span.route tracking per (project, span.op).
@@ -114,17 +114,26 @@ type spanRouteBucketKey struct {
 // budgets and collapses overflow routes into config.SpanRouteOverflowValue.
 //
 // Mutation happens exclusively on Store.writerLoop (single-threaded, lock-free
-// on already-known and overflow routes). A leaf RWMutex protects only
-// snapshotCounts so self-telemetry scrapers can read per-project tracked route
-// counts concurrently without synchronizing with the writer hot path.
+// on already-known and overflow routes). projectEntries counts admitted
+// (projectID, op, route) entries to enforce the per-project memory ceiling
+// across all operations, while projectRoutes tracks the deduplicated set of
+// distinct route strings per project published via snapshotCounts for
+// self-telemetry. A leaf RWMutex protects only snapshotCounts so scrapers can
+// read per-project distinct route counts concurrently without synchronizing
+// with the writer hot path.
+//
+// All newly retained map keys (projectID, op, route) are cloned via
+// strings.Clone so neither decoded nor direct Go callers can pin oversized
+// backing buffers for the writer's lifetime.
 //
 // Tracker state is intentionally in-memory only and restarts from zero on
 // server restart; previously minted metric_series rows remain matched by
 // canonical series hash while new routes count against a fresh budget.
 type spanRouteTracker struct {
-	maxPerProject int
-	byBucket      map[spanRouteBucketKey]map[string]struct{}
-	projectCounts map[string]int
+	maxPerProject  int
+	byBucket       map[spanRouteBucketKey]map[string]struct{}
+	projectEntries map[string]int
+	projectRoutes  map[string]map[string]struct{}
 
 	mu             sync.RWMutex
 	snapshotCounts map[string]int
@@ -134,7 +143,8 @@ func newSpanRouteTracker(maxPerProject int) *spanRouteTracker {
 	return &spanRouteTracker{
 		maxPerProject:  maxPerProject,
 		byBucket:       make(map[spanRouteBucketKey]map[string]struct{}),
-		projectCounts:  make(map[string]int),
+		projectEntries: make(map[string]int),
+		projectRoutes:  make(map[string]map[string]struct{}),
 		snapshotCounts: make(map[string]int),
 	}
 }
@@ -164,7 +174,7 @@ func (t *spanRouteTracker) resolve(projectID, operation, rawRoute string, maxRou
 		return config.SpanRouteOverflowValue, false
 	}
 	if t == nil {
-		return route, false
+		return strings.Clone(route), false
 	}
 
 	key := spanRouteBucketKey{projectID: projectID, op: operation}
@@ -172,21 +182,34 @@ func (t *spanRouteTracker) resolve(projectID, operation, rawRoute string, maxRou
 	if _, exists := routes[route]; exists {
 		return route, false
 	}
-	if len(routes) >= maxRoutes || (t.maxPerProject > 0 && t.projectCounts[projectID] >= t.maxPerProject) {
+	if len(routes) >= maxRoutes || (t.maxPerProject > 0 && t.projectEntries[projectID] >= t.maxPerProject) {
 		return config.SpanRouteOverflowValue, true
 	}
 
+	clonedProjectID := strings.Clone(projectID)
+	clonedOp := strings.Clone(operation)
+	clonedRoute := strings.Clone(route)
+	clonedKey := spanRouteBucketKey{projectID: clonedProjectID, op: clonedOp}
+
 	if routes == nil {
 		routes = make(map[string]struct{}, min(maxRoutes, 16))
-		t.byBucket[key] = routes
+		t.byBucket[clonedKey] = routes
 	}
-	routes[route] = struct{}{}
-	t.projectCounts[projectID]++
+	routes[clonedRoute] = struct{}{}
+	t.projectEntries[clonedProjectID]++
 
-	t.mu.Lock()
-	t.snapshotCounts[projectID] = t.projectCounts[projectID]
-	t.mu.Unlock()
-	return route, false
+	distinctRoutes := t.projectRoutes[clonedProjectID]
+	if distinctRoutes == nil {
+		distinctRoutes = make(map[string]struct{}, min(maxRoutes, 16))
+		t.projectRoutes[clonedProjectID] = distinctRoutes
+	}
+	if _, seenProjectRoute := distinctRoutes[clonedRoute]; !seenProjectRoute {
+		distinctRoutes[clonedRoute] = struct{}{}
+		t.mu.Lock()
+		t.snapshotCounts[clonedProjectID] = len(distinctRoutes)
+		t.mu.Unlock()
+	}
+	return clonedRoute, false
 }
 
 func (t *spanRouteTracker) snapshotProjectCounts() map[string]int {
