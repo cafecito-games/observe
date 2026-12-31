@@ -89,7 +89,7 @@ func (s *Store) QueryMetricDistribution(
 	if !explicitStep {
 		routeStep = defaultStepForRange(to.Sub(from))
 	}
-	selection, err := s.routeMetricQuery(ctx, now, from, to, routeStep, explicitStep)
+	selection, err := s.routeMetricQuery(ctx, now, from, to, routeStep, explicitStep, false)
 	if err != nil {
 		return nil, err
 	}

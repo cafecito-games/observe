@@ -1241,12 +1241,12 @@ func TestHumaQueryReadOperationsEdgeCases(t *testing.T) {
 
 		// Metrics query supports epoch timestamps, numeric step seconds, repeated agg and group_by.
 		metricsRecorder := doHandlerRequest(handler, http.MethodGet,
-			"/v1/metrics/query?project=game-server&name=tick.duration_ms&from="+fromEpoch+"&to="+toEpoch+"&step=15&agg=p50&agg=count&group_by=service&group_by=region",
+			"/v1/metrics/query?project=game-server&name=tick.duration_ms&from="+fromEpoch+"&to="+toEpoch+"&step=20&agg=p50&agg=count&group_by=service&group_by=region",
 			token, nil)
 		require.Equal(t, http.StatusOK, metricsRecorder.Code)
 		var metricsResult model.MetricQueryResult
 		require.NoError(t, json.Unmarshal(metricsRecorder.Body.Bytes(), &metricsResult))
-		assert.Equal(t, 15*time.Second, metricsResult.Step)
+		assert.Equal(t, 20*time.Second, metricsResult.Step)
 		require.Len(t, metricsResult.Series, 2)
 
 		// Validation errors return 400 Problem Details (never 422).

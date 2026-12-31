@@ -48,23 +48,27 @@ func TestPromQueryRangePromotesStepWithWarningsAndValidMatrix(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	// Ingest a metric sample on a past day (200 days ago) and seal it so 1d rollup exists.
+	// Ingest a metric sample 200 days ago (only retained in 1d after 90d 1h prune)
+	// and a sample 30 days ago (retained in 1h and 1d, pruned from 14d raw).
 	sampleDay := now.AddDate(0, 0, -200).Add(12 * time.Hour)
-	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
-		ProjectID: "1",
-		SentAt:    sampleDay,
-		Metrics: []model.MetricSample{
-			{
-				Timestamp: sampleDay,
-				ProjectID: "1",
-				Name:      "game.tick.duration_ms",
-				Type:      model.MetricTypeDistribution,
-				Unit:      "ms",
-				Value:     22.5,
-				Service:   "gameserver",
+	sample30d := now.AddDate(0, 0, -30).Add(12 * time.Hour)
+	for _, ts := range []time.Time{sampleDay, sample30d} {
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    ts,
+			Metrics: []model.MetricSample{
+				{
+					Timestamp: ts,
+					ProjectID: "1",
+					Name:      "game.tick.duration_ms",
+					Type:      model.MetricTypeDistribution,
+					Unit:      "ms",
+					Value:     22.5,
+					Service:   "gameserver",
+				},
 			},
-		},
-	}))
+		}))
+	}
 	require.NoError(t, store.Flush(ctx))
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
@@ -100,7 +104,7 @@ func TestPromQueryRangePromotesStepWithWarningsAndValidMatrix(t *testing.T) {
 	require.Len(t, decoded.Warnings, 1)
 	assert.Contains(t, decoded.Warnings[0], "step promoted from 15s to 1d: only 1d resolution is retained before ")
 	require.Len(t, decoded.Data.Result, 1)
-	require.Len(t, decoded.Data.Result[0].Values, 1)
+	require.Len(t, decoded.Data.Result[0].Values, 2)
 	assert.Equal(t, "22.5", decoded.Data.Result[0].Values[0][1])
 
 	// A 30-day range with step=15s promotes to 1h (finest covering tier).
@@ -140,4 +144,25 @@ func TestPromQueryRangePromotesStepWithWarningsAndValidMatrix(t *testing.T) {
 	require.NoError(t, json.NewDecoder(respRecent.Body).Decode(&rawRecent))
 	assert.Equal(t, "success", rawRecent["status"])
 	assert.NotContains(t, rawRecent, "warnings")
+
+	// Untileable 15s step inside raw retention promotes to 20s with a warning naming 10s.
+	params15sRaw := url.Values{}
+	params15sRaw.Set("query", "game_tick_duration_ms")
+	params15sRaw.Set("start", fmt.Sprintf("%d", now.Add(-time.Hour).Unix()))
+	params15sRaw.Set("end", fmt.Sprintf("%d", now.Unix()))
+	params15sRaw.Set("step", "15s")
+
+	resp15sRaw, err := http.Get(srv.URL + "/prom/api/v1/query_range?" + params15sRaw.Encode())
+	require.NoError(t, err)
+	defer func() { _ = resp15sRaw.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp15sRaw.StatusCode)
+
+	var decoded15sRaw struct {
+		Status   string   `json:"status"`
+		Warnings []string `json:"warnings"`
+	}
+	require.NoError(t, json.NewDecoder(resp15sRaw.Body).Decode(&decoded15sRaw))
+	assert.Equal(t, "success", decoded15sRaw.Status)
+	require.Len(t, decoded15sRaw.Warnings, 1)
+	assert.Contains(t, decoded15sRaw.Warnings[0], "step promoted from 15s to 20s: only 10s resolution is retained before ")
 }

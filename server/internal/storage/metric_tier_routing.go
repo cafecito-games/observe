@@ -19,13 +19,14 @@ import (
 )
 
 const (
-	minMetricStep    = 10 * time.Second
-	rawMinuteStep    = time.Minute
-	sevenDays        = 7 * 24 * time.Hour
-	ninetyDays       = 90 * 24 * time.Hour
-	oneDayDuration   = 24 * time.Hour
-	tenSecondSeconds = int64(10)
-	oneMinuteSeconds = int64(60)
+	minMetricStep         = 10 * time.Second
+	rawMinuteStep         = time.Minute
+	legacyRawMinuteCutoff = 6 * time.Hour
+	sevenDays             = 7 * 24 * time.Hour
+	ninetyDays            = 90 * 24 * time.Hour
+	oneDayDuration        = 24 * time.Hour
+	tenSecondSeconds      = int64(10)
+	oneMinuteSeconds      = int64(60)
 )
 
 // metricTierCoverage captures the actual on-disk partition keys available for
@@ -49,14 +50,16 @@ type metricResolutionSelection struct {
 }
 
 type coarseTierEval struct {
-	tier        config.ResolvedMetricTier
-	configFloor time.Time
-	covers      bool
-	tiles       bool
-	coveredFrom time.Time
-	partial     bool
-	hasOnDisk   bool
-	onDiskFull  bool
+	tier                config.ResolvedMetricTier
+	configFloor         time.Time
+	earliestOnDiskStart time.Time
+	covers              bool
+	tiles               bool
+	coveredFrom         time.Time
+	partial             bool
+	hasOnDisk           bool
+	hasAnyOnDisk        bool
+	onDiskFull          bool
 }
 
 // selectMetricResolution chooses the single MetricResolution that serves a
@@ -94,17 +97,34 @@ func selectMetricResolution(
 		fromUTC, toUTC = toUTC, fromUTC
 	}
 
-	// When rollups are disabled (no active coarse tiers), preserve existing
-	// raw-partition behavior with resolution disclosure and no new refusal.
+	// When rollups are disabled (no active coarse tiers), preserve exact
+	// pre-tier raw-partition selection (1m only when range > 6h and step is a
+	// minute multiple, otherwise 10s, with no new refusal) while disclosing the
+	// serving resolution.
 	if len(tiers) == 0 {
-		return selectRawResolution(raw10s, raw1m, step), nil
+		return selectLegacyRawResolution(raw10s, raw1m, fromUTC, toUTC, step), nil
 	}
 
 	todayStart := nowUTC.Truncate(oneDayDuration)
 	rawFloor := todayStart.AddDate(0, 0, -retentionDays)
 
-	if rawCoversRange(fromUTC, toUTC, rawFloor, coverage.dailyDays) {
-		return selectRawResolution(raw10s, raw1m, step), nil
+	// Pre-evaluate on-disk coarse inventory so both raw-fallback detection
+	// (early disk-pressure daily pruning) and coarse selection use the exact
+	// same authoritative on-disk facts.
+	anyCoarseTierHasOnDisk := false
+	anyCoarseCoversFromOnDisk := false
+	for _, tier := range tiers {
+		earliest := earliestValidPeriodStart(tier.Resolution.PartitionPeriod, coverage.coarsePeriods[tier.Resolution.Name])
+		if !earliest.IsZero() {
+			anyCoarseTierHasOnDisk = true
+			if !fromUTC.Before(earliest) {
+				anyCoarseCoversFromOnDisk = true
+			}
+		}
+	}
+
+	if rawCoversRange(fromUTC, rawFloor, coverage.dailyDays, anyCoarseCoversFromOnDisk) {
+		return selectEnabledRawResolution(raw10s, raw1m, nowUTC, fromUTC, toUTC, step, explicitStep)
 	}
 
 	// Raw does not cover from; evaluate active coarse tiers in finest-first
@@ -119,26 +139,37 @@ func selectMetricResolution(
 			todayStart.AddDate(0, 0, -tier.RetentionDays),
 		)
 		onDisk := coverage.coarsePeriods[tier.Resolution.Name]
-		coveredFrom, partial, hasOnDisk, onDiskFull := evaluateCoarseOnDiskCoverage(
+		earliestOnDisk := earliestValidPeriodStart(tier.Resolution.PartitionPeriod, onDisk)
+		coveredFrom, partial, hasOnDiskInRange, onDiskFull := evaluateCoarseOnDiskCoverage(
 			tier.Resolution, configFloor, onDisk, fromUTC, toUTC, todayStart,
 		)
-		configCovers := !fromUTC.Before(configFloor)
-		onDiskCovers := onDiskCoversRangeBeforeConfigFloor(
-			tier.Resolution, configFloor, onDisk, fromUTC, toUTC,
-		)
-		covers := configCovers || onDiskCovers
+
+		// On-disk coverage is authoritative whenever coarse rollup files exist:
+		// a tier whose earliest retained file starts after from (or that has no
+		// files while another tier retains coarse data) does not cover from.
+		// When no coarse tier has any files on disk yet (fresh/empty store),
+		// fall back to configured retention floors.
+		var covers bool
+		if anyCoarseTierHasOnDisk {
+			covers = !earliestOnDisk.IsZero() && !fromUTC.Before(earliestOnDisk)
+		} else {
+			covers = !fromUTC.Before(configFloor)
+		}
+
 		resDur := tier.Resolution.Duration()
 		tiles := step > 0 && step%resDur == 0
 
 		evals[i] = coarseTierEval{
-			tier:        tier,
-			configFloor: configFloor,
-			covers:      covers,
-			tiles:       tiles,
-			coveredFrom: coveredFrom,
-			partial:     partial,
-			hasOnDisk:   hasOnDisk,
-			onDiskFull:  onDiskFull,
+			tier:                tier,
+			configFloor:         configFloor,
+			earliestOnDiskStart: earliestOnDisk,
+			covers:              covers,
+			tiles:               tiles,
+			coveredFrom:         coveredFrom,
+			partial:             partial,
+			hasOnDisk:           hasOnDiskInRange,
+			hasAnyOnDisk:        !earliestOnDisk.IsZero(),
+			onDiskFull:          onDiskFull,
 		}
 		if covers {
 			covering = append(covering, i)
@@ -149,12 +180,13 @@ func selectMetricResolution(
 	}
 
 	// Branch A: at least one coarse tier both covers from and tiles step.
-	// Among equally complete eligible coarse tiers, choose the coarsest tiling
-	// tier so e.g. a 13-month default-step (24h) query reads 1d directly rather
-	// than scanning 24x as many 1h buckets; prefer complete on-disk coverage
-	// over an incomplete/gapped tier when both are eligible.
+	// For explicit steps, prefer the finest equally complete eligible tier so
+	// callers keep the sharpest boundary alignment (e.g. explicit 24h starting
+	// at noon served from 1h when 1h covers the window). For omitted/default
+	// steps (>90d defaulting to 24h), prefer the coarsest equally complete tier
+	// so multi-month default-step queries read 1d directly.
 	if len(eligible) > 0 {
-		chosenIdx := pickBestEligibleCoarseTier(evals, eligible)
+		chosenIdx := pickBestEligibleCoarseTier(evals, eligible, explicitStep)
 		chosen := evals[chosenIdx]
 		return metricResolutionSelection{
 			Resolution:   chosen.tier.Resolution,
@@ -185,13 +217,13 @@ func selectMetricResolution(
 			RequestedStep:     step,
 			MinStep:           minStep,
 			ServingResolution: finest.tier.Resolution.Name,
-			RetainedBefore:    previousFinerFloor(finestIdx, evals, rawFloor),
+			RetainedBefore:    previousFinerFloor(finestIdx, evals, rawFloor, coverage.dailyDays),
 		}
 	}
 
-	// Branch C: from starts before every configured tier's retention horizon.
-	// Serve the covered sub-range from the coarsest configured tier and
-	// disclose covered_from (never refuse if the step is tiled or omitted).
+	// Branch C: from starts before every retained tier's coverage horizon.
+	// Serve the covered sub-range from the coarsest configured tier (or the
+	// coarsest tier with on-disk files if any exist) and disclose covered_from.
 	coarsestIdx := len(evals) - 1
 	coarsest := evals[coarsestIdx]
 	minStep := coarsest.tier.Resolution.Duration()
@@ -218,7 +250,7 @@ func selectMetricResolution(
 		RequestedStep:     step,
 		MinStep:           minStep,
 		ServingResolution: coarsest.tier.Resolution.Name,
-		RetainedBefore:    previousFinerFloor(coarsestIdx, evals, rawFloor),
+		RetainedBefore:    previousFinerFloor(coarsestIdx, evals, rawFloor, coverage.dailyDays),
 	}
 }
 
@@ -272,10 +304,18 @@ func validateOrderedDistinctResolutions(raw10s, raw1m config.MetricResolution, t
 	return nil
 }
 
-func selectRawResolution(raw10s, raw1m config.MetricResolution, step time.Duration) metricResolutionSelection {
+// selectLegacyRawResolution preserves exact pre-tier raw selection behavior
+// when rollups are disabled or when RawOnly is forced (alerts): sub-10s floors
+// to 10s, 1m is used only when the range exceeds 6 hours and step divides 1m,
+// and non-10s steps like 15s are accepted without refusal.
+func selectLegacyRawResolution(
+	raw10s, raw1m config.MetricResolution,
+	fromUTC, toUTC time.Time,
+	step time.Duration,
+) metricResolutionSelection {
 	effectiveStep := max(step, minMetricStep)
 	chosen := raw10s
-	if effectiveStep%rawMinuteStep == 0 {
+	if toUTC.Sub(fromUTC) > legacyRawMinuteCutoff && effectiveStep%rawMinuteStep == 0 {
 		chosen = raw1m
 	}
 	return metricResolutionSelection{
@@ -284,31 +324,84 @@ func selectRawResolution(raw10s, raw1m config.MetricResolution, step time.Durati
 	}
 }
 
-func rawCoversRange(fromUTC, _ time.Time, rawFloor time.Time, dailyDays []string) bool {
-	if !fromUTC.Before(rawFloor) {
-		return true
+// selectEnabledRawResolution selects a raw resolution (10s or 1m) when coarse
+// rollups are enabled. Steps finer than 10s keep the existing 10s floor; steps
+// above 10s that are not divisible by 10s (for example 15s) are refused when
+// explicit or promoted to the next 10s multiple when omitted so stored 10s
+// buckets are never split across aggregation boundaries.
+func selectEnabledRawResolution(
+	raw10s, raw1m config.MetricResolution,
+	nowUTC, fromUTC, toUTC time.Time,
+	step time.Duration,
+	explicitStep bool,
+) (metricResolutionSelection, error) {
+	effectiveStep := max(step, minMetricStep)
+	raw10sDur := raw10s.Duration()
+	if effectiveStep%raw10sDur != 0 {
+		if explicitStep {
+			return metricResolutionSelection{}, &model.ResolutionUnavailableError{
+				From:              fromUTC,
+				To:                toUTC,
+				RequestedStep:     step,
+				MinStep:           raw10sDur,
+				ServingResolution: raw10s.Name,
+				RetainedBefore:    nowUTC,
+			}
+		}
+		effectiveStep = alignUpStep(effectiveStep, raw10sDur)
 	}
-	if len(dailyDays) == 0 {
-		return false
+	chosen := raw10s
+	if effectiveStep%rawMinuteStep == 0 {
+		chosen = raw1m
 	}
+	return metricResolutionSelection{
+		Resolution:   chosen,
+		PromotedStep: effectiveStep,
+	}, nil
+}
 
-	// Daily partitions are created lazily (idle days with zero telemetry have
-	// no .db file), so the on-disk raw retention floor is the earliest daily
-	// partition still retained on disk. If from is at or after that day, raw
-	// daily storage has not been pruned past from.
+func earliestValidDailyStart(dailyDays []string) (time.Time, string, bool) {
 	var earliestDay string
+	var earliestStart time.Time
 	for _, day := range dailyDays {
-		if _, err := time.Parse(dayLayout, day); err != nil {
+		parsed, err := time.Parse(dayLayout, day)
+		if err != nil {
 			continue
 		}
 		if earliestDay == "" || day < earliestDay {
 			earliestDay = day
+			earliestStart = parsed.UTC()
 		}
 	}
 	if earliestDay == "" {
-		return false
+		return time.Time{}, "", false
 	}
-	return fromUTC.Format(dayLayout) >= earliestDay
+	return earliestStart, earliestDay, true
+}
+
+func rawCoversRange(fromUTC, rawFloor time.Time, dailyDays []string, anyCoarseCoversFromOnDisk bool) bool {
+	earliestStart, _, hasDaily := earliestValidDailyStart(dailyDays)
+
+	if hasDaily {
+		// Daily partitions exist on disk. If from is at or after the earliest
+		// retained daily partition, raw daily storage has not been pruned past
+		// from (idle days with zero telemetry have no .db file due to lazy creation).
+		if !fromUTC.Before(earliestStart) {
+			return true
+		}
+		// from predates the earliest retained daily partition on disk. If coarse
+		// rollups exist covering from (for example, daily partitions were pruned
+		// early under disk pressure inside retention_days), route to coarse.
+		if anyCoarseCoversFromOnDisk {
+			return false
+		}
+		return !fromUTC.Before(rawFloor)
+	}
+
+	// No daily partitions exist on disk (fresh or idle store). Fall back to
+	// the configured raw retention floor so recent queries still route to raw
+	// while older queries route to coarse tiers.
+	return !fromUTC.Before(rawFloor)
 }
 
 func truncateToPeriodBoundary(period config.PartitionPeriod, ts time.Time) time.Time {
@@ -323,43 +416,18 @@ func truncateToPeriodBoundary(period config.PartitionPeriod, ts time.Time) time.
 	}
 }
 
-func onDiskCoversRangeBeforeConfigFloor(
-	res config.MetricResolution,
-	configFloor time.Time,
-	onDiskPeriods []string,
-	fromUTC, toUTC time.Time,
-) bool {
-	if !fromUTC.Before(configFloor) || len(onDiskPeriods) == 0 {
-		return false
-	}
-	onDiskSet := make(map[string]struct{}, len(onDiskPeriods))
-	var earliestStart time.Time
+func earliestValidPeriodStart(period config.PartitionPeriod, onDiskPeriods []string) time.Time {
+	var earliest time.Time
 	for _, pk := range onDiskPeriods {
-		start, _, ok := parseRollupPeriodBounds(res.PartitionPeriod, pk)
+		start, _, ok := parseRollupPeriodBounds(period, pk)
 		if !ok {
 			continue
 		}
-		onDiskSet[pk] = struct{}{}
-		if earliestStart.IsZero() || start.Before(earliestStart) {
-			earliestStart = start
+		if earliest.IsZero() || start.Before(earliest) {
+			earliest = start
 		}
 	}
-	if earliestStart.IsZero() || fromUTC.Before(earliestStart) {
-		return false
-	}
-	endCheck := toUTC
-	if configFloor.Add(-time.Nanosecond).Before(endCheck) {
-		endCheck = configFloor.Add(-time.Nanosecond)
-	}
-	if endCheck.Before(fromUTC) {
-		return false
-	}
-	for _, pk := range periodKeysInRange(res, fromUTC, endCheck) {
-		if _, ok := onDiskSet[pk]; !ok {
-			return false
-		}
-	}
-	return true
+	return earliest
 }
 
 func evaluateCoarseOnDiskCoverage(
@@ -413,9 +481,21 @@ func evaluateCoarseOnDiskCoverage(
 	// No period overlapping [from, to] exists on disk.
 	if !earliestAnyStart.IsZero() {
 		if earliestAnyStart.After(fromUTC) {
-			coveredFrom = earliestAnyStart
+			// Entire request predates the earliest retained period on disk ->
+			// leading-edge clip, not an interior hole.
+			return earliestAnyStart, false, false, false
 		}
-		return coveredFrom, false, false, false
+		// from is at or after the earliest retained period on disk, yet every
+		// expected period in [from, to] is absent. If at least one expected
+		// period is historical (before todayStart), the query falls inside a
+		// missing interior period and must disclose partial=true.
+		for _, pk := range expected {
+			pStart, _, ok := parseRollupPeriodBounds(res.PartitionPeriod, pk)
+			if ok && pStart.Before(todayStart) {
+				return time.Time{}, true, false, false
+			}
+		}
+		return time.Time{}, false, false, false
 	}
 	if configFloor.After(fromUTC) {
 		coveredFrom = configFloor
@@ -423,9 +503,25 @@ func evaluateCoarseOnDiskCoverage(
 	return coveredFrom, false, false, false
 }
 
-func pickBestEligibleCoarseTier(evals []coarseTierEval, eligible []int) int {
-	// Prefer a tier with full on-disk coverage (no leading clip, no holes);
-	// among equally good tiers, pick the coarsest tiling resolution.
+func pickBestEligibleCoarseTier(evals []coarseTierEval, eligible []int, explicitStep bool) int {
+	if explicitStep {
+		// For explicit steps, choose the finest equally complete eligible tier
+		// so boundary alignment stays as sharp as retained storage allows.
+		best := eligible[0]
+		bestRank := coarseTierCompletenessRank(evals[best])
+		for i := 1; i < len(eligible); i++ {
+			idx := eligible[i]
+			rank := coarseTierCompletenessRank(evals[idx])
+			if rank > bestRank {
+				best = idx
+				bestRank = rank
+			}
+		}
+		return best
+	}
+
+	// For omitted/default steps, choose the coarsest equally complete eligible
+	// tier so long-horizon default-step queries read 1d directly.
 	best := eligible[len(eligible)-1]
 	bestRank := coarseTierCompletenessRank(evals[best])
 	for i := len(eligible) - 2; i >= 0; i-- {
@@ -452,11 +548,18 @@ func coarseTierCompletenessRank(eval coarseTierEval) int {
 	}
 }
 
-func previousFinerFloor(tierIdx int, evals []coarseTierEval, rawFloor time.Time) time.Time {
+func previousFinerFloor(tierIdx int, evals []coarseTierEval, rawFloor time.Time, dailyDays []string) time.Time {
 	if tierIdx <= 0 {
+		if earliestDaily, _, ok := earliestValidDailyStart(dailyDays); ok && earliestDaily.After(rawFloor) {
+			return earliestDaily
+		}
 		return rawFloor
 	}
-	return evals[tierIdx-1].configFloor
+	prev := evals[tierIdx-1]
+	if !prev.earliestOnDiskStart.IsZero() && prev.earliestOnDiskStart.After(prev.configFloor) {
+		return prev.earliestOnDiskStart
+	}
+	return prev.configFloor
 }
 
 func alignUpStep(step, resolution time.Duration) time.Duration {
@@ -481,6 +584,38 @@ func floorToSeconds(timestamp, bucketSec int64) int64 {
 	return timestamp - offset
 }
 
+// ResolveMetricQueryStep resolves the effective bucket aggregation step for a
+// metric window using the store's tier routing rules. It satisfies
+// batchmetrics.MetricStepPromoter so batch queries with an omitted step can
+// promote consistently across current and comparison windows before executing
+// leaves or charging budgets.
+func (s *Store) ResolveMetricQueryStep(
+	ctx context.Context,
+	from, to time.Time,
+	exclusiveTo bool,
+	step time.Duration,
+	explicitStep bool,
+) (time.Duration, error) {
+	now := s.currentTimeUTC()
+	fromUTC := from.UTC()
+	toUTC := to.UTC()
+	if toUTC.Before(fromUTC) {
+		fromUTC, toUTC = toUTC, fromUTC
+	}
+	effectiveTo := toUTC
+	if exclusiveTo && toUTC.After(fromUTC) {
+		effectiveTo = toUTC.Add(-time.Nanosecond)
+	}
+	if step <= 0 {
+		step = defaultStepForRange(toUTC.Sub(fromUTC))
+	}
+	sel, err := s.routeMetricQuery(ctx, now, fromUTC, effectiveTo, step, explicitStep, false)
+	if err != nil {
+		return 0, err
+	}
+	return max(sel.PromotedStep, minMetricStep), nil
+}
+
 // metricPartitionSource abstracts raw daily partitions and coarse rollup
 // period partitions behind one scan interface so QueryMetrics and
 // QueryMetricDistribution run one single-resolution scan loop without mixing
@@ -496,34 +631,43 @@ func (s *Store) routeMetricQuery(
 	now, from, effectiveTo time.Time,
 	step time.Duration,
 	explicitStep bool,
+	rawOnly bool,
 ) (metricResolutionSelection, error) {
 	if s.archiveMode {
 		return s.routeArchiveMetricQuery(ctx, from, effectiveTo, step, explicitStep)
 	}
 
+	if rawOnly {
+		raw10s, raw1m, err := rawResolutionsFromRegistry()
+		if err != nil {
+			return metricResolutionSelection{}, err
+		}
+		return selectLegacyRawResolution(raw10s, raw1m, from.UTC(), effectiveTo.UTC(), step), nil
+	}
+
 	tiers := s.cfg.EffectiveMetricRollupTiers()
 	var coverage metricTierCoverage
 	if len(tiers) > 0 {
-		retentionDays := s.cfg.RetentionDays
-		if retentionDays <= 0 {
-			retentionDays = config.DefaultRetentionDays
+		dailyDays, err := s.listPartitionDays()
+		if err != nil {
+			return metricResolutionSelection{}, err
 		}
-		rawFloor := now.UTC().Truncate(oneDayDuration).AddDate(0, 0, -retentionDays)
-		if from.UTC().Before(rawFloor) {
-			dailyDays, err := s.listPartitionDays()
-			if err != nil {
-				return metricResolutionSelection{}, err
-			}
-			coverage.dailyDays = dailyDays
-			if !rawCoversRange(from.UTC(), effectiveTo.UTC(), rawFloor, dailyDays) {
-				coverage.coarsePeriods = make(map[string][]string, len(tiers))
-				for _, tier := range tiers {
-					periods, err := s.listRollupPeriods(tier.Resolution.Name)
-					if err != nil {
-						return metricResolutionSelection{}, err
-					}
-					coverage.coarsePeriods[tier.Resolution.Name] = periods
+		coverage.dailyDays = dailyDays
+
+		// Only scan coarse rollup directories when from is not already covered
+		// by an existing on-disk daily partition (that is, when daily storage
+		// is empty or from predates the earliest retained daily partition on
+		// disk). This keeps normal recent queries free of rollup ReadDir calls
+		// while catching early disk-pressure daily pruning inside retention_days.
+		earliestDaily, _, hasDaily := earliestValidDailyStart(dailyDays)
+		if !hasDaily || from.UTC().Before(earliestDaily) {
+			coverage.coarsePeriods = make(map[string][]string, len(tiers))
+			for _, tier := range tiers {
+				periods, listErr := s.listRollupPeriods(tier.Resolution.Name)
+				if listErr != nil {
+					return metricResolutionSelection{}, listErr
 				}
+				coverage.coarsePeriods[tier.Resolution.Name] = periods
 			}
 		}
 	}
@@ -610,7 +754,7 @@ func (s *Store) routeArchiveMetricQuery(
 	if err != nil {
 		return metricResolutionSelection{}, err
 	}
-	return selectRawResolution(raw10s, raw1m, step), nil
+	return selectEnabledRawResolution(raw10s, raw1m, s.currentTimeUTC(), from.UTC(), to.UTC(), step, explicitStep)
 }
 
 func (s *Store) metricPartitionsForSelection(

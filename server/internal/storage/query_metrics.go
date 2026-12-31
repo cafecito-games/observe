@@ -179,7 +179,7 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 	// bucket-count budget check so explicit untileable steps return
 	// ErrResolutionUnavailable and omitted steps promote together with
 	// resolution.
-	selection, err := s.routeMetricQuery(ctx, now, from, effectiveTo, requestedStep, explicitStep)
+	selection, err := s.routeMetricQuery(ctx, now, from, effectiveTo, requestedStep, explicitStep, query.RawOnly)
 	if err != nil {
 		return nil, err
 	}

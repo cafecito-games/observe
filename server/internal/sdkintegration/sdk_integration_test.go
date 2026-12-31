@@ -610,7 +610,7 @@ func TestCoarseMetricResolutionDisclosureLiveRoundTrip(t *testing.T) {
 	)
 
 	now := time.Now().UTC().Truncate(24 * time.Hour)
-	pastSampleAt := now.AddDate(0, 0, -25).Add(10 * time.Hour)
+	pastSampleAt := now.AddDate(0, 0, -30).Add(10 * time.Hour)
 
 	cfg := &config.Config{
 		Server: config.ServerConfig{

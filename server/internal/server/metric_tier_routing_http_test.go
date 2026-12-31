@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/storage"
 )
@@ -158,4 +159,83 @@ func TestMetricEndpointsResolutionDisclosureAndRefusalContract(t *testing.T) {
 	assert.Equal(t, 24*time.Hour, clippedRes.Resolution)
 	assert.Equal(t, 24*time.Hour, clippedRes.Step)
 	assert.False(t, clippedRes.CoveredFrom.IsZero(), "5-year query must disclose covered_from")
+
+	// 8. Finding 1: Explicit step=15s inside raw retention refuses with HTTP 400 naming 10s.
+	from1h := now.Add(-time.Hour).Format(time.RFC3339)
+	bad15sRec := doGet("/v1/metrics/query?project=1&name=api.latency_ms&from=" + url.QueryEscape(from1h) + "&to=" + url.QueryEscape(toNow) + "&step=15s")
+	assertBadRequest(bad15sRec, "/v1/metrics/query", http.MethodGet, "10s")
+}
+
+func TestBatchMetricsHTTPOmittedStepPromotionAndExplicitRefusal(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(24 * time.Hour)
+	day25Ago := now.AddDate(0, 0, -25).Add(10 * time.Hour)
+
+	cfg := newTestConfig(t)
+	cfg.Storage.RetentionDays = 14
+	cfg.Storage.MetricRollups = config.MetricRollupsConfig{
+		Enabled: new(true),
+		Tiers: []config.MetricRollupTier{
+			{Resolution: 24 * time.Hour, RetentionDays: 365},
+		},
+	}
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    day25Ago,
+		Metrics: []model.MetricSample{
+			{Timestamp: day25Ago, ProjectID: "1", Name: "batch.promo.metric", Type: model.MetricTypeCounter, Value: 7},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	handler := srv.queryHandler()
+	token := cfg.Server.QueryToken
+
+	from30d := now.AddDate(0, 0, -30).Format(time.RFC3339)
+	toNow := now.Format(time.RFC3339)
+
+	// Omitted step over 30d with only 1d tier enabled -> promotes to 24h and returns HTTP 200.
+	omittedBody := []byte(`{
+		"from": "` + from30d + `",
+		"to": "` + toNow + `",
+		"queries": [{"name": "a", "project": "1", "metric": "batch.promo.metric", "agg": "sum"}],
+		"formulas": [{"name": "f", "expression": "a"}]
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/metrics/batch", bytes.NewReader(omittedBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var batchRes model.BatchMetricsResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &batchRes))
+	assert.Equal(t, 24*time.Hour, batchRes.Step)
+	assert.Equal(t, 24*time.Hour, batchRes.Resolution)
+
+	// Explicit step=1h over 30d with only 1d tier enabled -> HTTP 400 naming 24h.
+	explicitBody := []byte(`{
+		"from": "` + from30d + `",
+		"to": "` + toNow + `",
+		"step": "1h",
+		"queries": [{"name": "a", "project": "1", "metric": "batch.promo.metric", "agg": "sum"}],
+		"formulas": [{"name": "f", "expression": "a"}]
+	}`)
+	badReq := httptest.NewRequest(http.MethodPost, "/v1/metrics/batch", bytes.NewReader(explicitBody))
+	badReq.Header.Set("Authorization", "Bearer "+token)
+	badReq.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	handler.ServeHTTP(badRec, badReq)
+	require.Equal(t, http.StatusBadRequest, badRec.Code, badRec.Body.String())
+	assert.Contains(t, badRec.Body.String(), "24h")
 }

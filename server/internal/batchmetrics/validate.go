@@ -56,6 +56,7 @@ type batchPlan struct {
 	from               time.Time
 	to                 time.Time
 	step               time.Duration
+	stepExplicit       bool
 	windowSeconds      float64
 	includeQueries     bool
 	hasComparePrevious bool
@@ -95,6 +96,7 @@ func planBatch(req model.BatchMetricsRequest) (*batchPlan, error) {
 			Message: "'step' must be positive",
 		}
 	}
+	stepExplicit := req.Step > 0
 	step := req.Step
 	if step == 0 {
 		step = defaultStepForRange(to.Sub(from))
@@ -144,6 +146,7 @@ func planBatch(req model.BatchMetricsRequest) (*batchPlan, error) {
 		from:           from,
 		to:             to,
 		step:           step,
+		stepExplicit:   stepExplicit,
 		windowSeconds:  to.Sub(from).Seconds(),
 		includeQueries: req.IncludeQueries,
 		queries:        make([]plannedQuery, len(req.Queries)),

@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cafecito-games/observe/sdk/go/dashboard"
+	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 type tierStubMetricBackend struct {
@@ -119,4 +121,81 @@ func TestBatchMetricsPropagatesErrResolutionUnavailable(t *testing.T) {
 	})
 	require.ErrorIs(t, err, model.ErrResolutionUnavailable)
 	assert.Contains(t, err.Error(), "1h")
+}
+
+func TestBatchMetricsOmittedStepPromotesTo1dWhenHourlyDisabled(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(24 * time.Hour)
+	day20Ago := now.AddDate(0, 0, -20).Add(10 * time.Hour)
+
+	store, err := storage.Open(config.StorageConfig{
+		DataDir:             t.TempDir(),
+		RetentionDays:       14,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       50 * time.Millisecond,
+		MetricRollups: config.MetricRollupsConfig{
+			Enabled: new(true),
+			Tiers: []config.MetricRollupTier{
+				{Resolution: 24 * time.Hour, RetentionDays: 365},
+			},
+		},
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server"}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    day20Ago,
+		Metrics: []model.MetricSample{
+			{Timestamp: day20Ago, ProjectID: "1", Name: "daily.only.metric", Type: model.MetricTypeCounter, Value: 12},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	svc := NewServiceFromStore(store)
+	from30d := now.AddDate(0, 0, -30)
+
+	// Omitted step (defaultStepForRange(30d)=1h) must promote to 24h and succeed!
+	res, err := svc.Execute(ctx, model.BatchMetricsRequest{
+		From:           from30d,
+		To:             now,
+		IncludeQueries: true,
+		Queries:        []model.BatchMetricQuery{{Name: "a", Project: "1", Metric: "daily.only.metric", Agg: "sum"}},
+		Formulas:       []model.BatchMetricFormula{{Name: "f", Expression: "a"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, res.Step)
+	assert.Equal(t, 24*time.Hour, res.Resolution)
+	require.Len(t, res.Formulas, 1)
+	require.Len(t, res.Formulas[0].Series, 1)
+
+	// Compare previous_window where current window is 10d (raw) and previous window
+	// reaches 20d ago (only 1d tier): omitted step must promote across both windows to 24h.
+	compRes, err := svc.Execute(ctx, model.BatchMetricsRequest{
+		From: now.AddDate(0, 0, -10),
+		To:   now,
+		Queries: []model.BatchMetricQuery{
+			{Name: "a", Project: "1", Metric: "daily.only.metric", Agg: "sum"},
+		},
+		Formulas: []model.BatchMetricFormula{
+			{Name: "f", Expression: "a", Output: model.BatchMetricOutputScalar, Agg: "sum", Compare: dashboard.ComparePreviousWindow},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, compRes.Step)
+	assert.Equal(t, 24*time.Hour, compRes.Resolution)
+
+	// Explicit step=1h over 30d must still refuse with ErrResolutionUnavailable naming 24h.
+	_, err = svc.Execute(ctx, model.BatchMetricsRequest{
+		From:     from30d,
+		To:       now,
+		Step:     time.Hour,
+		Queries:  []model.BatchMetricQuery{{Name: "a", Project: "1", Metric: "daily.only.metric", Agg: "sum"}},
+		Formulas: []model.BatchMetricFormula{{Name: "f", Expression: "a"}},
+	})
+	require.ErrorIs(t, err, model.ErrResolutionUnavailable)
+	assert.Contains(t, err.Error(), "24h")
 }

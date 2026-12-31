@@ -81,9 +81,6 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 		to:          plan.to,
 		exclusiveTo: false,
 	}
-	if err := checkWindowBudget(budget, currentWindow, plan.step); err != nil {
-		return nil, err
-	}
 
 	var prevWindow windowSpec
 	if plan.hasComparePrevious {
@@ -92,6 +89,34 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 			to:          plan.prevTo,
 			exclusiveTo: true,
 		}
+	}
+
+	// When the caller omitted step and the batch reads metrics, resolve any
+	// required tier promotion across both the current window and any previous
+	// comparison window BEFORE enforcing point budgets or fetching leaves so
+	// every operand and the response Step agree on one promoted step.
+	if !plan.stepExplicit && plan.needsMetrics {
+		if promoter, ok := s.metrics.(MetricStepPromoter); ok {
+			promoted, err := promoter.ResolveMetricQueryStep(ctx, currentWindow.from, currentWindow.to, currentWindow.exclusiveTo, plan.step, false)
+			if err != nil {
+				return nil, err
+			}
+			effectiveStep := max(plan.step, promoted)
+			if plan.hasComparePrevious {
+				prevPromoted, err := promoter.ResolveMetricQueryStep(ctx, prevWindow.from, prevWindow.to, prevWindow.exclusiveTo, effectiveStep, false)
+				if err != nil {
+					return nil, err
+				}
+				effectiveStep = max(effectiveStep, prevPromoted)
+			}
+			plan.step = effectiveStep
+		}
+	}
+
+	if err := checkWindowBudget(budget, currentWindow, plan.step); err != nil {
+		return nil, err
+	}
+	if plan.hasComparePrevious {
 		if err := checkWindowBudget(budget, prevWindow, plan.step); err != nil {
 			return nil, err
 		}

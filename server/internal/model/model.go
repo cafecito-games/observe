@@ -158,6 +158,12 @@ type MetricQuery struct {
 	Where        map[string]string `json:"where,omitempty"`
 	GroupBy      []string          `json:"group_by,omitempty"`
 	Top          int               `json:"top,omitempty"`
+	// RawOnly forces raw daily partition routing (10s/1m) regardless of coarse
+	// tier configuration or window length. Set internally by the alert
+	// evaluator so long alert windows (for example, a 48h absence rule) never
+	// evaluate exclusively against sealed coarse rollups and miss live unsealed
+	// samples.
+	RawOnly bool `json:"-"`
 }
 
 // MetricPoint is a single time bucket in a metric query response.
