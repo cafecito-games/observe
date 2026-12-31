@@ -527,13 +527,15 @@ func TestDiskBudgetReliefValveRespectsRequireBeforeDelete(t *testing.T) {
 			ProjectID: "1",
 			Timestamp: past,
 			Filename:  "blob.bin",
-			Data:      bytes.Repeat([]byte("b"), 192<<10),
+			Data:      bytes.Repeat([]byte("b"), 384<<10),
 		}},
 	}))
 	require.NoError(t, store.Flush(context.Background()))
 
-	cfg.Storage.MaxDiskBytes = todayOnlyBytes + (100 << 10)
-	cfg.Storage.ResumeDiskBytes = todayOnlyBytes + (80 << 10)
+	// Leave enough headroom above todayOnlyBytes for the active-period 1h and 1d
+	// coarse rollup databases created when pastDay is sealed.
+	cfg.Storage.MaxDiskBytes = todayOnlyBytes + (300 << 10)
+	cfg.Storage.ResumeDiskBytes = todayOnlyBytes + (256 << 10)
 
 	archiver := &testDiskArchiver{fail: true}
 	srv, err := New(cfg, store, WithArchiver(archiver), WithDiskSampleInterval(time.Hour))

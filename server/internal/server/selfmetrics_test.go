@@ -705,3 +705,108 @@ alerts:
 	require.Len(t, routeGaugeRes.Series, 1)
 	assert.InDelta(t, 2.0, routeGaugeRes.Series[0].Summary["last"], 1e-9)
 }
+
+func TestSelfTelemetry_CoarseRollupMetricsExposedAndQueryable(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "query-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: api
+    public_keys: ["abcdef0123456789abcdef0123456789"]
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	specs := srv.SelfMetricsRegistry().Describe()
+	specByName := make(map[string]selfmetrics.Spec, len(specs))
+	for _, spec := range specs {
+		specByName[spec.Name] = spec
+	}
+
+	durationSpec, ok := specByName[storage.RollupBuildDurationMetricName]
+	require.True(t, ok, "observe.storage.rollup_build_duration_ms must be registered")
+	assert.Equal(t, selfmetrics.KindDistribution, durationSpec.Kind)
+	assert.Equal(t, "millisecond", durationSpec.Unit)
+	assert.Equal(t, []string{"tier"}, durationSpec.AllowedAttributes)
+
+	rowsSpec, ok := specByName[storage.RollupRowsWrittenMetricName]
+	require.True(t, ok, "observe.storage.rollup_rows_written must be registered")
+	assert.Equal(t, selfmetrics.KindCounter, rowsSpec.Kind)
+	assert.Equal(t, []string{"tier"}, rowsSpec.AllowedAttributes)
+
+	decodeFailedSpec, ok := specByName[storage.RollupSketchDecodeFailedMetricName]
+	require.True(t, ok, "observe.storage.rollup_sketch_decode_failed must be registered")
+	assert.Equal(t, selfmetrics.KindCounter, decodeFailedSpec.Kind)
+	assert.Equal(t, []string{"tier"}, decodeFailedSpec.AllowedAttributes)
+
+	// Seal a past day with 3 hourly samples so 1h writes 3 rows and 1d writes 1 row.
+	now := time.Now().UTC().Truncate(time.Second)
+	pastDay := now.Truncate(24*time.Hour).AddDate(0, 0, -2)
+	for hour := range 3 {
+		ts := pastDay.Add(time.Duration(hour) * time.Hour)
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    ts,
+			Metrics: []model.MetricSample{{
+				Timestamp: ts,
+				ProjectID: "1",
+				Name:      "api.latency",
+				Type:      model.MetricTypeDistribution,
+				Value:     15.0 + float64(hour)*5.0,
+			}},
+		}))
+	}
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	metricsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+srv.QueryAddr()+"/metrics", nil)
+	require.NoError(t, err)
+	metricsReq.Header.Set("Authorization", "Bearer query-token")
+	metricsResp, err := http.DefaultClient.Do(metricsReq)
+	require.NoError(t, err)
+	metricsBodyBytes, readErr := io.ReadAll(metricsResp.Body)
+	_ = metricsResp.Body.Close()
+	require.NoError(t, readErr)
+	metricsBody := string(metricsBodyBytes)
+
+	assert.Contains(t, metricsBody, `observe_storage_rollup_rows_written{tier="1h"} 3`)
+	assert.Contains(t, metricsBody, `observe_storage_rollup_rows_written{tier="1d"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_rollup_build_duration_ms_count{tier="1h"} 1`)
+	assert.Contains(t, metricsBody, `observe_storage_rollup_build_duration_ms_count{tier="1d"} 1`)
+
+	// Tick self-ingest and verify rollup rows written is queryable under project "observe".
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "observe",
+		Name:         storage.RollupRowsWrittenMetricName,
+		From:         now.Add(-5 * time.Minute),
+		To:           now.Add(5 * time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"sum"},
+		Where:        map[string]string{"tier": "1h"},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Series, 1)
+	assert.InDelta(t, 3.0, res.Series[0].Summary["sum"], 1e-9)
+}

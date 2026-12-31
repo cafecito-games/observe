@@ -256,13 +256,17 @@ type Store struct {
 	unknownItems       atomic.Int64
 	droppedOnBackpress atomic.Int64
 
-	sealDurationMs     *selfmetrics.Distribution
-	archiveSyncOK      atomic.Int64
-	archiveSyncFailed  atomic.Int64
-	retentionPruned    *selfmetrics.LabeledCounter
-	spanMetricsDerived *selfmetrics.LabeledCounter
-	spanMetricsDropped *selfmetrics.LabeledCounter
-	spanRoutes         *spanRouteTracker
+	sealDurationMs           *selfmetrics.Distribution
+	archiveSyncOK            atomic.Int64
+	archiveSyncFailed        atomic.Int64
+	retentionPruned          *selfmetrics.LabeledCounter
+	spanMetricsDerived       *selfmetrics.LabeledCounter
+	spanMetricsDropped       *selfmetrics.LabeledCounter
+	spanRoutes               *spanRouteTracker
+	rollupBuildDurationMs    *selfmetrics.LabeledDistribution
+	rollupRowsWritten        *selfmetrics.LabeledCounter
+	rollupSketchDecodeFailed *selfmetrics.LabeledCounter
+	rollupWriteOps           atomic.Int64
 
 	spanMetricDedupeCapacity int
 
@@ -394,24 +398,27 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		seriesCache:       make(map[seriesKey]int64),
 		seriesPerProj:     make(map[string]int),
 
-		seriesMetaByID:      make(map[int64]*seriesMeta),
-		seriesMetaByName:    make(map[seriesNameKey][]*seriesMeta),
-		seriesMetaByProject: make(map[string][]*seriesMeta),
-		ingestCh:            make(chan ingestRequest, defaultIngestQueueCap),
-		ingestGate:          newByteGate(cfg.MaxQueuedBytes),
-		flushCh:             make(chan flushRequest, 32),
-		writerBarrierCh:     make(chan writerBarrierRequest, 8),
-		stopCh:              make(chan struct{}),
-		writerDone:          make(chan struct{}),
-		subscribers:         make(map[int64]chan model.LogRecord),
-		sdkDiscards:         make(map[sdkDiscardKey]int64),
-		sealDurationMs:      selfmetrics.NewDistribution(nil),
-		retentionPruned:     selfmetrics.NewLabeledCounter(),
-		spanMetricsDerived:  selfmetrics.NewLabeledCounter(),
-		spanMetricsDropped:  selfmetrics.NewLabeledCounter(),
-		spanRoutes:          newSpanRouteTracker(max(cfg.MaxSeriesPerProject, config.DefaultSpanMetricsMaxRoutes)),
-		projectUsage:        newProjectUsageTracker(),
-		usageWarmup:         newProjectUsageWarmupState(),
+		seriesMetaByID:           make(map[int64]*seriesMeta),
+		seriesMetaByName:         make(map[seriesNameKey][]*seriesMeta),
+		seriesMetaByProject:      make(map[string][]*seriesMeta),
+		ingestCh:                 make(chan ingestRequest, defaultIngestQueueCap),
+		ingestGate:               newByteGate(cfg.MaxQueuedBytes),
+		flushCh:                  make(chan flushRequest, 32),
+		writerBarrierCh:          make(chan writerBarrierRequest, 8),
+		stopCh:                   make(chan struct{}),
+		writerDone:               make(chan struct{}),
+		subscribers:              make(map[int64]chan model.LogRecord),
+		sdkDiscards:              make(map[sdkDiscardKey]int64),
+		sealDurationMs:           selfmetrics.NewDistribution(nil),
+		retentionPruned:          selfmetrics.NewLabeledCounter(),
+		spanMetricsDerived:       selfmetrics.NewLabeledCounter(),
+		spanMetricsDropped:       selfmetrics.NewLabeledCounter(),
+		spanRoutes:               newSpanRouteTracker(max(cfg.MaxSeriesPerProject, config.DefaultSpanMetricsMaxRoutes)),
+		rollupBuildDurationMs:    selfmetrics.NewLabeledDistribution(nil),
+		rollupRowsWritten:        selfmetrics.NewLabeledCounter(),
+		rollupSketchDecodeFailed: selfmetrics.NewLabeledCounter(),
+		projectUsage:             newProjectUsageTracker(),
+		usageWarmup:              newProjectUsageWarmupState(),
 	}
 	for _, opt := range opts {
 		if opt != nil {

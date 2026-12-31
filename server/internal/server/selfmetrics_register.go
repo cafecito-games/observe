@@ -385,6 +385,34 @@ func (s *Server) registerSelfMetrics() {
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.RollupBuildDurationMetricName,
+		Kind:              selfmetrics.KindDistribution,
+		Unit:              "millisecond",
+		Help:              "Duration of coarse metric rollup tier builds per day in milliseconds by target tier.",
+		AllowedAttributes: []string{"tier"},
+	}, func() []selfmetrics.Sample {
+		return s.store.RollupBuildDurationSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.RollupRowsWrittenMetricName,
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Total coarse metric bucket rows written by target tier.",
+		AllowedAttributes: []string{"tier"},
+	}, func() []selfmetrics.Sample {
+		return s.store.RollupRowsWrittenSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.RollupSketchDecodeFailedMetricName,
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Total 1m metric sketch blobs that failed to decode during coarse rollup builds by target tier.",
+		AllowedAttributes: []string{"tier"},
+	}, func() []selfmetrics.Sample {
+		return s.store.RollupSketchDecodeFailedSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
 		Name:              "observe.storage.disk_bytes",
 		Kind:              selfmetrics.KindGauge,
 		Unit:              "byte",

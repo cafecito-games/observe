@@ -13,6 +13,86 @@ import (
 	"database/sql"
 )
 
+const ReadMinuteBucketsForDay = `-- name: ReadMinuteBucketsForDay :many
+SELECT series_id, bucket_ts, count, sum, min, max, last, sketch
+FROM metric_buckets_1m
+ORDER BY bucket_ts ASC
+`
+
+func (q *Queries) ReadMinuteBucketsForDay(ctx context.Context) ([]MetricBuckets1m, error) {
+	rows, err := q.db.QueryContext(ctx, ReadMinuteBucketsForDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MetricBuckets1m
+	for rows.Next() {
+		var i MetricBuckets1m
+		if err := rows.Scan(
+			&i.SeriesID,
+			&i.BucketTs,
+			&i.Count,
+			&i.Sum,
+			&i.Min,
+			&i.Max,
+			&i.Last,
+			&i.Sketch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ReadSeriesSnapshot = `-- name: ReadSeriesSnapshot :one
+SELECT project_id, name, metric_type, unit, service, server_id, environment, release,
+       attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+FROM metric_series
+WHERE series_id = ?
+`
+
+type ReadSeriesSnapshotRow struct {
+	ProjectID      string
+	Name           string
+	MetricType     string
+	Unit           string
+	Service        string
+	ServerID       string
+	Environment    string
+	Release        string
+	AttrsCanonical string
+	AttrsHash      []byte
+	FirstSeenTs    int64
+	LastSeenTs     int64
+}
+
+func (q *Queries) ReadSeriesSnapshot(ctx context.Context, seriesID int64) (ReadSeriesSnapshotRow, error) {
+	row := q.db.QueryRowContext(ctx, ReadSeriesSnapshot, seriesID)
+	var i ReadSeriesSnapshotRow
+	err := row.Scan(
+		&i.ProjectID,
+		&i.Name,
+		&i.MetricType,
+		&i.Unit,
+		&i.Service,
+		&i.ServerID,
+		&i.Environment,
+		&i.Release,
+		&i.AttrsCanonical,
+		&i.AttrsHash,
+		&i.FirstSeenTs,
+		&i.LastSeenTs,
+	)
+	return i, err
+}
+
 const RollupBuckets = `-- name: RollupBuckets :many
 SELECT series_id, bucket_ts, count, sum, min, max, last, sketch
 FROM metric_buckets_10s
