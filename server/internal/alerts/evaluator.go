@@ -763,7 +763,7 @@ func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.Alert
 		window = time.Minute
 	}
 
-	total, err := e.countMatchingLogs(ctx, rule, now.Add(-window), now)
+	total, _, err := e.countMatchingLogs(ctx, rule, now.Add(-window), now)
 	if err != nil {
 		return err
 	}
@@ -786,7 +786,7 @@ func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.Alert
 	})
 }
 
-func (e *Evaluator) countMatchingLogs(ctx context.Context, rule config.AlertRuleEntry, from, to time.Time) (int64, error) {
+func (e *Evaluator) countMatchingLogs(ctx context.Context, rule config.AlertRuleEntry, from, to time.Time) (int64, bool, error) {
 	query := model.LogQuery{
 		Project:  rule.Project,
 		From:     from,
@@ -823,21 +823,26 @@ func (e *Evaluator) countMatchingLogs(ctx context.Context, rule config.AlertRule
 	}
 
 	var total int64
-	for range maxLogPaginationPages {
+	var truncated bool
+	for pageIndex := range maxLogPaginationPages {
 		page, err := e.backend.QueryLogs(ctx, query)
 		if err != nil {
-			return 0, fmt.Errorf("query logs: %w", err)
+			return 0, false, fmt.Errorf("query logs: %w", err)
 		}
 		if page == nil {
 			break
 		}
 		total += int64(len(page.Logs))
-		if !page.HasMore || page.NextCursor == "" || page.NextCursor == query.Cursor {
+		if !page.HasMore {
+			break
+		}
+		if pageIndex == maxLogPaginationPages-1 || page.NextCursor == "" || page.NextCursor == query.Cursor {
+			truncated = true
 			break
 		}
 		query.Cursor = page.NextCursor
 	}
-	return total, nil
+	return total, truncated, nil
 }
 
 func (e *Evaluator) evaluateNewIssueLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {

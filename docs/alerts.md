@@ -319,9 +319,9 @@ destination marked `DEFAULT = true`.
 ### 2. Write `alerts.yaml`
 
 Start by copying [`server/configs/alerts.example.yaml`](../server/configs/alerts.example.yaml) into your
-repository as `alerts.yaml`. It includes one rule of each of Observe's four rule types
-(`metric_threshold`, `log_rate`, `new_issue`, and `absence`), Observe self-telemetry rules, and
-per-route span-derived latency and error-rate rules:
+repository as `alerts.yaml`. It includes one rule of each of Observe's five rule types
+(`metric_threshold`, `log_rate`, `new_issue`, `absence`, and `percent_change`), Observe
+self-telemetry rules, and per-route span-derived latency and error-rate rules:
 
 <!-- example-alerts-yaml:start -->
 ```yaml

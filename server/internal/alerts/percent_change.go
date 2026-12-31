@@ -208,6 +208,17 @@ func (e *Evaluator) warnIfLookbackExceedsRetention(ruleID string, isMetricForm b
 	}
 }
 
+type metricQueryWithOptionsBackend interface {
+	QueryMetricsWithOptions(ctx context.Context, query model.MetricQuery, opts model.QueryOptions) (*model.MetricQueryResult, error)
+}
+
+func (e *Evaluator) queryMetricsExclusiveTo(ctx context.Context, query model.MetricQuery) (*model.MetricQueryResult, error) {
+	if optBackend, ok := e.backend.(metricQueryWithOptionsBackend); ok {
+		return optBackend.QueryMetricsWithOptions(ctx, query, model.QueryOptions{ExclusiveTo: true})
+	}
+	return e.backend.QueryMetrics(ctx, query)
+}
+
 func (e *Evaluator) evaluatePercentChangeLogsLocked(
 	ctx context.Context,
 	rule config.AlertRuleEntry,
@@ -218,13 +229,19 @@ func (e *Evaluator) evaluatePercentChangeLogsLocked(
 	floor float64,
 	now time.Time,
 ) error {
-	currentCount, err := e.countMatchingLogs(ctx, rule, currentFrom, currentTo)
+	currentCount, currentTruncated, err := e.countMatchingLogs(ctx, rule, currentFrom, currentTo)
 	if err != nil {
 		return fmt.Errorf("query current logs: %w", err)
 	}
-	baselineCount, err := e.countMatchingLogs(ctx, rule, baselineFrom, baselineTo)
+	if currentTruncated {
+		return fmt.Errorf("query current logs: pagination limit (%d pages) exceeded; cannot compute percent change", maxLogPaginationPages)
+	}
+	baselineCount, baselineTruncated, err := e.countMatchingLogs(ctx, rule, baselineFrom, baselineTo)
 	if err != nil {
 		return fmt.Errorf("query baseline logs: %w", err)
+	}
+	if baselineTruncated {
+		return fmt.Errorf("query baseline logs: pagination limit (%d pages) exceeded; cannot compute percent change", maxLogPaginationPages)
 	}
 
 	decision := computePercentChangeDecision(
@@ -280,7 +297,7 @@ func (e *Evaluator) evaluatePercentChangeMetricsLocked(
 		return fmt.Errorf("query current metrics: %w", err)
 	}
 
-	baselineResult, err := e.backend.QueryMetrics(ctx, model.MetricQuery{
+	baselineResult, err := e.queryMetricsExclusiveTo(ctx, model.MetricQuery{
 		Project:      rule.Project,
 		Name:         rule.Metric,
 		From:         baselineFrom,
@@ -456,12 +473,12 @@ func percentChangeSummary(rule config.AlertRuleEntry, groupKey string, window ti
 	case percentChangeZeroBaseline:
 		return fmt.Sprintf(
 			"Percent change for %s not breaching: undefined against zero baseline (current=%s, baseline=%s vs %s)",
-			target, formatNumber(decision.currentValue), formatNumber(decision.baselineValue), baselineDesc,
+			target, formatFiniteNumber(decision.currentValue), formatFiniteNumber(decision.baselineValue), baselineDesc,
 		)
 	case percentChangeNonFiniteChange:
 		return fmt.Sprintf(
 			"Percent change for %s not breaching: computed change is non-finite (current=%s, baseline=%s vs %s)",
-			target, formatNumber(decision.currentValue), formatNumber(decision.baselineValue), baselineDesc,
+			target, formatFiniteNumber(decision.currentValue), formatFiniteNumber(decision.baselineValue), baselineDesc,
 		)
 	case percentChangeBelowFloor:
 		changeStr := "n/a"
@@ -470,8 +487,8 @@ func percentChangeSummary(rule config.AlertRuleEntry, groupKey string, window ti
 		}
 		return fmt.Sprintf(
 			"Percent change for %s not breaching: current=%s is at or below floor %s (baseline=%s vs %s, change=%s)",
-			target, formatNumber(decision.currentValue), formatNumber(decision.floor),
-			formatNumber(decision.baselineValue), baselineDesc, changeStr,
+			target, formatFiniteNumber(decision.currentValue), formatFiniteNumber(decision.floor),
+			formatFiniteNumber(decision.baselineValue), baselineDesc, changeStr,
 		)
 	default:
 		stateWord := "within bound"
@@ -479,24 +496,56 @@ func percentChangeSummary(rule config.AlertRuleEntry, groupKey string, window ti
 			stateWord = "breached bound"
 		}
 		changeStr := "n/a"
-		if decision.changePercent != nil {
-			changeStr = formatPercent(*decision.changePercent)
-		}
 		boundStr := ""
-		if rule.ChangePercent != nil {
-			boundStr = formatPercent(*rule.ChangePercent)
+		if decision.changePercent != nil && rule.ChangePercent != nil {
+			changeStr, boundStr = formatPercentBoundPair(*decision.changePercent, rule.Op, *rule.ChangePercent, decision.breaching)
+		} else {
+			if decision.changePercent != nil {
+				changeStr = formatPercent(*decision.changePercent)
+			}
+			if rule.ChangePercent != nil {
+				boundStr = formatPercent(*rule.ChangePercent)
+			}
 		}
 		return fmt.Sprintf(
 			"Percent change for %s = %s (current=%s, baseline=%s vs %s) %s (%s %s)",
-			target, changeStr, formatNumber(decision.currentValue),
-			formatNumber(decision.baselineValue), baselineDesc,
+			target, changeStr, formatFiniteNumber(decision.currentValue),
+			formatFiniteNumber(decision.baselineValue), baselineDesc,
 			stateWord, rule.Op, boundStr,
 		)
 	}
 }
 
-func formatPercent(value float64) string {
+func formatFiniteNumber(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return "non-finite"
+	}
+	return formatNumber(value)
+}
+
+func roundToTwoDecimals(value float64) float64 {
 	rounded := math.Round(value*100) / 100
+	if rounded == 0 {
+		return 0
+	}
+	return rounded
+}
+
+func formatExactPercent(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return "non-finite"
+	}
+	if value == 0 {
+		return "0%"
+	}
+	return formatNumber(value) + "%"
+}
+
+func formatPercent(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return "non-finite"
+	}
+	rounded := roundToTwoDecimals(value)
 	if rounded == 0 {
 		if value != 0 {
 			return formatNumber(value) + "%"
@@ -504,6 +553,18 @@ func formatPercent(value float64) string {
 		return "0%"
 	}
 	return formatNumber(rounded) + "%"
+}
+
+func formatPercentBoundPair(observed float64, op string, bound float64, breaching bool) (string, string) {
+	if math.IsNaN(observed) || math.IsInf(observed, 0) {
+		return "non-finite", formatPercent(bound)
+	}
+	roundedObs := roundToTwoDecimals(observed)
+	roundedBound := roundToTwoDecimals(bound)
+	if compareOp(roundedObs, op, roundedBound) != breaching || (roundedObs == roundedBound && observed != bound) {
+		return formatExactPercent(observed), formatExactPercent(bound)
+	}
+	return formatPercent(observed), formatPercent(bound)
 }
 
 func buildPercentChangeTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
@@ -541,18 +602,50 @@ func buildPercentChangeTriageCommand(rule config.AlertRuleEntry, groupKey string
 		return strings.Join(parts, " ")
 	}
 
+	service := rule.Service
+	serverID := rule.ServerID
+	var environment, release string
+	attrs := make(map[string]string)
+	for key, value := range rule.Where {
+		switch key {
+		case "service":
+			if service == "" {
+				service = value
+			}
+		case "server_id":
+			if serverID == "" {
+				serverID = value
+			}
+		case "environment":
+			environment = value
+		case "release":
+			release = value
+		default:
+			attrs[key] = value
+		}
+	}
+
 	parts := []string{"observe", "logs", "query"}
 	if rule.Project != "" {
 		parts = append(parts, "--project", rule.Project)
 	}
-	if rule.Service != "" {
-		parts = append(parts, "--service", rule.Service)
+	if service != "" {
+		parts = append(parts, "--service", service)
 	}
-	if rule.ServerID != "" {
-		parts = append(parts, "--server", rule.ServerID)
+	if serverID != "" {
+		parts = append(parts, "--server", serverID)
+	}
+	if environment != "" {
+		parts = append(parts, "--env", environment)
+	}
+	if release != "" {
+		parts = append(parts, "--release", release)
 	}
 	if len(rule.Levels) > 0 {
 		parts = append(parts, "--level", strings.Join(rule.Levels, ","))
+	}
+	for _, key := range slices.Sorted(maps.Keys(attrs)) {
+		parts = append(parts, "--attr", fmt.Sprintf("%s=%s", key, attrs[key]))
 	}
 	if rule.Search != "" {
 		parts = append(parts, "--q", fmt.Sprintf("%q", rule.Search))

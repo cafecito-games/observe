@@ -882,8 +882,8 @@ func (s *Store) EffectiveLogRetention() time.Duration {
 	return retentionDaysDuration(days)
 }
 
-// EffectiveMetricRetention returns the store's longest active metric retention
-// horizon across daily partitions and enabled coarse rollup tiers.
+// EffectiveMetricRetention returns the store's effective hot retention horizon
+// for raw daily metric partitions read by alert evaluation queries.
 func (s *Store) EffectiveMetricRetention() time.Duration {
 	if s == nil {
 		return 0
@@ -891,11 +891,6 @@ func (s *Store) EffectiveMetricRetention() time.Duration {
 	days := s.cfg.RetentionDays
 	if days <= 0 {
 		days = config.DefaultRetentionDays
-	}
-	for _, tier := range s.cfg.EffectiveMetricRollupTiers() {
-		if tier.RetentionDays > days {
-			days = tier.RetentionDays
-		}
 	}
 	return retentionDaysDuration(days)
 }

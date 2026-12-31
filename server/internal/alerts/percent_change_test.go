@@ -735,7 +735,7 @@ func TestEvaluator_PercentChangeRetentionWarning(t *testing.T) {
 	assert.Contains(t, logBuf.String(), "beyond-retention-rule")
 	assert.Contains(t, logBuf.String(), "exceeds store retention")
 
-	t.Run("storage.Store provides effective metric and log retention horizons", func(t *testing.T) {
+	t.Run("storage.Store warns when lag exceeds raw daily retention even with coarse rollups enabled", func(t *testing.T) {
 		t.Parallel()
 
 		st, err := storage.Open(config.StorageConfig{
@@ -747,7 +747,35 @@ func TestEvaluator_PercentChangeRetentionWarning(t *testing.T) {
 		t.Cleanup(func() { _ = st.Close() })
 
 		assert.Equal(t, 14*24*time.Hour, st.EffectiveLogRetention())
-		assert.GreaterOrEqual(t, st.EffectiveMetricRetention(), 14*24*time.Hour)
+		assert.Equal(t, 14*24*time.Hour, st.EffectiveMetricRetention())
+
+		var storeLogBuf bytes.Buffer
+		storeLogger := slog.New(slog.NewTextHandler(&storeLogBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		storeNotifier := &recordingNotifier{}
+		storeEval := NewEvaluator(
+			config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+				ID:            "lag-beyond-raw-retention",
+				Type:          alertrule.TypePercentChange,
+				Project:       "game",
+				Metric:        "http.duration_ms",
+				Agg:           "p99",
+				Window:        time.Hour,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(720 * time.Hour),
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			}}},
+			st,
+			st,
+			NewSingleNotifierRegistry(storeNotifier),
+			WithClock(func() time.Time { return now }),
+			WithLogger(storeLogger),
+		)
+
+		require.NoError(t, storeEval.EvaluateOnce(ctx))
+		assert.Empty(t, storeNotifier.snapshot())
+		assert.Contains(t, storeLogBuf.String(), "lag-beyond-raw-retention")
+		assert.Contains(t, storeLogBuf.String(), "exceeds store retention")
 	})
 }
 
@@ -1170,6 +1198,7 @@ func TestBuildTriageCommandAndTestRule_PercentChange(t *testing.T) {
 		Service:       "gameserver",
 		ServerID:      "node-1",
 		Levels:        []string{"error", "fatal"},
+		Where:         map[string]string{"environment": "prod", "release": "v1.2.3", "region": "us-east", "component": "auth"},
 		Search:        "timeout",
 		Window:        time.Hour,
 		Baseline:      alertrule.BaselineLag,
@@ -1179,8 +1208,24 @@ func TestBuildTriageCommandAndTestRule_PercentChange(t *testing.T) {
 	}
 	assert.Equal(
 		t,
-		`observe logs query --project oakhaven --service gameserver --server node-1 --level error,fatal --q "timeout" --since 25h`,
+		`observe logs query --project oakhaven --service gameserver --server node-1 --env prod --release v1.2.3 --level error,fatal --attr component=auth --attr region=us-east --q "timeout" --since 25h`,
 		buildTriageCommand(logRule, ""),
+	)
+
+	logWhereOnlyRule := config.AlertRuleEntry{
+		ID:            "log-where-service",
+		Type:          alertrule.TypePercentChange,
+		Levels:        []string{"error"},
+		Where:         map[string]string{"service": "worker", "server_id": "node-9"},
+		Window:        5 * time.Minute,
+		Baseline:      alertrule.BaselinePrevious,
+		Op:            ">",
+		ChangePercent: new(float64(50)),
+	}
+	assert.Equal(
+		t,
+		"observe logs query --service worker --server node-9 --level error --since 1h",
+		buildTriageCommand(logWhereOnlyRule, ""),
 	)
 
 	notifier := &recordingNotifier{}
@@ -1198,4 +1243,253 @@ func TestBuildTriageCommandAndTestRule_PercentChange(t *testing.T) {
 	assert.InDelta(t, 100.0, *events[0].Threshold, 1e-9)
 	assert.Equal(t, ">", events[0].Operator)
 	assert.Contains(t, events[0].TriageCommand, "--since 169h")
+}
+
+func TestEvaluator_PercentChangeBaselineExcludesCurrentWindowBoundaryBucket(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	st, err := storage.Open(config.StorageConfig{
+		DataDir:       t.TempDir(),
+		RetentionDays: 14,
+		FlushInterval: 20 * time.Millisecond,
+	}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+
+	// Ingest 10 samples at 12:01:05 (value 1) and 10 samples at 12:01:30 (value 5),
+	// with zero samples in the preceding window [12:00:00, 12:01:00).
+	// The 12:01:00 10s bucket belongs solely to the current window and must NOT
+	// leak into the baseline read.
+	evalNow := time.Date(2026, 12, 31, 12, 2, 0, 0, time.UTC)
+	samples := make([]model.MetricSample, 0, 20)
+	for i := range 10 {
+		samples = append(samples, model.MetricSample{
+			Timestamp: time.Date(2026, 12, 31, 12, 1, 5, i*1000, time.UTC),
+			ProjectID: "1",
+			Name:      "game.tick.duration_ms",
+			Type:      model.MetricTypeGauge,
+			Value:     1,
+		})
+	}
+	for i := range 10 {
+		samples = append(samples, model.MetricSample{
+			Timestamp: time.Date(2026, 12, 31, 12, 1, 30, i*1000, time.UTC),
+			ProjectID: "1",
+			Name:      "game.tick.duration_ms",
+			Type:      model.MetricTypeGauge,
+			Value:     5,
+		})
+	}
+	require.NoError(t, st.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    evalNow,
+		Metrics:   samples,
+	}))
+	require.NoError(t, st.Flush(ctx))
+
+	notifier := &recordingNotifier{}
+	eval := NewEvaluator(
+		config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+			ID:                 "boundary-isolation",
+			Type:               alertrule.TypePercentChange,
+			Project:            "game",
+			Metric:             "game.tick.duration_ms",
+			Agg:                "avg",
+			Window:             time.Minute,
+			Baseline:           alertrule.BaselinePrevious,
+			Op:                 ">",
+			ChangePercent:      new(float64(50)),
+			MinSamples:         new(int64(10)),
+			MinBaselineSamples: new(int64(10)),
+		}}},
+		st,
+		st,
+		NewSingleNotifierRegistry(notifier),
+		WithClock(func() time.Time { return evalNow }),
+	)
+
+	require.NoError(t, eval.EvaluateOnce(ctx))
+	assert.Empty(t, notifier.snapshot(), "current-window 12:01:00 bucket must not bleed into baseline")
+
+	states, err := st.LoadAlertStates(ctx)
+	require.NoError(t, err)
+	require.Len(t, states, 1)
+	assert.Equal(t, model.AlertStatusOK, states[0].State)
+	assert.Contains(t, states[0].LastMessage, "baseline (previous 1m0s) unavailable with 0 samples")
+}
+
+func TestEvaluator_PercentChangeTruncatedLogPaginationFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name             string
+		truncateCurrent  bool
+		truncateBaseline bool
+	}{
+		{name: "current log window truncated", truncateCurrent: true},
+		{name: "baseline log window truncated", truncateBaseline: true},
+		{name: "both log windows truncated", truncateCurrent: true, truncateBaseline: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			seedState := model.AlertState{
+				RuleID:      "saturated-log-rule",
+				GroupKey:    "",
+				State:       model.AlertStatusFiring,
+				Severity:    "critical",
+				Since:       now.Add(-10 * time.Minute),
+				LastEval:    now.Add(-time.Minute),
+				LastValue:   new(float64(200)),
+				LastMessage: "prior firing log spike",
+			}
+			store := newMemAlertStore()
+			require.NoError(t, store.SaveAlertState(ctx, seedState))
+
+			pageSeq := 0
+			backend := &fakeBackend{
+				logResult: func(q model.LogQuery) (*model.LogPage, error) {
+					pageSeq++
+					isCurrent := q.To.Equal(now)
+					shouldTruncate := (isCurrent && tc.truncateCurrent) || (!isCurrent && tc.truncateBaseline)
+					if shouldTruncate {
+						return &model.LogPage{
+							Logs:       make([]model.LogRecord, 100),
+							HasMore:    true,
+							NextCursor: "cursor-" + time.Duration(pageSeq).String(),
+						}, nil
+					}
+					return &model.LogPage{
+						Logs:    make([]model.LogRecord, 20),
+						HasMore: false,
+					}, nil
+				},
+			}
+
+			notifier := &recordingNotifier{}
+			eval := NewEvaluator(
+				config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+					ID:             "saturated-log-rule",
+					Type:           alertrule.TypePercentChange,
+					Levels:         []string{"error"},
+					Window:         5 * time.Minute,
+					Baseline:       alertrule.BaselinePrevious,
+					Op:             ">",
+					ChangePercent:  new(float64(100)),
+					NotifyResolved: true,
+				}}},
+				backend,
+				store,
+				NewSingleNotifierRegistry(notifier),
+				WithClock(func() time.Time { return now }),
+			)
+
+			err := eval.EvaluateOnce(ctx)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "pagination limit")
+			assert.Empty(t, notifier.snapshot(), "truncated pagination must not falsely resolve a firing alert")
+
+			states, loadErr := store.LoadAlertStates(ctx)
+			require.NoError(t, loadErr)
+			require.Len(t, states, 1)
+			assert.Equal(t, seedState, states[0])
+		})
+	}
+}
+
+func TestEvaluator_PercentChangeNonFiniteResolveOmitsInfAndNaNFromSummary(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	curTime := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	currentVal := 50.0
+	backend := &fakeBackend{
+		metricResult: func(q model.MetricQuery) (*model.MetricQueryResult, error) {
+			val := 20.0
+			if q.To.Equal(curTime) {
+				val = currentVal
+			}
+			return &model.MetricQueryResult{
+				Name:   q.Name,
+				Series: []model.MetricSeriesResult{makeMetricSeries(q.Name, "sum", val, 20, nil)},
+			}, nil
+		},
+	}
+
+	store := newMemAlertStore()
+	notifier := &recordingNotifier{}
+	eval := NewEvaluator(
+		config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+			ID:             "overflow-sum-rule",
+			Type:           alertrule.TypePercentChange,
+			Metric:         "game.bytes",
+			Agg:            "sum",
+			Window:         5 * time.Minute,
+			Baseline:       alertrule.BaselinePrevious,
+			Op:             ">",
+			ChangePercent:  new(float64(100)),
+			NotifyResolved: true,
+		}}},
+		backend,
+		store,
+		NewSingleNotifierRegistry(notifier),
+		WithClock(func() time.Time { return curTime }),
+	)
+
+	// Tick 1: fires normally.
+	require.NoError(t, eval.EvaluateOnce(ctx))
+	require.Len(t, notifier.snapshot(), 1)
+	assert.Equal(t, TransitionFiring, notifier.snapshot()[0].Transition)
+
+	// Tick 2: current sum overflows to +Inf -> resolves without leaking "Inf" or "NaN".
+	currentVal = math.Inf(1)
+	curTime = curTime.Add(time.Minute)
+	require.NoError(t, eval.EvaluateOnce(ctx))
+
+	events := notifier.snapshot()
+	require.Len(t, events, 2)
+	assert.Equal(t, TransitionResolved, events[1].Transition)
+	assert.Nil(t, events[1].ObservedValue)
+	assert.NotContains(t, events[1].Summary, "Inf")
+	assert.NotContains(t, events[1].Summary, "NaN")
+	assert.Contains(t, events[1].Summary, "non-finite")
+}
+
+func TestPercentChangeSummary_PreservesPrecisionAtComparisonBoundary(t *testing.T) {
+	t.Parallel()
+
+	rule := config.AlertRuleEntry{
+		ID:            "boundary-precision",
+		Type:          alertrule.TypePercentChange,
+		Metric:        "http.requests",
+		Agg:           "sum",
+		Window:        5 * time.Minute,
+		Baseline:      alertrule.BaselinePrevious,
+		Op:            ">",
+		ChangePercent: new(float64(25)),
+	}
+
+	// 50,001 vs 40,000 is exactly +25.0025%, which breaches `> 25%`.
+	// Rounding to 2 decimals would display "25% ... breached bound (> 25%)";
+	// summary must preserve full precision so prose agrees with the decision.
+	decision := computePercentChangeDecision(
+		metricWindowSample{value: 50001, hasValue: true, samples: 20},
+		metricWindowSample{value: 40000, hasValue: true, samples: 20},
+		rule.Op,
+		*rule.ChangePercent,
+		10,
+		10,
+		0,
+	)
+	require.True(t, decision.breaching)
+	summary := percentChangeSummary(rule, "", rule.Window, decision)
+	assert.Contains(t, summary, "25.0025%")
+	assert.Contains(t, summary, "breached bound (> 25%)")
 }
