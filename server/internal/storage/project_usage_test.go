@@ -6,6 +6,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"sync"
@@ -754,4 +755,281 @@ func TestProjectUsageUnattributableMetricBucketsFailClosed(t *testing.T) {
 	assert.True(t, reopened.IsProjectUsageUnavailable(), "unattributable metric buckets must fail closed as unavailable rather than silently reporting 0")
 	_, err = reopened.ProjectRetainedBytes("1")
 	require.ErrorIs(t, err, ErrProjectUsageUnavailable)
+}
+
+func TestProjectUsageCoarseRollupsAddPruneReconcileAndKeyIsolation(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := openTestUsageStore(t, dataDir, 30)
+
+	// Ingest a daily metric for project "2" on 2026-01-01 so meta.db holds a
+	// series entry we can use to verify the meta.db attribution fallback when
+	// the coarse file's metric_series snapshot lacks that series.
+	day := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "2",
+		SentAt:    day,
+		Metrics: []model.MetricSample{{
+			ProjectID: "2",
+			Timestamp: day,
+			Name:      "backend.fallback_metric",
+			Type:      model.MetricTypeCounter,
+			Value:     3,
+		}},
+		Logs: []model.LogRecord{{
+			ProjectID: "1",
+			Timestamp: day,
+			Level:     "info",
+			Body:      "daily log on 2026-01-01",
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	dailyProj1Before, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	dailyProj2Before, err := store.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+
+	// Find the series_id assigned in meta.db for project "2".
+	var proj2SeriesID int64
+	require.NoError(t, store.metaReadDB.QueryRowContext(ctx,
+		`SELECT series_id FROM metric_series WHERE project_id = '2' AND name = 'backend.fallback_metric'`,
+	).Scan(&proj2SeriesID))
+
+	// Create 1h/2026-01 coarse rollup partition with:
+	// - series_id 9001 attributed solely via the file's own metric_series snapshot (project "1"),
+	//   2 buckets with 100-byte and 50-byte sketch blobs -> 2*64 + 150 = 278 bytes.
+	// - proj2SeriesID NOT in the file's metric_series snapshot, falling back to meta.db (project "2"),
+	//   3 buckets with NULL sketch -> 3*64 = 192 bytes.
+	res1h, ok := config.MetricResolutionByName("1h")
+	require.True(t, ok)
+	const (
+		snapshotSeriesID = int64(9001)
+		sketchBytes1     = 100
+		sketchBytes2     = 50
+		expectedProj1    = 2*metricBucketRowFixedBytes + sketchBytes1 + sketchBytes2
+		expectedProj2    = 3 * metricBucketRowFixedBytes
+	)
+
+	require.NoError(t, store.withWriteRollupPartitionUsage(res1h, "2026-01", func(db *sql.DB) (map[string]int64, error) {
+		tx, txErr := db.BeginTx(ctx, nil)
+		if txErr != nil {
+			return nil, txErr
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		if _, execErr := tx.ExecContext(ctx, `
+			INSERT INTO metric_series (
+				series_id, project_id, name, metric_type, unit, service, server_id,
+				environment, release, attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+			) VALUES (?, ?, ?, ?, '', '', '', '', '', '{}', ?, ?, ?)`,
+			snapshotSeriesID, "1", "web.coarse_latency", "distribution",
+			bytes.Repeat([]byte{1}, 16), int64(1767225600), int64(1767229200),
+		); execErr != nil {
+			return nil, execErr
+		}
+		if _, execErr := tx.ExecContext(ctx, `
+			INSERT INTO metric_buckets (series_id, bucket_ts, count, sum, min, max, last, sketch)
+			VALUES
+				(?, 1767225600, 10, 100.0, 5.0, 20.0, 12.0, ?),
+				(?, 1767229200, 5, 50.0, 4.0, 15.0, 9.0, ?),
+				(?, 1767225600, 1, 1.0, 1.0, 1.0, 1.0, NULL),
+				(?, 1767229200, 2, 2.0, 1.0, 1.0, 1.0, NULL),
+				(?, 1767232800, 3, 3.0, 1.0, 1.0, 1.0, NULL)`,
+			snapshotSeriesID, bytes.Repeat([]byte("S"), sketchBytes1),
+			snapshotSeriesID, bytes.Repeat([]byte("T"), sketchBytes2),
+			proj2SeriesID,
+			proj2SeriesID,
+			proj2SeriesID,
+		); execErr != nil {
+			return nil, execErr
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			return nil, commitErr
+		}
+		return map[string]int64{
+			"1": expectedProj1,
+			"2": expectedProj2,
+		}, nil
+	}))
+
+	computed, err := store.computeRollupPeriodUsage(ctx, "1h", "2026-01")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{
+		"1": expectedProj1,
+		"2": expectedProj2,
+	}, computed)
+
+	// Verify key namespace isolation: rollup key never collides with day key.
+	rollupKey := rollupHandleKey("1h", "2026-01")
+	assert.Equal(t, "rollup:1h:2026-01", rollupKey)
+	assert.NotEqual(t, "2026-01-01", rollupKey)
+
+	// Live serialized write+delta accounting must match ReconcileProjectUsage byte-for-byte.
+	withRollupProj1, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	withRollupProj2, err := store.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+	assert.Equal(t, dailyProj1Before+expectedProj1, withRollupProj1)
+	assert.Equal(t, dailyProj2Before+expectedProj2, withRollupProj2)
+
+	require.NoError(t, store.ReconcileProjectUsage(ctx))
+	reconciledProj1, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	reconciledProj2, err := store.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+	assert.Equal(t, withRollupProj1, reconciledProj1)
+	assert.Equal(t, withRollupProj2, reconciledProj2)
+
+	// Restart store and verify warmProjectUsage rebuilds daily + coarse totals exactly.
+	require.NoError(t, store.Close())
+	reopened := openTestUsageStore(t, dataDir, 30)
+	defer func() { _ = reopened.Close() }()
+
+	warmedProj1, err := reopened.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	warmedProj2, err := reopened.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+	assert.Equal(t, withRollupProj1, warmedProj1)
+	assert.Equal(t, withRollupProj2, warmedProj2)
+
+	// Pruning the daily partition leaves the coarse rollup contribution intact.
+	require.NoError(t, reopened.pruneDay("2026-01-01"))
+	afterDayPruneProj1, err := reopened.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	afterDayPruneProj2, err := reopened.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+	assert.Equal(t, int64(expectedProj1), afterDayPruneProj1)
+	assert.Equal(t, int64(expectedProj2), afterDayPruneProj2)
+
+	// Reopening with 0 daily partitions and 1 coarse partition still warms accurately.
+	require.NoError(t, reopened.Close())
+	coarseOnly := openTestUsageStore(t, dataDir, 30)
+	defer func() { _ = coarseOnly.Close() }()
+
+	coarseOnlyProj1, err := coarseOnly.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	coarseOnlyProj2, err := coarseOnly.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+	assert.Equal(t, int64(expectedProj1), coarseOnlyProj1)
+	assert.Equal(t, int64(expectedProj2), coarseOnlyProj2)
+
+	// Pruning the coarse period drops its usage contribution to zero, matching ReconcileProjectUsage.
+	require.NoError(t, coarseOnly.pruneRollupPeriod("1h", "2026-01"))
+	afterRollupPruneProj1, err := coarseOnly.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	afterRollupPruneProj2, err := coarseOnly.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+	assert.Zero(t, afterRollupPruneProj1)
+	assert.Zero(t, afterRollupPruneProj2)
+
+	require.NoError(t, coarseOnly.ReconcileProjectUsage(ctx))
+	finalProj1, err := coarseOnly.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	finalProj2, err := coarseOnly.ProjectRetainedBytes("2")
+	require.NoError(t, err)
+	assert.Zero(t, finalProj1)
+	assert.Zero(t, finalProj2)
+}
+
+func TestProjectUsageConcurrentWarmupAndRollupWritesNeverDoubleCount(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := openTestUsageStore(t, dataDir, 30)
+	defer func() { _ = store.Close() }()
+
+	res1h, ok := config.MetricResolutionByName("1h")
+	require.True(t, ok)
+
+	// Seed the series snapshot row once before concurrent bucket writes.
+	const seriesID = int64(8101)
+	require.NoError(t, store.withWriteRollupPartition(res1h, "2026-02", func(db *sql.DB) error {
+		_, err := db.ExecContext(ctx, `
+			INSERT INTO metric_series (
+				series_id, project_id, name, metric_type, unit, service, server_id,
+				environment, release, attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+			) VALUES (?, '1', 'web.concurrent_rollup', 'distribution', '', '', '', '', '', '{}', ?, 1769904000, 1769904000)`,
+			seriesID, bytes.Repeat([]byte{2}, 16),
+		)
+		return err
+	}))
+
+	const (
+		numWriters    = 4
+		writesPerWork = 15
+		sketchLen     = 48
+		bytesPerRow   = metricBucketRowFixedBytes + sketchLen
+	)
+
+	stopWarmup := make(chan struct{})
+	errCh := make(chan error, 32)
+	var warmupWG sync.WaitGroup
+	for range 2 {
+		warmupWG.Go(func() {
+			for {
+				select {
+				case <-stopWarmup:
+					return
+				default:
+				}
+				if err := store.warmProjectUsageRollupPeriod(ctx, "1h", "2026-02"); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		})
+	}
+
+	var writerWG sync.WaitGroup
+	for worker := range numWriters {
+		writerWG.Go(func() {
+			for iter := range writesPerWork {
+				bucketTS := int64(1769904000 + (worker*writesPerWork+iter)*3600)
+				if err := store.withWriteRollupPartitionUsage(res1h, "2026-02", func(db *sql.DB) (map[string]int64, error) {
+					tx, txErr := db.BeginTx(ctx, nil)
+					if txErr != nil {
+						return nil, txErr
+					}
+					defer func() { _ = tx.Rollback() }()
+					if _, execErr := tx.ExecContext(ctx, `
+						INSERT INTO metric_buckets (series_id, bucket_ts, count, sum, min, max, last, sketch)
+						VALUES (?, ?, 1, 1.0, 1.0, 1.0, 1.0, ?)`,
+						seriesID, bucketTS, bytes.Repeat([]byte("K"), sketchLen),
+					); execErr != nil {
+						return nil, execErr
+					}
+					if commitErr := tx.Commit(); commitErr != nil {
+						return nil, commitErr
+					}
+					return map[string]int64{"1": bytesPerRow}, nil
+				}); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		})
+	}
+
+	writerWG.Wait()
+	close(stopWarmup)
+	warmupWG.Wait()
+	close(errCh)
+
+	for runErr := range errCh {
+		require.NoError(t, runErr)
+	}
+
+	expectedTotal := int64(numWriters * writesPerWork * bytesPerRow)
+	liveTotal, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, expectedTotal, liveTotal, "concurrent warmup + serialized rollup writes must never double-count")
+
+	require.NoError(t, store.ReconcileProjectUsage(ctx))
+	reconciledTotal, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, expectedTotal, reconciledTotal)
 }

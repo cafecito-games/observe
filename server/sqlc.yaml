@@ -30,3 +30,12 @@ sql:
         out: internal/partitiondb
         emit_exported_queries: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: internal/storage/schema/rollup.sql
+    queries: internal/storage/queries/rollup
+    gen:
+      go:
+        package: rollupdb
+        out: internal/rollupdb
+        emit_exported_queries: true
+        omit_unused_structs: true

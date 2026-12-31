@@ -16,7 +16,7 @@ cp -R internal/storage/{queries,schema} "$work/internal/storage/"
     GOWORK=off go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0 generate
 )
 
-for package in metadb partitiondb; do
+for package in metadb partitiondb rollupdb; do
     target="internal/$package"
     for file in "$work/$target"/*.go; do
         {

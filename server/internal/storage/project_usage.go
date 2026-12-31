@@ -17,6 +17,7 @@ import (
 	"github.com/cafecito-games/observe/server/internal/metadb"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/partitiondb"
+	"github.com/cafecito-games/observe/server/internal/rollupdb"
 )
 
 const (
@@ -612,23 +613,33 @@ func (s *Store) warmProjectUsage(ctx context.Context) error {
 		s.usageWarmup.fail(err)
 		return fmt.Errorf("list partition days for project usage reconcile: %w", err)
 	}
+	coarsePeriods, err := s.listAllKnownRollupPeriods()
+	if err != nil {
+		s.projectUsage.markUnavailable(err)
+		s.usageWarmup.fail(err)
+		return fmt.Errorf("list coarse rollup periods for project usage reconcile: %w", err)
+	}
 
+	totalPartitions := len(days) + len(coarsePeriods)
 	// A partition created after this listing (a day rollover, or the first write
-	// of a new day) needs no baseline: it holds no data from a previous process
-	// lifetime, so its live delta accounting is already exact.
-	s.usageWarmup.begin(len(days))
-	s.logger().Info("reconciling project usage across every daily partition; quota accounting is unavailable until it completes and may take several minutes on a large store",
-		"partitions", len(days),
+	// of a new day or coarse period) needs no baseline: it holds no data from a
+	// previous process lifetime, so its live delta accounting is already exact.
+	s.usageWarmup.begin(totalPartitions)
+	s.logger().Info("reconciling project usage across every daily and coarse rollup partition; quota accounting is unavailable until it completes and may take several minutes on a large store",
+		"partitions", totalPartitions,
+		"daily_partitions", len(days),
+		"rollup_partitions", len(coarsePeriods),
 	)
 
-	for index, day := range days {
+	completed := 0
+	for _, day := range days {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			s.projectUsage.markUnavailable(ctxErr)
 			s.usageWarmup.fail(ctxErr)
 			s.logger().Warn("project usage reconcile cancelled",
 				"partition", day,
-				"completed_partitions", index,
-				"partitions", len(days),
+				"completed_partitions", completed,
+				"partitions", totalPartitions,
 				"elapsed", s.usageWarmup.elapsed().String(),
 			)
 			return ctxErr
@@ -640,19 +651,58 @@ func (s *Store) warmProjectUsage(ctx context.Context) error {
 			s.usageWarmup.fail(dayErr)
 			s.logger().Error("project usage reconcile failed",
 				"partition", day,
-				"completed_partitions", index,
-				"partitions", len(days),
+				"completed_partitions", completed,
+				"partitions", totalPartitions,
 				"elapsed", s.usageWarmup.elapsed().String(),
 				"error", dayErr,
 			)
 			return dayErr
 		}
 
+		completed++
 		s.usageWarmup.completePartition()
 		s.logger().Info("reconciled project usage partition",
 			"partition", day,
-			"progress", fmt.Sprintf("%d/%d", index+1, len(days)),
+			"progress", fmt.Sprintf("%d/%d", completed, totalPartitions),
 			"partition_duration", time.Since(dayStartedAt).String(),
+			"elapsed", s.usageWarmup.elapsed().String(),
+		)
+	}
+
+	for _, ref := range coarsePeriods {
+		rollupKey := rollupHandleKey(ref.resolution.Name, ref.periodKey)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			s.projectUsage.markUnavailable(ctxErr)
+			s.usageWarmup.fail(ctxErr)
+			s.logger().Warn("project usage reconcile cancelled",
+				"partition", rollupKey,
+				"completed_partitions", completed,
+				"partitions", totalPartitions,
+				"elapsed", s.usageWarmup.elapsed().String(),
+			)
+			return ctxErr
+		}
+
+		periodStartedAt := time.Now()
+		if periodErr := s.warmProjectUsageRollupPeriod(ctx, ref.resolution.Name, ref.periodKey); periodErr != nil {
+			s.projectUsage.markUnavailable(periodErr)
+			s.usageWarmup.fail(periodErr)
+			s.logger().Error("project usage reconcile failed",
+				"partition", rollupKey,
+				"completed_partitions", completed,
+				"partitions", totalPartitions,
+				"elapsed", s.usageWarmup.elapsed().String(),
+				"error", periodErr,
+			)
+			return periodErr
+		}
+
+		completed++
+		s.usageWarmup.completePartition()
+		s.logger().Info("reconciled project usage partition",
+			"partition", rollupKey,
+			"progress", fmt.Sprintf("%d/%d", completed, totalPartitions),
+			"partition_duration", time.Since(periodStartedAt).String(),
 			"elapsed", s.usageWarmup.elapsed().String(),
 		)
 	}
@@ -661,10 +711,54 @@ func (s *Store) warmProjectUsage(ctx context.Context) error {
 	notifyProjectUsageObserver(observer, updates)
 	elapsed := s.usageWarmup.finish()
 	s.logger().Info("project usage reconcile complete",
-		"partitions", len(days),
+		"partitions", totalPartitions,
 		"elapsed", elapsed.String(),
 	)
 	return nil
+}
+
+func (s *Store) warmProjectUsageRollupPeriod(ctx context.Context, resolutionName, periodKey string) error {
+	key := rollupHandleKey(resolutionName, periodKey)
+	for attempt := 1; attempt <= projectUsageRebuildAttempts; attempt++ {
+		var (
+			observer ProjectUsageObserver
+			updates  []projectUsageUpdate
+			applied  bool
+		)
+		scanErr := func() error {
+			// Hold rollupWriteMu across generation sampling, SQLite scan, and
+			// replaceDayIfUnchanged so no rollup writer or pruner can commit a
+			// bucket write or unlink the file between reading SQLite and
+			// installing the baseline snapshot.
+			s.rollupWriteMu.Lock()
+			defer s.rollupWriteMu.Unlock()
+
+			generation := s.projectUsage.generationForDay(key)
+			periodUsage, err := s.computeRollupPeriodUsage(ctx, resolutionName, periodKey)
+			if err != nil {
+				return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", resolutionName, periodKey, err)
+			}
+			observer, updates, applied = s.projectUsage.replaceDayIfUnchanged(key, periodUsage, &generation)
+			return nil
+		}()
+		if scanErr != nil {
+			return scanErr
+		}
+		if applied {
+			notifyProjectUsageObserver(observer, updates)
+			return nil
+		}
+		s.logger().Debug("project usage rollup snapshot invalidated by concurrent writes, rescanning",
+			"partition", key,
+			"attempt", attempt,
+		)
+	}
+
+	s.logger().Warn("rescanning project usage rollup partition behind the writer barrier after repeated invalidation",
+		"partition", key,
+		"attempts", projectUsageRebuildAttempts,
+	)
+	return s.reconcileRollupPeriodWithBarrier(ctx, resolutionName, periodKey)
 }
 
 func (s *Store) warmProjectUsageDay(ctx context.Context, day string) error {
@@ -716,7 +810,38 @@ func (s *Store) rebuildProjectUsageDirect(ctx context.Context) error {
 			byDay[day] = dayUsage
 		}
 	}
-	observer, updates := s.projectUsage.replaceAll(byDay)
+
+	var (
+		observer ProjectUsageObserver
+		updates  []projectUsageUpdate
+	)
+	rollupErr := func() error {
+		s.rollupWriteMu.Lock()
+		defer s.rollupWriteMu.Unlock()
+
+		coarsePeriods, listErr := s.listAllKnownRollupPeriods()
+		if listErr != nil {
+			return listErr
+		}
+		for _, ref := range coarsePeriods {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			periodUsage, partErr := s.computeRollupPeriodUsage(ctx, ref.resolution.Name, ref.periodKey)
+			if partErr != nil {
+				return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", ref.resolution.Name, ref.periodKey, partErr)
+			}
+			if len(periodUsage) > 0 {
+				byDay[rollupHandleKey(ref.resolution.Name, ref.periodKey)] = periodUsage
+			}
+		}
+		observer, updates = s.projectUsage.replaceAll(byDay)
+		return nil
+	}()
+	if rollupErr != nil {
+		s.projectUsage.markUnavailable(rollupErr)
+		return rollupErr
+	}
 	notifyProjectUsageObserver(observer, updates)
 	return nil
 }
@@ -788,6 +913,121 @@ func (s *Store) seriesProjectID(seriesID int64) (string, bool) {
 		return "", false
 	}
 	return meta.projectID, true
+}
+
+func (s *Store) reconcileRollupPeriodUsage(ctx context.Context, resolutionName, periodKey string) error {
+	if s == nil || s.projectUsage == nil || resolutionName == "" || periodKey == "" {
+		return nil
+	}
+	var (
+		observer ProjectUsageObserver
+		updates  []projectUsageUpdate
+	)
+	err := func() error {
+		s.rollupWriteMu.Lock()
+		defer s.rollupWriteMu.Unlock()
+
+		periodUsage, computeErr := s.computeRollupPeriodUsage(ctx, resolutionName, periodKey)
+		if computeErr != nil {
+			return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", resolutionName, periodKey, computeErr)
+		}
+		observer, updates = s.projectUsage.replaceDay(rollupHandleKey(resolutionName, periodKey), periodUsage)
+		return nil
+	}()
+	if err != nil {
+		s.projectUsage.markUnavailable(err)
+		return err
+	}
+	notifyProjectUsageObserver(observer, updates)
+	return nil
+}
+
+func (s *Store) reconcileRollupPeriodWithBarrier(ctx context.Context, resolutionName, periodKey string) error {
+	if s == nil || s.projectUsage == nil || resolutionName == "" || periodKey == "" {
+		return nil
+	}
+	if s.readOnly || s.archiveMode {
+		return s.reconcileRollupPeriodUsage(ctx, resolutionName, periodKey)
+	}
+	err := s.runWithWriterBarrier(ctx, func() error {
+		return s.reconcileRollupPeriodUsage(ctx, resolutionName, periodKey)
+	})
+	if err != nil {
+		s.projectUsage.markUnavailable(err)
+	}
+	return err
+}
+
+func (s *Store) computeRollupPeriodUsage(ctx context.Context, resolutionName, periodKey string) (map[string]int64, error) {
+	res, ok := lookupCoarseResolutionExact(resolutionName)
+	if !ok {
+		return nil, fmt.Errorf("unknown coarse rollup resolution %q", resolutionName)
+	}
+	usage := make(map[string]int64)
+	err := s.withReadRollupPartition(res, periodKey, func(db *sql.DB) error {
+		tables, err := listPartitionTables(ctx, db)
+		if err != nil {
+			return err
+		}
+		if !tables["metric_buckets"] {
+			return nil
+		}
+
+		var snapshotSeries map[int64]string
+		loadSnapshotSeries := func() (map[int64]string, error) {
+			if snapshotSeries != nil {
+				return snapshotSeries, nil
+			}
+			snapshotSeries = make(map[int64]string)
+			if !tables["metric_series"] {
+				return snapshotSeries, nil
+			}
+			rows, err := rollupdb.New(db).RollupSeriesProjects(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				snapshotSeries[row.SeriesID] = row.ProjectID
+			}
+			return snapshotSeries, nil
+		}
+
+		bucketRows, err := rollupdb.New(db).RollupBucketUsage(ctx)
+		if err != nil {
+			return fmt.Errorf("sum metric_buckets usage: %w", err)
+		}
+		for _, row := range bucketRows {
+			snapshot, loadErr := loadSnapshotSeries()
+			if loadErr != nil {
+				return fmt.Errorf("load rollup metric_series snapshot: %w", loadErr)
+			}
+			projectID, found := snapshot[row.SeriesID]
+			if !found || projectID == "" {
+				projectID, found = s.seriesProjectID(row.SeriesID)
+			}
+			if (!found || projectID == "") && s.metaReadDB != nil {
+				details, detailsErr := metadb.New(s.metaReadDB).SeriesDetails(ctx, row.SeriesID)
+				if detailsErr == nil && details.ProjectID != "" {
+					projectID = details.ProjectID
+					found = true
+				} else if detailsErr != nil && !errors.Is(detailsErr, sql.ErrNoRows) {
+					return fmt.Errorf("lookup meta.db metric_series %d: %w", row.SeriesID, detailsErr)
+				}
+			}
+			if !found || projectID == "" {
+				if row.RowCount > 0 {
+					return fmt.Errorf("attribute metric_buckets series_id %d in rollup %q/%q: unknown project", row.SeriesID, resolutionName, periodKey)
+				}
+				continue
+			}
+			usage[projectID] += row.RowCount*metricBucketRowFixedBytes + row.SketchBytes
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return usage, nil
 }
 
 func (s *Store) computePartitionDayUsage(ctx context.Context, day string) (map[string]int64, error) {

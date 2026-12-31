@@ -57,6 +57,9 @@ var partitionSchemaSQL string
 //go:embed schema/snapshot.sql
 var partitionSeriesSnapshotSQL string
 
+//go:embed schema/rollup.sql
+var rollupSchemaSQL string
+
 // errPartitionNotReady reports that a day's partition cannot be read yet,
 // either because its schema is still being installed or because the file was
 // pruned. Read paths treat it as a day holding no rows.

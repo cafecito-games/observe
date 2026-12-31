@@ -131,8 +131,8 @@ func (s *Store) SDKDiscardsSnapshot() []model.SDKDiscardCount {
 }
 
 // DiskUsageByPartition returns disk usage in bytes keyed by partition label
-// ("meta", "attachments", and each YYYY-MM-DD daily partition), using the same
-// accounting as Store.Stats.
+// ("meta", "attachments", "rollups", and each YYYY-MM-DD daily partition),
+// using the same accounting as Store.Stats.
 func (s *Store) DiskUsageByPartition() (map[string]int64, error) {
 	if s.archiveMode {
 		return nil, nil
@@ -142,7 +142,7 @@ func (s *Store) DiskUsageByPartition() (map[string]int64, error) {
 		return nil, err
 	}
 
-	breakdown := make(map[string]int64, len(days)+2)
+	breakdown := make(map[string]int64, len(days)+3)
 	var metaBytes int64
 	metaPath := filepath.Join(s.cfg.DataDir, "meta.db")
 	if info, statErr := os.Stat(metaPath); statErr == nil {
@@ -153,6 +153,7 @@ func (s *Store) DiskUsageByPartition() (map[string]int64, error) {
 	}
 	breakdown["meta"] = metaBytes
 	breakdown["attachments"] = dirSizeBytes(filepath.Join(s.cfg.DataDir, "attachments"))
+	breakdown["rollups"] = dirSizeBytes(filepath.Join(s.cfg.DataDir, "rollups"))
 
 	for _, day := range days {
 		partPath := s.partitionPath(day)
