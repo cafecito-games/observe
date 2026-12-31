@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-previous-with-zero-lag
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    baseline: previous
+    lag: 0s
+    op: ">"
+    change_percent: 100

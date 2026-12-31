@@ -22,7 +22,8 @@ import (
 )
 
 type parityExpectation struct {
-	WantError string `json:"want_error"`
+	WantError        string `json:"want_error"`
+	RequiresRuleType string `json:"requires_rule_type"`
 }
 
 func TestAlertRuleValidationParityCorpus(t *testing.T) {
@@ -54,6 +55,12 @@ func TestAlertRuleValidationParityCorpus(t *testing.T) {
 
 		t.Run(fileName, func(t *testing.T) {
 			t.Parallel()
+
+			if tc.RequiresRuleType != "" && os.Getenv("GOWORK") == "off" {
+				if _, registered := alertrule.RuleTypeByName(tc.RequiresRuleType); !registered {
+					t.Skipf("rule type %q is not registered in the pinned sdk/go module during GOWORK=off", tc.RequiresRuleType)
+				}
+			}
 
 			data, readErr := os.ReadFile(filepath.Join(corpusDir, fileName))
 			require.NoError(t, readErr)
@@ -101,13 +108,19 @@ func TestParseRuleSetDefaultsMatchSDK(t *testing.T) {
 func TestParseExampleAlertsYAMLAndJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 
+	if os.Getenv("GOWORK") == "off" {
+		if _, registered := alertrule.RuleTypeByName(alertrule.TypePercentChange); !registered {
+			t.Skip("percent_change rule type is not registered in the pinned sdk/go module during GOWORK=off")
+		}
+	}
+
 	exampleBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "server", "configs", "alerts.example.yaml"))
 	require.NoError(t, err)
 
 	ruleSet, err := alertrules.ParseRuleSet(exampleBytes)
 	require.NoError(t, err)
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 12)
+	assert.Len(t, ruleSet.Rules, 13)
 
 	// Verify rules round-trip through JSON with capitalized wire field names.
 	encoded, err := json.Marshal(ruleSet.Rules)
@@ -117,7 +130,7 @@ func TestParseExampleAlertsYAMLAndJSONRoundTrip(t *testing.T) {
 	dec := json.NewDecoder(bytes.NewReader(encoded))
 	dec.UseNumber()
 	require.NoError(t, dec.Decode(&raw))
-	require.Len(t, raw, 12)
+	require.Len(t, raw, 13)
 	assert.Equal(t, "tick-overrun-p99", raw[0]["ID"])
 	assert.Equal(t, "metric_threshold", raw[0]["Type"])
 	assert.Equal(t, "p99", raw[0]["Agg"])

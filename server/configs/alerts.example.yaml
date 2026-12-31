@@ -201,3 +201,24 @@ rules:
     repeat_interval: 30m
     notify_resolved: true
     notify: infra-critical
+
+  # 13. percent_change: alert when per-route HTTP p95 latency rises >50% versus the previous hour.
+  - id: http-route-latency-regression
+    type: percent_change
+    severity: warning
+    metric: span.duration
+    agg: p95
+    window: 1h
+    where:
+      span.op: http.server
+    group_by:
+      - span.route
+    baseline: previous         # previous | lag
+    op: ">"
+    change_percent: 50         # +50% relative increase over baseline
+    min_samples: 20            # minimum current-window samples (default: 10, 0 opts out)
+    min_baseline_samples: 20   # minimum baseline-window samples (default: 10, 0 opts out)
+    floor: 50                  # ignore current values <= 50 ms regardless of % change
+    for: 5m
+    repeat_interval: 1h
+    notify_resolved: true

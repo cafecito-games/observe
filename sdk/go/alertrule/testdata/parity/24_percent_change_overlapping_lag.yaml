@@ -1,0 +1,11 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-overlapping-lag
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    window: 1h
+    baseline: lag
+    lag: 30m
+    op: ">"
+    change_percent: 100

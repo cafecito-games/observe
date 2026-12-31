@@ -1,0 +1,6 @@
+ruleset: oakhaven-server
+rules:
+  - id: log-with-min-samples
+    type: log_rate
+    op: ">"
+    min_samples: 10

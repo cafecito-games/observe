@@ -83,5 +83,105 @@
     "want_error": "parse alerts ruleset yaml: multiple YAML documents are not supported",
     "check_direct_validate": false,
     "check_rules_only": false
+  },
+  "18_valid_percent_change.yaml": {
+    "want_error": "",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "19_percent_change_missing_baseline.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-missing-baseline]: baseline is required",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "20_percent_change_invalid_baseline.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-invalid-baseline]: invalid baseline \"seasonal\" (must be \"previous\" or \"lag\")",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "21_percent_change_lag_missing.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-lag-missing]: lag is required when baseline is \"lag\"",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "22_percent_change_previous_with_lag.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-previous-with-lag]: lag must not be set when baseline is \"previous\"",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "23_percent_change_previous_with_zero_lag.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-previous-with-zero-lag]: lag must not be set when baseline is \"previous\"",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "24_percent_change_overlapping_lag.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-overlapping-lag]: lag (30m0s) must be at least window (1h0m0s) to avoid overlapping baseline",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "25_percent_change_zero_change_percent.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-zero-change]: change_percent must not be zero",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "26_percent_change_invalid_op.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-invalid-op]: invalid op \"!=\"",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "27_percent_change_both_forms.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-both-forms]: cannot combine metric fields (metric, agg) with log fields (levels, service, server_id, q)",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "28_percent_change_neither_form.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-neither-form]: must specify either metric and agg, or log selectors (levels, service, server_id, q)",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "29_percent_change_metric_without_agg.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-metric-no-agg]: agg is required when metric is set",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "30_percent_change_negative_min_samples.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-neg-min-samples]: min_samples must not be negative",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "31_percent_change_negative_min_baseline_samples.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-neg-min-baseline]: min_baseline_samples must not be negative",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "32_percent_change_negative_floor.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/pc-neg-floor]: floor must not be negative",
+    "check_direct_validate": true,
+    "check_rules_only": true,
+    "requires_rule_type": "percent_change"
+  },
+  "33_percent_change_unknown_field.yaml": {
+    "want_error": "parse alerts ruleset yaml: yaml: unmarshal errors:\n  line 10: field bogus_knob not found in type alertrule.AlertRuleEntry",
+    "check_direct_validate": false,
+    "check_rules_only": false
+  },
+  "34_existing_type_rejects_percent_change_field.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/log-with-min-samples]: min_samples is not supported for log_rate rules",
+    "check_direct_validate": true,
+    "check_rules_only": true
   }
 }

@@ -58,6 +58,22 @@ func WithRuleSetStore(store model.AlertRuleSetStore) EvaluatorOption {
 	}
 }
 
+// RetentionHorizonProvider reports the store's effective retention horizons for
+// metric and log alert lookbacks.
+type RetentionHorizonProvider interface {
+	EffectiveMetricRetention() time.Duration
+	EffectiveLogRetention() time.Duration
+}
+
+// WithRetentionHorizon overrides the effective retention horizons used to warn
+// when a percent_change rule's baseline lookback exceeds stored history.
+func WithRetentionHorizon(metricRetention, logRetention time.Duration) EvaluatorOption {
+	return func(e *Evaluator) {
+		e.metricRetention = metricRetention
+		e.logRetention = logRetention
+	}
+}
+
 type stateKey struct {
 	ruleID   string
 	groupKey string
@@ -65,13 +81,15 @@ type stateKey struct {
 
 // Evaluator periodically evaluates configured alert rules and delivers notifications.
 type Evaluator struct {
-	cfg       config.AlertsConfig
-	backend   model.QueryBackend
-	store     model.AlertStore
-	ruleSets  model.AlertRuleSetStore
-	notifiers *NotifierRegistry
-	clock     func() time.Time
-	logger    *slog.Logger
+	cfg             config.AlertsConfig
+	backend         model.QueryBackend
+	store           model.AlertStore
+	ruleSets        model.AlertRuleSetStore
+	notifiers       *NotifierRegistry
+	clock           func() time.Time
+	logger          *slog.Logger
+	metricRetention time.Duration
+	logRetention    time.Duration
 
 	mu        sync.Mutex
 	loaded    bool
@@ -115,6 +133,10 @@ func NewEvaluator(
 		eval.notifications.Ensure(map[string]string{"notifier": name, "outcome": "sent"})
 		eval.notifications.Ensure(map[string]string{"notifier": name, "outcome": "failed"})
 	}
+	if provider := resolveRetentionHorizonProvider(store, backend); provider != nil {
+		eval.metricRetention = provider.EffectiveMetricRetention()
+		eval.logRetention = provider.EffectiveLogRetention()
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(eval)
@@ -122,6 +144,16 @@ func NewEvaluator(
 	}
 	eval.BindNotifierDependencies(resolvePushTargetStore(store, backend), eval.logger)
 	return eval
+}
+
+func resolveRetentionHorizonProvider(store model.AlertStore, backend model.QueryBackend) RetentionHorizonProvider {
+	if provider, ok := backend.(RetentionHorizonProvider); ok {
+		return provider
+	}
+	if provider, ok := store.(RetentionHorizonProvider); ok {
+		return provider
+	}
+	return nil
 }
 
 // BindNotifierDependencies attaches a push target store and logger to registered notifiers.
@@ -254,9 +286,15 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 	}
 
 	var threshold *float64
-	if rule.Type == alertrule.TypeMetricThreshold || rule.Type == alertrule.TypeLogRate {
+	switch rule.Type {
+	case alertrule.TypeMetricThreshold, alertrule.TypeLogRate:
 		val := rule.Threshold
 		threshold = &val
+	case alertrule.TypePercentChange:
+		if rule.ChangePercent != nil {
+			val := *rule.ChangePercent
+			threshold = &val
+		}
 	}
 
 	notifier, destination, ok := e.notifiers.Resolve(rule.Notify)
@@ -530,6 +568,7 @@ var ruleEvaluators = map[string]ruleEvalFunc{
 	alertrule.TypeLogRate:         (*Evaluator).evaluateLogRateLocked,
 	alertrule.TypeNewIssue:        (*Evaluator).evaluateNewIssueLocked,
 	alertrule.TypeAbsence:         (*Evaluator).evaluateAbsenceLocked,
+	alertrule.TypePercentChange:   (*Evaluator).evaluatePercentChangeLocked,
 }
 
 func (e *Evaluator) evaluateRuleLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
@@ -724,10 +763,34 @@ func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.Alert
 		window = time.Minute
 	}
 
+	total, err := e.countMatchingLogs(ctx, rule, now.Add(-window), now)
+	if err != nil {
+		return err
+	}
+
+	observed := float64(total)
+	breaching := compareOp(observed, rule.Op, rule.Threshold)
+	summary := fmt.Sprintf("Matched %d logs in %s (threshold %s %s)", total, window, rule.Op, formatNumber(rule.Threshold))
+	return e.applyEvaluationLocked(ctx, evalOutcome{
+		rule:         rule,
+		groupKey:     "",
+		breaching:    breaching,
+		observed:     &observed,
+		threshold:    new(rule.Threshold),
+		operator:     rule.Op,
+		summary:      summary,
+		effectiveFor: rule.For,
+		windowFrom:   now.Add(-window),
+		windowTo:     now,
+		now:          now,
+	})
+}
+
+func (e *Evaluator) countMatchingLogs(ctx context.Context, rule config.AlertRuleEntry, from, to time.Time) (int64, error) {
 	query := model.LogQuery{
 		Project:  rule.Project,
-		From:     now.Add(-window),
-		To:       now,
+		From:     from,
+		To:       to,
 		Search:   rule.Search,
 		Levels:   slices.Clone(rule.Levels),
 		Service:  rule.Service,
@@ -763,7 +826,7 @@ func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.Alert
 	for range maxLogPaginationPages {
 		page, err := e.backend.QueryLogs(ctx, query)
 		if err != nil {
-			return fmt.Errorf("query logs: %w", err)
+			return 0, fmt.Errorf("query logs: %w", err)
 		}
 		if page == nil {
 			break
@@ -774,23 +837,7 @@ func (e *Evaluator) evaluateLogRateLocked(ctx context.Context, rule config.Alert
 		}
 		query.Cursor = page.NextCursor
 	}
-
-	observed := float64(total)
-	breaching := compareOp(observed, rule.Op, rule.Threshold)
-	summary := fmt.Sprintf("Matched %d logs in %s (threshold %s %s)", total, window, rule.Op, formatNumber(rule.Threshold))
-	return e.applyEvaluationLocked(ctx, evalOutcome{
-		rule:         rule,
-		groupKey:     "",
-		breaching:    breaching,
-		observed:     &observed,
-		threshold:    new(rule.Threshold),
-		operator:     rule.Op,
-		summary:      summary,
-		effectiveFor: rule.For,
-		windowFrom:   now.Add(-window),
-		windowTo:     now,
-		now:          now,
-	})
+	return total, nil
 }
 
 func (e *Evaluator) evaluateNewIssueLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
@@ -1268,6 +1315,9 @@ func buildTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
 		}
 		parts = append(parts, "--since", "1h")
 		return strings.Join(parts, " ")
+
+	case alertrule.TypePercentChange:
+		return buildPercentChangeTriageCommand(rule, groupKey)
 
 	case alertrule.TypeNewIssue:
 		parts := []string{"observe", "issues", "list"}

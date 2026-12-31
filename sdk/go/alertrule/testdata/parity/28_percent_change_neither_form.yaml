@@ -1,0 +1,7 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-neither-form
+    type: percent_change
+    baseline: previous
+    op: ">"
+    change_percent: 50

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/protocol"
@@ -42,6 +43,12 @@ func extractMarkedYAML(t *testing.T, doc, startMarker, endMarker string) string 
 }
 
 func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
+	if os.Getenv("GOWORK") == "off" {
+		if _, registered := alertrule.RuleTypeByName(alertrule.TypePercentChange); !registered {
+			t.Skip("percent_change rule type is not registered in the pinned sdk/go module during GOWORK=off")
+		}
+	}
+
 	exampleBytes, err := os.ReadFile(filepath.Join("..", "..", "configs", "alerts.example.yaml"))
 	require.NoError(t, err)
 
@@ -50,9 +57,9 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	require.NoError(t, ruleSet.Validate([]string{"game-alerts", "infra-critical"}))
 
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 12)
+	assert.Len(t, ruleSet.Rules, 13)
 
-	seenTypes := make(map[string]bool, 4)
+	seenTypes := make(map[string]bool, 5)
 	seenNotifiers := make(map[string]bool, 2)
 	seenSelfTelemetryIDs := make(map[string]bool, 6)
 	rulesByID := make(map[string]config.AlertRuleEntry, len(ruleSet.Rules))
@@ -68,6 +75,7 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.True(t, seenTypes["log_rate"], "example alerts.yaml must include a log_rate rule")
 	assert.True(t, seenTypes["new_issue"], "example alerts.yaml must include a new_issue rule")
 	assert.True(t, seenTypes["absence"], "example alerts.yaml must include an absence rule")
+	assert.True(t, seenTypes["percent_change"], "example alerts.yaml must include a percent_change rule")
 	assert.True(t, seenNotifiers["game-alerts"], "example alerts.yaml must exercise the default notify destination")
 	assert.True(t, seenNotifiers["infra-critical"], "example alerts.yaml must exercise a per-rule notify override")
 	assert.True(t, seenSelfTelemetryIDs["observe-archive-sync-failed"], "example alerts.yaml must include an archive sync failure rule")
@@ -93,6 +101,21 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.Equal(t, "http.server", errorRateRule.Where[config.SpanOpAttributeKey])
 	assert.Equal(t, config.SpanOutcomeError, errorRateRule.Where[config.SpanOutcomeAttributeKey])
 	assert.Equal(t, []string{config.SpanRouteAttributeKey}, errorRateRule.GroupBy)
+
+	percentChangeRule, hasPercentChangeRule := rulesByID["http-route-latency-regression"]
+	require.True(t, hasPercentChangeRule, "example alerts.yaml must include a percent_change rule")
+	assert.Equal(t, alertrule.TypePercentChange, percentChangeRule.Type)
+	assert.Equal(t, config.SpanDurationMetricName, percentChangeRule.Metric)
+	assert.Equal(t, "p95", percentChangeRule.Agg)
+	assert.Equal(t, alertrule.BaselinePrevious, percentChangeRule.Baseline)
+	require.NotNil(t, percentChangeRule.ChangePercent)
+	assert.InDelta(t, 50.0, *percentChangeRule.ChangePercent, 1e-9)
+	require.NotNil(t, percentChangeRule.MinSamples)
+	assert.Equal(t, int64(20), *percentChangeRule.MinSamples)
+	require.NotNil(t, percentChangeRule.MinBaselineSamples)
+	assert.Equal(t, int64(20), *percentChangeRule.MinBaselineSamples)
+	require.NotNil(t, percentChangeRule.Floor)
+	assert.InDelta(t, 50.0, *percentChangeRule.Floor, 1e-9)
 
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
 	require.NoError(t, err)

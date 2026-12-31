@@ -1,0 +1,39 @@
+ruleset: oakhaven-server
+project: oakhaven
+notify: game-alerts
+
+rules:
+  - id: tick-latency-regression
+    type: percent_change
+    severity: warning
+    metric: game.tick.duration_ms
+    agg: p99
+    window: 5m
+    baseline: previous
+    op: ">"
+    change_percent: 100
+    min_samples: 10
+    min_baseline_samples: 10
+    floor: 5
+  - id: error-log-surge
+    type: percent_change
+    severity: critical
+    levels: [error, fatal]
+    service: gameserver
+    window: 1h
+    baseline: lag
+    lag: 168h
+    op: ">="
+    change_percent: 50
+    min_samples: 0
+    min_baseline_samples: 0
+    floor: 0
+  - id: traffic-collapse
+    type: percent_change
+    severity: critical
+    metric: game.players
+    agg: avg
+    window: 5m
+    baseline: previous
+    op: "<"
+    change_percent: -50
