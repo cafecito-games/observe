@@ -1,0 +1,87 @@
+{
+  "01_valid_all_types.yaml": {
+    "want_error": "",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "02_valid_empty_rules.yaml": {
+    "want_error": "",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "03_unknown_type.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/bad-type]: unknown rule type \"anomaly\"",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "04_missing_metric.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/bad-metric]: metric is required",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "05_missing_agg.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/bad-agg]: agg is required",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "06_invalid_op.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/bad-op]: invalid op \"!=\"",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "07_log_rate_invalid_op.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/bad-log-op]: invalid op \"=\"",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "08_absence_missing_metric.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/bad-absence]: metric is required for absence rule",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "09_negative_window.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/neg-window]: window must not be negative",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "10_negative_for.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/neg-for]: for must not be negative",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "11_negative_repeat_interval.yaml": {
+    "want_error": "alerts.rules[oakhaven-server/neg-repeat]: repeat_interval must not be negative",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "12_duplicate_id.yaml": {
+    "want_error": "ruleset \"oakhaven-server\" rules[1]: duplicate rule id \"dup-rule\"",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "13_slash_in_id.yaml": {
+    "want_error": "ruleset \"oakhaven-server\" rules[0]: rule id \"nested/rule\" must not contain '/'",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "14_bad_id_pattern.yaml": {
+    "want_error": "ruleset \"oakhaven-server\" rules[0]: invalid rule id \"Bad-Rule\" (must match ^[a-z0-9][a-z0-9_-]{0,63}$)",
+    "check_direct_validate": true,
+    "check_rules_only": true
+  },
+  "15_bad_ruleset_name.yaml": {
+    "want_error": "invalid ruleset name \"Oakhaven-Server\" (must match ^[a-z0-9][a-z0-9_-]{0,63}$)",
+    "check_direct_validate": true,
+    "check_rules_only": false
+  },
+  "16_unknown_yaml_field.yaml": {
+    "want_error": "parse alerts ruleset yaml: yaml: unmarshal errors:\n  line 2: field unknown_top_field not found in type alertrule.RuleSetFile",
+    "check_direct_validate": false,
+    "check_rules_only": false
+  },
+  "17_multiple_yaml_docs.yaml": {
+    "want_error": "parse alerts ruleset yaml: multiple YAML documents are not supported",
+    "check_direct_validate": false,
+    "check_rules_only": false
+  }
+}

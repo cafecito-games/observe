@@ -8,24 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 	"github.com/cafecito-games/observe/server/internal/config"
 )
 
 // RuleSetFile is the on-disk form of a repository's alerts.yaml.
-type RuleSetFile struct {
-	RuleSet string                  `yaml:"ruleset"`
-	Project string                  `yaml:"project"`
-	Notify  string                  `yaml:"notify"`
-	Rules   []config.AlertRuleEntry `yaml:"rules"`
-}
+type RuleSetFile = alertrule.RuleSetFile
 
 // IsValidRuleSetName reports whether name matches the allowed ruleset name pattern.
 func IsValidRuleSetName(name string) bool {
-	return config.IsValidNotifierName(name)
+	return alertrule.IsValidIdentifier(name)
 }
 
 // ParseRuleSet decodes and validates an alerts.yaml document, applying
@@ -47,38 +42,12 @@ func ParseRuleSet(data []byte) (RuleSetFile, error) {
 		return RuleSetFile{}, errors.New("parse alerts ruleset yaml: multiple YAML documents are not supported")
 	}
 
-	for index := range file.Rules {
-		rule := &file.Rules[index]
-		if rule.Project == "" && file.Project != "" {
-			rule.Project = file.Project
-		}
-		if rule.Notify == "" && file.Notify != "" {
-			rule.Notify = file.Notify
-		}
-		config.ApplyAlertRuleDefaults(rule)
-	}
+	file.ApplyDefaults()
 
 	if err := file.Validate(nil); err != nil {
 		return RuleSetFile{}, err
 	}
 	return file, nil
-}
-
-// Validate checks the ruleset name and all rules in the file.
-// When destinations is non-nil, every rule's notify destination must be in that
-// set; when nil, destination checks are skipped for offline validation.
-func (f RuleSetFile) Validate(destinations []string) error {
-	var errs []error
-	if strings.TrimSpace(f.RuleSet) == "" {
-		errs = append(errs, errors.New("ruleset is required"))
-	} else if !IsValidRuleSetName(f.RuleSet) {
-		errs = append(errs, fmt.Errorf("invalid ruleset name %q (must match ^[a-z0-9][a-z0-9_-]{0,63}$)", f.RuleSet))
-	}
-
-	if err := ValidateRules(f.Rules, destinations, f.RuleSet); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
 }
 
 // ValidateRules checks a rule slice. destinations, when non-nil, is the set
@@ -87,10 +56,10 @@ func (f RuleSetFile) Validate(destinations []string) error {
 // destinations (an unknown destination is therefore a submit-time error, never
 // a local one). qualify is the ruleset name for error messages.
 func ValidateRules(rules []config.AlertRuleEntry, destinations []string, qualify string) error {
-	return config.ValidateAlertRules(rules, destinations, qualify, true)
+	return alertrule.ValidateRules(rules, destinations, qualify, true)
 }
 
 // QualifyRuleID returns the evaluator's effective ID for a submitted rule.
 func QualifyRuleID(ruleSet, ruleID string) string {
-	return ruleSet + "/" + ruleID
+	return alertrule.QualifyRuleID(ruleSet, ruleID)
 }

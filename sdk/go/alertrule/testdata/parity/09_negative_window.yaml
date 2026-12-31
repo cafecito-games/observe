@@ -1,0 +1,6 @@
+ruleset: oakhaven-server
+rules:
+  - id: neg-window
+    type: log_rate
+    op: ">"
+    window: -1s

@@ -1,0 +1,32 @@
+ruleset: oakhaven-server
+project: oakhaven
+notify: game-alerts
+
+rules:
+  - id: slow-tick
+    type: metric_threshold
+    metric: game.tick.duration_ms
+    agg: p99
+    op: ">"
+    threshold: 45
+    for: 2m
+  - id: high-error-rate
+    type: log_rate
+    severity: critical
+    levels: [error, fatal]
+    window: 5m
+    op: ">="
+    threshold: 20
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
+    mention_role_id: "1234"
+  - id: crash-issue
+    type: new_issue
+    project: oakhaven-worker
+    severity: info
+  - id: heartbeat-missing
+    type: absence
+    metric: game.heartbeat
+    for: 10m

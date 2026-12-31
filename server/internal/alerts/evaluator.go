@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
 	"github.com/cafecito-games/observe/server/internal/selfmetrics"
@@ -253,7 +254,7 @@ func (e *Evaluator) TestRule(ctx context.Context, ruleID string) error {
 	}
 
 	var threshold *float64
-	if rule.Type == "metric_threshold" || rule.Type == "log_rate" {
+	if rule.Type == alertrule.TypeMetricThreshold || rule.Type == alertrule.TypeLogRate {
 		val := rule.Threshold
 		threshold = &val
 	}
@@ -522,6 +523,15 @@ func (e *Evaluator) ensureLoadedLocked(ctx context.Context) error {
 	return nil
 }
 
+type ruleEvalFunc func(e *Evaluator, ctx context.Context, rule config.AlertRuleEntry, now time.Time) error
+
+var ruleEvaluators = map[string]ruleEvalFunc{
+	alertrule.TypeMetricThreshold: (*Evaluator).evaluateMetricThresholdLocked,
+	alertrule.TypeLogRate:         (*Evaluator).evaluateLogRateLocked,
+	alertrule.TypeNewIssue:        (*Evaluator).evaluateNewIssueLocked,
+	alertrule.TypeAbsence:         (*Evaluator).evaluateAbsenceLocked,
+}
+
 func (e *Evaluator) evaluateRuleLocked(ctx context.Context, rule config.AlertRuleEntry, now time.Time) error {
 	start := time.Now()
 	defer func() {
@@ -534,27 +544,15 @@ func (e *Evaluator) evaluateRuleLocked(ctx context.Context, rule config.AlertRul
 		}
 	}()
 
-	switch rule.Type {
-	case "metric_threshold":
-		return e.evaluateMetricThresholdLocked(ctx, rule, now)
-	case "log_rate":
-		return e.evaluateLogRateLocked(ctx, rule, now)
-	case "new_issue":
-		return e.evaluateNewIssueLocked(ctx, rule, now)
-	case "absence":
-		return e.evaluateAbsenceLocked(ctx, rule, now)
-	default:
+	evalFn, ok := ruleEvaluators[rule.Type]
+	if !ok {
 		return fmt.Errorf("unsupported rule type %q", rule.Type)
 	}
+	return evalFn(e, ctx, rule, now)
 }
 
 func normalizeRuleTypeLabel(ruleType string) string {
-	switch ruleType {
-	case "metric_threshold", "log_rate", "new_issue", "absence":
-		return ruleType
-	default:
-		return "other"
-	}
+	return alertrule.NormalizeRuleTypeLabel(ruleType)
 }
 
 func (e *Evaluator) recordNotification(destination string, sent bool) {
@@ -1164,6 +1162,9 @@ func seriesSampleCount(series model.MetricSeriesResult) int64 {
 }
 
 func compareOp(value float64, op string, threshold float64) bool {
+	if !alertrule.IsValidComparisonOperator(op) {
+		return false
+	}
 	switch op {
 	case ">":
 		return value > threshold
@@ -1225,7 +1226,7 @@ func metricSummary(rule config.AlertRuleEntry, groupKey string, observed *float6
 
 func buildTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
 	switch rule.Type {
-	case "metric_threshold", "absence":
+	case alertrule.TypeMetricThreshold, alertrule.TypeAbsence:
 		parts := []string{"observe", "metrics", "query", rule.Metric}
 		if rule.Project != "" {
 			parts = append(parts, "--project", rule.Project)
@@ -1248,7 +1249,7 @@ func buildTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
 		parts = append(parts, "--since", "1h")
 		return strings.Join(parts, " ")
 
-	case "log_rate":
+	case alertrule.TypeLogRate:
 		parts := []string{"observe", "logs", "query"}
 		if rule.Project != "" {
 			parts = append(parts, "--project", rule.Project)
@@ -1268,7 +1269,7 @@ func buildTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
 		parts = append(parts, "--since", "1h")
 		return strings.Join(parts, " ")
 
-	case "new_issue":
+	case alertrule.TypeNewIssue:
 		parts := []string{"observe", "issues", "list"}
 		if rule.Project != "" {
 			parts = append(parts, "--project", rule.Project)
@@ -1286,7 +1287,7 @@ func buildTriageCommand(rule config.AlertRuleEntry, groupKey string) string {
 
 func effectiveSeverity(severity string) string {
 	if strings.TrimSpace(severity) == "" {
-		return "warning"
+		return alertrule.DefaultSeverity
 	}
 	return strings.ToLower(strings.TrimSpace(severity))
 }

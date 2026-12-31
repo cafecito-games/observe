@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/Masterminds/squirrel v1.5.4
-	github.com/cafecito-games/observe/sdk/go v0.7.1-0.20261209203934-e7d7510a8360
+	github.com/cafecito-games/observe/sdk/go v0.20.2-0.20261231123002-2e89d909b311
 	github.com/cafecito-games/observe/symbolic v0.0.0-20261222043353-4b3c98beeb23
 	github.com/cafecito-games/vox v0.4.0
 	github.com/coder/websocket v1.8.16

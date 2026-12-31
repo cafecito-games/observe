@@ -1,0 +1,7 @@
+ruleset: oakhaven-server
+rules:
+  - id: bad-metric
+    type: metric_threshold
+    agg: p99
+    op: ">"
+    threshold: 90

@@ -1,0 +1,8 @@
+ruleset: oakhaven-server
+rules:
+  - id: bad-op
+    type: metric_threshold
+    metric: game.players
+    agg: avg
+    op: "!="
+    threshold: 10
