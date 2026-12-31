@@ -75,6 +75,25 @@ func (s *Store) QueryMetricDistribution(
 		return nil, ctxErr
 	}
 
+	if query.Step != 0 {
+		if query.Step < 0 || query.Step%minMetricStep != 0 {
+			return nil, fmt.Errorf("%w: step must be a positive duration divisible by 10s", ErrInvalidQuery)
+		}
+		if from.Year() < 0 || to.Year() > 9999 {
+			return nil, fmt.Errorf("%w: distribution time range must fit RFC3339", ErrInvalidQuery)
+		}
+	}
+
+	explicitStep := query.Step > 0
+	routeStep := query.Step
+	if !explicitStep {
+		routeStep = defaultStepForRange(to.Sub(from))
+	}
+	selection, err := s.routeMetricQuery(ctx, now, from, to, routeStep, explicitStep)
+	if err != nil {
+		return nil, err
+	}
+
 	grid, err := newDistributionGrid(from, to, query.Step, s.cfg.MaxQueryPoints)
 	if err != nil {
 		return nil, err
@@ -85,6 +104,9 @@ func (s *Store) QueryMetricDistribution(
 		Name:        metricName,
 		From:        from,
 		To:          to,
+		Resolution:  selection.Resolution.Duration(),
+		CoveredFrom: selection.CoveredFrom,
+		Partial:     selection.Partial,
 		Series:      []model.MetricDistributionSeries{},
 	}
 
@@ -96,19 +118,15 @@ func (s *Store) QueryMetricDistribution(
 		return result, nil
 	}
 
-	days, err := s.partitionDaysInRange(from, to)
+	partitions, err := s.metricPartitionsForSelection(selection.Resolution, from, to)
 	if err != nil {
 		return nil, err
 	}
-	if len(days) == 0 {
+	if len(partitions.keys) == 0 {
 		return result, nil
 	}
 
-	// Scan oldest-first for deterministic merge order matching QueryMetrics.
-	slices.Reverse(days)
-
 	toSec := to.Unix()
-	prefer1m := to.Sub(from) > sixHours && query.Step%time.Minute == 0
 	maxPoints := s.cfg.MaxQueryPoints
 	if grid != nil {
 		maxPoints = grid.limit
@@ -132,24 +150,18 @@ func (s *Store) QueryMetricDistribution(
 
 	groups := make(map[string]*distributionGroup)
 
-	for _, day := range days {
+	for _, partKey := range partitions.keys {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 
-		err := s.withReadPartition(day, func(db *sql.DB) error {
-			table, queryFromSec, tableErr := selectMetricBucketTable(ctx, db, from, prefer1m)
+		err := partitions.open(partKey, func(db *sql.DB) error {
+			table, bucketSec, tableErr := resolveMetricScanTable(ctx, db, selection.Resolution)
 			if tableErr != nil {
 				return tableErr
 			}
 
-			if grid != nil {
-				resolution := int64(10)
-				if table == "metric_buckets_1m" {
-					resolution = 60
-				}
-				queryFromSec = distributionSliceStart(from.Unix(), resolution)
-			}
+			queryFromSec := distributionSliceStart(from.Unix(), bucketSec)
 			b := sq.Select("series_id, bucket_ts, count, sketch").
 				From(table).
 				Where(sq.Eq{"series_id": seriesIDs}).
@@ -275,7 +287,7 @@ func (s *Store) QueryMetricDistribution(
 					ErrQueryBudgetExceeded, maxPoints,
 				)
 			}
-			return nil, fmt.Errorf("query metric distribution partition %q: %w", day, err)
+			return nil, fmt.Errorf("query metric distribution %s %q: %w", partitions.kind, partKey, err)
 		}
 	}
 

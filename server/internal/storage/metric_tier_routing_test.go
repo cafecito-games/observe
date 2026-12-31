@@ -1,0 +1,687 @@
+// Copyright (c) 2026 Cafecito Games LLC
+// SPDX-License-Identifier: MIT
+
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/rollupdb"
+	"github.com/cafecito-games/observe/server/internal/sketch"
+)
+
+func defaultResolvedTiersForTest() []config.ResolvedMetricTier {
+	var cfg config.StorageConfig
+	cfg.RetentionDays = 14
+	return cfg.EffectiveMetricRollupTiers()
+}
+
+func TestDefaultStepForRange(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		dur  time.Duration
+		want time.Duration
+	}{
+		{dur: 5 * time.Minute, want: 10 * time.Second},
+		{dur: 15 * time.Minute, want: 10 * time.Second},
+		{dur: time.Hour, want: time.Minute},
+		{dur: 6 * time.Hour, want: time.Minute},
+		{dur: 24 * time.Hour, want: 5 * time.Minute},
+		{dur: 7 * 24 * time.Hour, want: time.Hour},
+		{dur: 30 * 24 * time.Hour, want: time.Hour},
+		{dur: 90 * 24 * time.Hour, want: time.Hour},
+		{dur: 91 * 24 * time.Hour, want: 24 * time.Hour},
+		{dur: 365 * 24 * time.Hour, want: 24 * time.Hour},
+	}
+
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, defaultStepForRange(tc.dur), "dur=%s", tc.dur)
+	}
+}
+
+func TestSelectMetricResolutionUnit(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	defaultTiers := defaultResolvedTiersForTest()
+
+	t.Run("1h range with 10s and 1m steps", func(t *testing.T) {
+		t.Parallel()
+		from := now.Add(-time.Hour)
+
+		sel10s, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{}, now, from, now, 10*time.Second, true)
+		require.NoError(t, err)
+		assert.Equal(t, 10*time.Second, sel10s.Resolution.Duration())
+		assert.Equal(t, 10*time.Second, sel10s.PromotedStep)
+		assert.True(t, sel10s.CoveredFrom.IsZero())
+		assert.False(t, sel10s.Partial)
+
+		sel1m, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{}, now, from, now, time.Minute, true)
+		require.NoError(t, err)
+		assert.Equal(t, time.Minute, sel1m.Resolution.Duration())
+		assert.Equal(t, time.Minute, sel1m.PromotedStep)
+		assert.True(t, sel1m.CoveredFrom.IsZero())
+		assert.False(t, sel1m.Partial)
+	})
+
+	t.Run("step finer than 10s inside raw retention floors to 10s", func(t *testing.T) {
+		t.Parallel()
+		from := now.Add(-time.Hour)
+
+		sel, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{}, now, from, now, 2*time.Second, true)
+		require.NoError(t, err)
+		assert.Equal(t, 10*time.Second, sel.Resolution.Duration())
+		assert.Equal(t, 10*time.Second, sel.PromotedStep)
+	})
+
+	t.Run("30d range with 1h step routes to 1h coarse tier", func(t *testing.T) {
+		t.Parallel()
+		from := now.AddDate(0, 0, -30)
+		cov := metricTierCoverage{
+			coarsePeriods: map[string][]string{
+				"1h": {"2026-05", "2026-06"},
+				"1d": {"2026"},
+			},
+		}
+
+		sel, err := selectMetricResolution(defaultTiers, 14, cov, now, from, now, time.Hour, true)
+		require.NoError(t, err)
+		assert.Equal(t, time.Hour, sel.Resolution.Duration())
+		assert.Equal(t, time.Hour, sel.PromotedStep)
+		assert.True(t, sel.CoveredFrom.IsZero())
+		assert.False(t, sel.Partial)
+	})
+
+	t.Run("30d range with explicit 5m step refuses naming 1h minimum workable step", func(t *testing.T) {
+		t.Parallel()
+		from := now.AddDate(0, 0, -30)
+
+		_, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{}, now, from, now, 5*time.Minute, true)
+		require.ErrorIs(t, err, ErrResolutionUnavailable)
+
+		var resErr *model.ResolutionUnavailableError
+		require.ErrorAs(t, err, &resErr)
+		assert.Equal(t, 5*time.Minute, resErr.RequestedStep)
+		assert.Equal(t, time.Hour, resErr.MinStep)
+		assert.Equal(t, "1h", resErr.ServingResolution)
+		assert.Contains(t, err.Error(), "1h")
+		assert.Contains(t, err.Error(), "5m")
+	})
+
+	t.Run("500d range with explicit 1h step refuses naming 1d minimum workable step", func(t *testing.T) {
+		t.Parallel()
+		from := now.AddDate(0, 0, -500)
+
+		_, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{}, now, from, now, time.Hour, true)
+		require.ErrorIs(t, err, ErrResolutionUnavailable)
+
+		var resErr *model.ResolutionUnavailableError
+		require.ErrorAs(t, err, &resErr)
+		assert.Equal(t, 24*time.Hour, resErr.MinStep)
+		assert.Equal(t, "1d", resErr.ServingResolution)
+		assert.Contains(t, err.Error(), "1d")
+	})
+
+	t.Run("explicit step that does not divide coarse resolution refuses", func(t *testing.T) {
+		t.Parallel()
+		from := now.AddDate(0, 0, -30)
+
+		_, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{}, now, from, now, 90*time.Minute, true)
+		require.ErrorIs(t, err, ErrResolutionUnavailable)
+	})
+
+	t.Run("omitted step promotes step and resolution together when default step untileable", func(t *testing.T) {
+		t.Parallel()
+		res1d, ok := config.MetricResolutionByName("1d")
+		require.True(t, ok)
+		onlyDaily := []config.ResolvedMetricTier{
+			{Resolution: res1d, RetentionDays: 365},
+		}
+		from := now.AddDate(0, 0, -30)
+		// defaultStepForRange(30d) is 1h, which 1d cannot tile; explicitStep=false promotes to 24h.
+		sel, err := selectMetricResolution(onlyDaily, 7, metricTierCoverage{
+			coarsePeriods: map[string][]string{"1d": {"2026"}},
+		}, now, from, now, time.Hour, false)
+		require.NoError(t, err)
+		assert.Equal(t, 24*time.Hour, sel.Resolution.Duration())
+		assert.Equal(t, 24*time.Hour, sel.PromotedStep)
+		assert.True(t, sel.CoveredFrom.IsZero())
+		assert.False(t, sel.Partial)
+	})
+
+	t.Run("13-month range with default step selects 24h resolution and 24h step", func(t *testing.T) {
+		t.Parallel()
+		from := now.AddDate(0, -13, 0)
+		cov := metricTierCoverage{
+			coarsePeriods: map[string][]string{
+				"1h": {"2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"},
+				"1d": {"2025", "2026"},
+			},
+		}
+		step := defaultStepForRange(now.Sub(from))
+		require.Equal(t, 24*time.Hour, step)
+
+		sel, err := selectMetricResolution(defaultTiers, 14, cov, now, from, now, step, false)
+		require.NoError(t, err)
+		assert.Equal(t, 24*time.Hour, sel.Resolution.Duration())
+		assert.Equal(t, 24*time.Hour, sel.PromotedStep)
+		assert.True(t, sel.CoveredFrom.IsZero())
+		assert.False(t, sel.Partial)
+	})
+
+	t.Run("5-year range before all horizons clips to on-disk floor beating configured retention", func(t *testing.T) {
+		t.Parallel()
+		from := now.AddDate(-5, 0, 0)
+		// Configured 1d retention is 1095d (nominal floor 2023-01-01), but early
+		// disk-pressure pruning left only 2025 and 2026 on disk.
+		cov := metricTierCoverage{
+			coarsePeriods: map[string][]string{
+				"1d": {"2025", "2026"},
+			},
+		}
+
+		sel, err := selectMetricResolution(defaultTiers, 14, cov, now, from, now, 24*time.Hour, false)
+		require.NoError(t, err)
+		assert.Equal(t, 24*time.Hour, sel.Resolution.Duration())
+		assert.Equal(t, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), sel.CoveredFrom)
+		assert.False(t, sel.Partial)
+	})
+
+	t.Run("partial hole vs leading-edge clip distinction (Open Decision #3)", func(t *testing.T) {
+		t.Parallel()
+
+		// 1. Interior hole with no leading clip: expected [2024, 2025, 2026], on-disk [2024, 2026].
+		fromCovered := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+		selHoleOnly, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{
+			coarsePeriods: map[string][]string{"1d": {"2024", "2026"}},
+		}, now, fromCovered, now, 24*time.Hour, true)
+		require.NoError(t, err)
+		assert.True(t, selHoleOnly.CoveredFrom.IsZero(), "leading edge is covered by 2024")
+		assert.True(t, selHoleOnly.Partial, "missing 2025 interior period must set partial=true")
+
+		// 2. Leading clip + interior hole: expected [2021..2026], on-disk [2024, 2026].
+		fromOld := time.Date(2021, 6, 1, 0, 0, 0, 0, time.UTC)
+		selBoth, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{
+			coarsePeriods: map[string][]string{"1d": {"2024", "2026"}},
+		}, now, fromOld, now, 24*time.Hour, true)
+		require.NoError(t, err)
+		assert.Equal(t, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), selBoth.CoveredFrom)
+		assert.True(t, selBoth.Partial)
+
+		// 3. First day of a new month before current month has any sealed day: not partial.
+		monthStartNow := time.Date(2026, 4, 1, 8, 0, 0, 0, time.UTC)
+		selNewMonth, err := selectMetricResolution(defaultTiers, 14, metricTierCoverage{
+			coarsePeriods: map[string][]string{"1h": {"2026-03"}},
+		}, monthStartNow, monthStartNow.AddDate(0, 0, -25), monthStartNow, time.Hour, true)
+		require.NoError(t, err)
+		assert.True(t, selNewMonth.CoveredFrom.IsZero())
+		assert.False(t, selNewMonth.Partial)
+	})
+
+	t.Run("rollups disabled preserves existing raw behavior beyond retention_days", func(t *testing.T) {
+		t.Parallel()
+		from := now.AddDate(0, 0, -60)
+
+		sel, err := selectMetricResolution(nil, 14, metricTierCoverage{}, now, from, now, 5*time.Minute, true)
+		require.NoError(t, err)
+		assert.Equal(t, time.Minute, sel.Resolution.Duration())
+		assert.Equal(t, 5*time.Minute, sel.PromotedStep)
+		assert.True(t, sel.CoveredFrom.IsZero())
+		assert.False(t, sel.Partial)
+	})
+
+	t.Run("duplicate or unordered tiers fail closed so ties are impossible", func(t *testing.T) {
+		t.Parallel()
+		res1h, _ := config.MetricResolutionByName("1h")
+		res1d, _ := config.MetricResolutionByName("1d")
+
+		_, err := selectMetricResolution([]config.ResolvedMetricTier{
+			{Resolution: res1h, RetentionDays: 400},
+			{Resolution: res1h, RetentionDays: 400},
+		}, 14, metricTierCoverage{}, now, now.Add(-time.Hour), now, time.Hour, true)
+		require.Error(t, err)
+
+		_, err = selectMetricResolution([]config.ResolvedMetricTier{
+			{Resolution: res1d, RetentionDays: 1095},
+			{Resolution: res1h, RetentionDays: 400},
+		}, 14, metricTierCoverage{}, now, now.Add(-time.Hour), now, time.Hour, true)
+		require.Error(t, err)
+	})
+}
+
+// seedCoarseBucket writes a single coarse bucket row directly into a coarse
+// rollup partition file for deterministic multi-year / multi-month query tests.
+func seedCoarseBucket(
+	t *testing.T,
+	store *Store,
+	res config.MetricResolution,
+	seriesID int64,
+	ts time.Time,
+	val float64,
+	count int64,
+) {
+	t.Helper()
+	ctx := context.Background()
+	periodKey := periodKeyFor(res, ts)
+	bucketTS := alignCoarseBucketTS(ts.UTC().Unix(), res.Seconds)
+
+	sk := sketch.New()
+	for range count {
+		sk.Add(val)
+	}
+	blob, err := sk.MarshalBinary()
+	require.NoError(t, err)
+
+	require.NoError(t, store.withWriteRollupPartition(res, periodKey, func(db *sql.DB) error {
+		_, writeErr := rollupdb.New(db).WriteCoarseBucket(ctx, rollupdb.WriteCoarseBucketParams{
+			SeriesID: seriesID,
+			BucketTs: bucketTS,
+			Count:    count,
+			Sum:      val * float64(count),
+			Min:      val,
+			Max:      val,
+			Last:     val,
+			Sketch:   blob,
+		})
+		return writeErr
+	}))
+}
+
+func TestTierAwareMetricQueryRoutingIntegration(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+		cfg.MaxQueryWindow = 6 * 365 * 24 * time.Hour
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	// Seed a series in meta.db by ingesting one sample today (inside retention).
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Metrics: []model.MetricSample{
+			{
+				Timestamp: now.Add(-30 * time.Minute),
+				ProjectID: "1",
+				Name:      "service.latency_ms",
+				Type:      model.MetricTypeDistribution,
+				Unit:      "ms",
+				Value:     12.5,
+				Service:   "api",
+			},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	matched, _, err := store.matchMetricSeries(ctx, "1", "service.latency_ms", nil)
+	require.NoError(t, err)
+	require.Len(t, matched, 1)
+	seriesID := matched[0].id
+
+	res1h, ok := config.MetricResolutionByName("1h")
+	require.True(t, ok)
+	res1d, ok := config.MetricResolutionByName("1d")
+	require.True(t, ok)
+
+	// AC 1: 1-hour range with step=10s reports resolution=10s; step=1m reports resolution=1m.
+	res10s, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "service.latency_ms",
+		From:         now.Add(-time.Hour),
+		To:           now,
+		Step:         10 * time.Second,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 10*time.Second, res10s.Resolution)
+	assert.True(t, res10s.CoveredFrom.IsZero())
+	assert.False(t, res10s.Partial)
+
+	res1m, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "service.latency_ms",
+		From:         now.Add(-time.Hour),
+		To:           now,
+		Step:         time.Minute,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, res1m.Resolution)
+	assert.True(t, res1m.CoveredFrom.IsZero())
+	assert.False(t, res1m.Partial)
+
+	// Populate 30 days of 1h buckets in rollups/1h/ (spanning 2026-05 and 2026-06).
+	dayStart30 := now.Truncate(24*time.Hour).AddDate(0, 0, -30)
+	for d := range 30 {
+		ts := dayStart30.AddDate(0, 0, d).Add(6 * time.Hour)
+		seedCoarseBucket(t, store, res1h, seriesID, ts, 40.0+float64(d), 2)
+	}
+
+	// AC 2: 30-day range with step=1h routes to 1h coarse tier and returns all 30 days.
+	q30d, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "service.latency_ms",
+		From:         dayStart30,
+		To:           now,
+		Step:         time.Hour,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Hour, q30d.Resolution)
+	assert.Equal(t, time.Hour, q30d.Step)
+	assert.True(t, q30d.CoveredFrom.IsZero())
+	assert.False(t, q30d.Partial)
+	require.Len(t, q30d.Series, 1)
+	assert.Len(t, q30d.Series[0].Points, 30)
+
+	// AC 3: 30-day range with explicit step=5m refuses with ErrResolutionUnavailable naming 1h.
+	_, err = store.QueryMetrics(ctx, model.MetricQuery{
+		Project: "1",
+		Name:    "service.latency_ms",
+		From:    dayStart30,
+		To:      now,
+		Step:    5 * time.Minute,
+	})
+	require.ErrorIs(t, err, ErrResolutionUnavailable)
+	assert.Contains(t, err.Error(), "1h")
+
+	// Populate 3 years of 1d buckets (2024, 2025, 2026 up to yesterday).
+	start3y := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	yesterday := now.Truncate(24*time.Hour).AddDate(0, 0, -1)
+	for cur := start3y; !cur.After(yesterday); cur = cur.AddDate(0, 0, 1) {
+		seedCoarseBucket(t, store, res1d, seriesID, cur, 100.0, 5)
+	}
+
+	// AC 4: 13-month range with no step reports step=24h and resolution=24h with ~395 points.
+	from13m := now.AddDate(0, -13, 0)
+	q13m, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "service.latency_ms",
+		From:         from13m,
+		To:           now,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, q13m.Step)
+	assert.Equal(t, 24*time.Hour, q13m.Resolution)
+	assert.True(t, q13m.CoveredFrom.IsZero())
+	assert.False(t, q13m.Partial)
+	require.Len(t, q13m.Series, 1)
+	assert.GreaterOrEqual(t, len(q13m.Series[0].Points), 390)
+	assert.LessOrEqual(t, len(q13m.Series[0].Points), 400)
+
+	// AC 5: 5-year range against 3 years of retained 1d returns points from retained floor with covered_from.
+	from5y := now.AddDate(-5, 0, 0)
+	q5y, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "service.latency_ms",
+		From:         from5y,
+		To:           now,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, q5y.Resolution)
+	assert.Equal(t, start3y, q5y.CoveredFrom)
+	assert.False(t, q5y.Partial)
+	require.Len(t, q5y.Series, 1)
+	assert.Equal(t, start3y, q5y.Series[0].Points[0].Timestamp)
+
+	// Distribution queries also route to coarse tiers and disclose resolution / covered_from.
+	dist30d, err := store.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
+		Project: "1",
+		Name:    "service.latency_ms",
+		From:    dayStart30,
+		To:      now,
+		Step:    time.Hour,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Hour, dist30d.Resolution)
+	assert.True(t, dist30d.CoveredFrom.IsZero())
+	assert.False(t, dist30d.Partial)
+	require.Len(t, dist30d.Series, 1)
+	assert.Equal(t, int64(60), dist30d.Series[0].Count)
+
+	_, err = store.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
+		Project: "1",
+		Name:    "service.latency_ms",
+		From:    dayStart30,
+		To:      now,
+		Step:    5 * time.Minute,
+	})
+	require.ErrorIs(t, err, ErrResolutionUnavailable)
+
+	// Open Decision #3: prune middle year 2025.db -> interior hole reports partial=true!
+	require.NoError(t, store.pruneRollupPeriod("1d", "2025"))
+
+	qHole, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project: "1",
+		Name:    "service.latency_ms",
+		From:    start3y,
+		To:      now,
+		Step:    24 * time.Hour,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, qHole.Resolution)
+	assert.True(t, qHole.CoveredFrom.IsZero())
+	assert.True(t, qHole.Partial, "missing 2025.db interior period must disclose partial=true")
+	require.Len(t, qHole.Series, 1)
+	assert.NotEmpty(t, qHole.Series[0].Points)
+
+	qClippedAndHole, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project: "1",
+		Name:    "service.latency_ms",
+		From:    from5y,
+		To:      now,
+		Step:    24 * time.Hour,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, start3y, qClippedAndHole.CoveredFrom)
+	assert.True(t, qClippedAndHole.Partial)
+}
+
+func TestSingleResolutionInvariantAndUnsealed10sFallbackOnly(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	sealedDay := time.Date(2026, 6, 13, 10, 0, 0, 0, time.UTC)
+	unsealedDay := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	// Ingest distinguishable values on a past day (will be sealed) and today (remains unsealed).
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    sealedDay,
+		Metrics: []model.MetricSample{
+			{Timestamp: sealedDay, ProjectID: "1", Name: "mix.check", Type: model.MetricTypeGauge, Value: 10},
+			{Timestamp: sealedDay.Add(10 * time.Second), ProjectID: "1", Name: "mix.check", Type: model.MetricTypeGauge, Value: 20},
+		},
+	}))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    unsealedDay,
+		Metrics: []model.MetricSample{
+			{Timestamp: unsealedDay, ProjectID: "1", Name: "mix.check", Type: model.MetricTypeGauge, Value: 77},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Seal 2026-06-13 (populates 1m + coarse 1h/1d), leaving 2026-06-15 unsealed (10s only).
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	// 1. Inside raw retention with step=1m: sealed day reads 1m, unsealed day uses 10s fallback.
+	rawRes, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "mix.check",
+		From:         sealedDay.Add(-time.Hour),
+		To:           unsealedDay.Add(time.Hour),
+		Step:         time.Minute,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, rawRes.Resolution)
+	require.Len(t, rawRes.Series, 1)
+	require.Len(t, rawRes.Series[0].Points, 2)
+	assert.InDelta(t, 15.0, rawRes.Series[0].Points[0].Values["avg"], 1e-9)
+	assert.InDelta(t, 77.0, rawRes.Series[0].Points[1].Values["avg"], 1e-9)
+
+	// 2. Spanning outside raw retention (30 days back) with step=1h: served wholly from 1h coarse
+	// rollup; today's unsealed 10s row (77) is NOT stitched onto the 1h coarse series!
+	spanningRes, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "mix.check",
+		From:         now.AddDate(0, 0, -30),
+		To:           now,
+		Step:         time.Hour,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Hour, spanningRes.Resolution)
+	require.Len(t, spanningRes.Series, 1)
+	require.Len(t, spanningRes.Series[0].Points, 1, "coarse query must not stitch unsealed raw 10s points")
+	assert.InDelta(t, 15.0, spanningRes.Series[0].Points[0].Values["avg"], 1e-9)
+}
+
+func TestMetricQueriesAreReadOnlyAndNeverCreateRollupFiles(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+		cfg.MaxQueryWindow = 6 * 365 * 24 * time.Hour
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	// Seed one series so matchMetricSeries is non-empty and the scan loop actually runs.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Metrics: []model.MetricSample{
+			{Timestamp: now, ProjectID: "1", Name: "ro.metric", Type: model.MetricTypeDistribution, Value: 5},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Issue both QueryMetrics and QueryMetricDistribution over ranges hitting 1h and 1d tiers.
+	_, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project: "1", Name: "ro.metric", From: now.AddDate(0, 0, -30), To: now, Step: time.Hour,
+	})
+	require.NoError(t, err)
+	_, err = store.QueryMetrics(ctx, model.MetricQuery{
+		Project: "1", Name: "ro.metric", From: now.AddDate(-2, 0, 0), To: now, Step: 24 * time.Hour,
+	})
+	require.NoError(t, err)
+	_, err = store.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
+		Project: "1", Name: "ro.metric", From: now.AddDate(0, 0, -30), To: now, Step: time.Hour,
+	})
+	require.NoError(t, err)
+
+	// Verify zero files or subdirectories were created under rollups/.
+	entries, err := os.ReadDir(filepath.Join(store.cfg.DataDir, "rollups"))
+	require.NoError(t, err)
+	assert.Empty(t, entries, "queries must never create directories or files under rollups/")
+}
+
+func TestCorruptCoarsePartitionSurfacesQueryError(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Metrics: []model.MetricSample{
+			{Timestamp: now, ProjectID: "1", Name: "corrupt.metric", Type: model.MetricTypeDistribution, Value: 1},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Plant a corrupt coarse rollup file for 2026-05.
+	tierDir := store.rollupTierDir("1h")
+	require.NoError(t, os.MkdirAll(tierDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(tierDir, "2026-05.db"), []byte("not a valid sqlite file"), 0o600))
+
+	_, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project: "1",
+		Name:    "corrupt.metric",
+		From:    now.AddDate(0, 0, -30),
+		To:      now,
+		Step:    time.Hour,
+	})
+	require.Error(t, err, "corrupt coarse partition must surface as a query error, not degrade to empty")
+
+	_, err = store.QueryMetricDistribution(ctx, model.MetricDistributionQuery{
+		Project: "1",
+		Name:    "corrupt.metric",
+		From:    now.AddDate(0, 0, -30),
+		To:      now,
+		Step:    time.Hour,
+	})
+	require.Error(t, err)
+}
+
+func TestRollupsDisabledPreservesExistingBehaviorWithResolution(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+		cfg.MetricRollups.Enabled = new(false)
+		cfg.MaxQueryWindow = 90 * 24 * time.Hour
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    now,
+		Metrics: []model.MetricSample{
+			{Timestamp: now.Add(-time.Hour), ProjectID: "1", Name: "disabled.metric", Type: model.MetricTypeCounter, Value: 3},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Query beyond retention_days with step=5m must NOT return ErrResolutionUnavailable when rollups are disabled.
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "disabled.metric",
+		From:         now.AddDate(0, 0, -30),
+		To:           now,
+		Step:         5 * time.Minute,
+		Aggregations: []string{"sum"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, res.Resolution)
+	assert.True(t, res.CoveredFrom.IsZero())
+	assert.False(t, res.Partial)
+	require.Len(t, res.Series, 1)
+	assert.InDelta(t, 3.0, res.Series[0].Summary["sum"], 1e-9)
+}

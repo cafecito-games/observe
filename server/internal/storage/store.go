@@ -46,6 +46,11 @@ var (
 	// more than the configured budget allows. It is the QueryBackend contract's
 	// sentinel, re-exported here for callers that already depend on storage.
 	ErrQueryBudgetExceeded = model.ErrQueryBudgetExceeded
+
+	// ErrResolutionUnavailable is returned when an explicit step cannot be
+	// tiled by any retained resolution covering the requested window. It is
+	// re-exported from model for callers that depend on storage.
+	ErrResolutionUnavailable = model.ErrResolutionUnavailable
 )
 
 var (

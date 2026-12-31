@@ -114,10 +114,10 @@ func (h *handler) handlePromQueryRange(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writePromSuccess(w, map[string]any{
+	writePromSuccessWithWarnings(w, map[string]any{
 		"resultType": "matrix",
 		"result":     matrix,
-	})
+	}, evalCtx.warnings)
 }
 
 func (h *handler) handlePromQuery(w http.ResponseWriter, r *http.Request) {

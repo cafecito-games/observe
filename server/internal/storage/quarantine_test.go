@@ -113,11 +113,12 @@ func TestQuarantineStorage_StoreListExpiryAndBudget(t *testing.T) {
 
 	// Normal partitions and metric_series remain completely empty.
 	assert.Zero(t, store.SeriesCount())
+	queryNow := time.Now().UTC().Truncate(time.Minute)
 	metricsRes, err := store.QueryMetrics(ctx, model.MetricQuery{
 		Project: "2",
 		Name:    "client.fps",
-		From:    t0.Add(-time.Hour),
-		To:      t0.Add(time.Hour),
+		From:    queryNow.Add(-time.Hour),
+		To:      queryNow,
 		Step:    time.Minute,
 	})
 	require.NoError(t, err)

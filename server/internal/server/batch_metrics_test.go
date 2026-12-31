@@ -322,8 +322,8 @@ func TestBatchQueryMetricsEmptyAndOmittedQueries(t *testing.T) {
 	require.NoError(t, err)
 	handler := srv.queryHandler()
 
-	from := time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 12, 9, 17, 0, 0, 0, time.UTC)
+	to := time.Now().UTC().Truncate(time.Hour)
+	from := to.Add(-time.Hour)
 
 	t.Run("include_queries false omits queries key and encodes empty series as []", func(t *testing.T) {
 		t.Parallel()
@@ -705,9 +705,11 @@ func TestBatchQueryMetricsEngineValidationAndBudgetErrors(t *testing.T) {
 func TestBatchQueryMetricsAuthAndBackendFailures(t *testing.T) {
 	t.Parallel()
 
+	authTo := time.Now().UTC().Truncate(time.Hour)
+	authFrom := authTo.Add(-time.Hour)
 	validBody := []byte(`{
-		"from": "2026-12-09T16:00:00Z",
-		"to": "2026-12-09T17:00:00Z",
+		"from": "` + authFrom.Format(time.RFC3339) + `",
+		"to": "` + authTo.Format(time.RFC3339) + `",
 		"step": "1m",
 		"queries": [{"name": "a", "metric": "m"}],
 		"formulas": [{"name": "f", "expression": "a"}]

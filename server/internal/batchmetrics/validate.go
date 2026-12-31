@@ -20,7 +20,6 @@ import (
 
 const (
 	minBatchStep = 10 * time.Second
-	sixHours     = 6 * time.Hour
 )
 
 type plannedQuery struct {
@@ -726,12 +725,16 @@ func defaultStepForRange(dur time.Duration) time.Duration {
 	switch {
 	case dur <= 15*time.Minute:
 		return 10 * time.Second
-	case dur <= sixHours:
+	case dur <= 6*time.Hour:
 		return time.Minute
 	case dur <= 24*time.Hour:
 		return 5 * time.Minute
-	default:
+	case dur <= 7*24*time.Hour:
 		return time.Hour
+	case dur <= 90*24*time.Hour:
+		return time.Hour
+	default:
+		return 24 * time.Hour
 	}
 }
 

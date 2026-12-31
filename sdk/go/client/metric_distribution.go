@@ -61,12 +61,21 @@ type MetricDistributionSeries struct {
 // MetricDistributionResult is the response envelope for
 // GET /v1/metrics/distribution.
 type MetricDistributionResult struct {
-	StepSeconds int64                      `json:"step_seconds,omitempty"`
-	Boundaries  []float64                  `json:"boundaries,omitempty"`
-	Name        string                     `json:"name"`
-	From        time.Time                  `json:"from"`
-	To          time.Time                  `json:"to"`
-	Series      []MetricDistributionSeries `json:"series"`
+	StepSeconds int64     `json:"step_seconds,omitempty"`
+	Boundaries  []float64 `json:"boundaries,omitempty"`
+	Name        string    `json:"name"`
+	From        time.Time `json:"from"`
+	To          time.Time `json:"to"`
+	// Resolution is the stored metric bucket width that served the request,
+	// distinct from StepSeconds.
+	Resolution time.Duration `json:"resolution"`
+	// CoveredFrom is the earliest covered timestamp retained by the serving
+	// resolution when later than the requested From.
+	CoveredFrom time.Time `json:"covered_from,omitzero"`
+	// Partial reports whether one or more coarse rollup periods within the
+	// covered range were missing on disk.
+	Partial bool                       `json:"partial,omitempty"`
+	Series  []MetricDistributionSeries `json:"series"`
 }
 
 // MetricDistributionBackend defines the metric distribution read method

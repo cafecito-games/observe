@@ -283,7 +283,7 @@ func mapBatchMetricsError(err error) error {
 		}
 		return huma.Error400BadRequest(validationErr.Error())
 	}
-	if errors.Is(err, batchmetrics.ErrInvalidRequest) || errors.Is(err, model.ErrQueryBudgetExceeded) {
+	if errors.Is(err, batchmetrics.ErrInvalidRequest) || errors.Is(err, model.ErrQueryBudgetExceeded) || errors.Is(err, model.ErrResolutionUnavailable) {
 		return huma.Error400BadRequest(err.Error())
 	}
 	return huma.Error500InternalServerError(err.Error())

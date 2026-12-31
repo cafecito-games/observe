@@ -92,7 +92,7 @@ func TestEvaluatorDynamicRuleSetWithRealStore(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Minute)
 	eval := alerts.NewEvaluator(cfg.Alerts, store, store, reg, alerts.WithClock(func() time.Time { return now }))
 
 	// Write a rule set directly to SQLite.

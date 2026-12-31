@@ -104,11 +104,20 @@ type MetricSeriesResult struct {
 
 // MetricQueryResult is the response envelope for metric queries.
 type MetricQueryResult struct {
-	Name   string               `json:"name"`
-	From   time.Time            `json:"from"`
-	To     time.Time            `json:"to"`
-	Step   time.Duration        `json:"step"`
-	Series []MetricSeriesResult `json:"series"`
+	Name string        `json:"name"`
+	From time.Time     `json:"from"`
+	To   time.Time     `json:"to"`
+	Step time.Duration `json:"step"`
+	// Resolution is the stored metric bucket width that served the request,
+	// distinct from Step.
+	Resolution time.Duration `json:"resolution"`
+	// CoveredFrom is the earliest covered timestamp retained by the serving
+	// resolution when later than the requested From.
+	CoveredFrom time.Time `json:"covered_from,omitzero"`
+	// Partial reports whether one or more coarse rollup periods within the
+	// covered range were missing on disk.
+	Partial bool                 `json:"partial,omitempty"`
+	Series  []MetricSeriesResult `json:"series"`
 }
 
 // LogRecord is a single structured log record returned by the Query API

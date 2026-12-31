@@ -66,5 +66,8 @@ type MetricDistributionResult struct {
 	Name        string                     `json:"name" doc:"Resolved metric name."`
 	From        time.Time                  `json:"from" doc:"Resolved inclusive query window start timestamp."`
 	To          time.Time                  `json:"to" doc:"Resolved inclusive query window end timestamp."`
+	Resolution  time.Duration              `json:"resolution" doc:"Stored metric bucket width in nanoseconds that served the request, distinct from step_seconds."`
+	CoveredFrom time.Time                  `json:"covered_from,omitzero" doc:"Earliest covered timestamp retained by the serving resolution when later than the requested from."`
+	Partial     bool                       `json:"partial,omitempty" doc:"True when one or more coarse rollup periods within the covered range are missing on disk."`
 	Series      []MetricDistributionSeries `json:"series" doc:"Grouped adaptive distributions (empty array when no samples match; count zero is represented by absence of a series)."`
 }

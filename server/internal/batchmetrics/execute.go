@@ -281,11 +281,34 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 		}
 	}
 
+	var (
+		resolution  time.Duration
+		coveredFrom time.Time
+		partial     bool
+	)
+	for _, leaf := range cache {
+		if leaf == nil || leaf.source != dashboard.QuerySourceMetrics || leaf.metric == nil {
+			continue
+		}
+		if leaf.metric.Resolution > resolution {
+			resolution = leaf.metric.Resolution
+		}
+		if !leaf.metric.CoveredFrom.IsZero() && (coveredFrom.IsZero() || leaf.metric.CoveredFrom.After(coveredFrom)) {
+			coveredFrom = leaf.metric.CoveredFrom
+		}
+		if leaf.metric.Partial {
+			partial = true
+		}
+	}
+
 	result := &model.BatchMetricsResult{
-		From:     plan.from,
-		To:       plan.to,
-		Step:     plan.step,
-		Formulas: formulaResults,
+		From:        plan.from,
+		To:          plan.to,
+		Step:        plan.step,
+		Resolution:  resolution,
+		CoveredFrom: coveredFrom,
+		Partial:     partial,
+		Formulas:    formulaResults,
 	}
 
 	if plan.includeQueries {
@@ -386,7 +409,7 @@ func (s *Service) fetchLeaf(
 		}
 		res, err := s.metrics.QueryMetricsWithOptions(ctx, metricQuery, opts)
 		if err != nil {
-			if errors.Is(err, model.ErrQueryBudgetExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if errors.Is(err, model.ErrQueryBudgetExceeded) || errors.Is(err, model.ErrResolutionUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil, err
 			}
 			return nil, fmt.Errorf("execute metric query %q: %w", query.name, err)
