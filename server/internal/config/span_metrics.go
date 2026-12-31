@@ -13,6 +13,20 @@ import (
 )
 
 const (
+	// SpanMetricReservedPrefix is the server-owned metric name prefix reserved
+	// for writer-derived span metrics (span.calls, span.duration, and any
+	// future derived series). User-emitted trace_metric items under this prefix
+	// are rejected at HTTP ingest.
+	SpanMetricReservedPrefix = "span."
+
+	// MetricOriginDerived marks a catalogued metric whose samples are derived
+	// by the server under SpanMetricReservedPrefix.
+	MetricOriginDerived = "derived"
+
+	// MetricOriginIngested marks a catalogued metric whose samples are ingested
+	// directly rather than derived under SpanMetricReservedPrefix.
+	MetricOriginIngested = "ingested"
+
 	// SpanCallsMetricName is the canonical counter metric name derived from
 	// decoded root transactions.
 	SpanCallsMetricName = "span.calls"
@@ -66,6 +80,22 @@ const (
 	// template; longer values are rejected rather than truncated.
 	SpanRouteMaxLength = 256
 )
+
+// IsReservedSpanMetricName reports whether name falls within the server-owned
+// SpanMetricReservedPrefix ("span.") namespace. Leading and trailing whitespace
+// is trimmed before checking so padded untrusted names cannot slip past.
+func IsReservedSpanMetricName(name string) bool {
+	return strings.HasPrefix(strings.TrimSpace(name), SpanMetricReservedPrefix)
+}
+
+// MetricOriginForName computes the catalogue provenance ("derived" or
+// "ingested") from name using SpanMetricReservedPrefix.
+func MetricOriginForName(name string) string {
+	if IsReservedSpanMetricName(name) {
+		return MetricOriginDerived
+	}
+	return MetricOriginIngested
+}
 
 // SpanMetricsConfig controls writer-stage derivation of RED metric series
 // (span.calls and span.duration) from decoded root transactions for a project.

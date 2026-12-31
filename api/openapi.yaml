@@ -2782,6 +2782,12 @@ components:
           type: object
         name:
           type: string
+        origin:
+          description: "Metric provenance: derived for server-derived span.* series, ingested otherwise."
+          enum:
+            - derived
+            - ingested
+          type: string
         project_id:
           type: string
         series:

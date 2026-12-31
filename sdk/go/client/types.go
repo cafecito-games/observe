@@ -53,12 +53,19 @@ type ProjectSummary struct {
 	GitHubConfigured bool     `json:"github_configured"`
 }
 
-// MetricNameInfo describes an ingested metric and its known attribute values.
+// Supported metric provenance values returned by Observe's Query API.
+const (
+	MetricOriginDerived  = "derived"
+	MetricOriginIngested = "ingested"
+)
+
+// MetricNameInfo describes a catalogued metric, its provenance, and its known attribute values.
 type MetricNameInfo struct {
 	ProjectID  string              `json:"project_id"`
 	Name       string              `json:"name"`
 	Type       MetricType          `json:"type"`
 	Unit       string              `json:"unit,omitempty"`
+	Origin     string              `json:"origin,omitempty"`
 	Series     int                 `json:"series"`
 	Attributes map[string][]string `json:"attributes,omitempty"`
 }

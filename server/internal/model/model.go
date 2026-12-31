@@ -90,12 +90,13 @@ type MetricSample struct {
 	Attributes  map[string]any `json:"attributes,omitempty"`
 }
 
-// MetricNameInfo describes an ingested metric and its known attribute values.
+// MetricNameInfo describes a catalogued metric, its provenance, and its known attribute values.
 type MetricNameInfo struct {
 	ProjectID  string              `json:"project_id"`
 	Name       string              `json:"name"`
 	Type       MetricType          `json:"type" enum:"counter,gauge,distribution"`
 	Unit       string              `json:"unit,omitempty"`
+	Origin     string              `json:"origin,omitempty" enum:"derived,ingested" doc:"Metric provenance: derived for server-derived span.* series, ingested otherwise."`
 	Series     int                 `json:"series"`
 	Attributes map[string][]string `json:"attributes,omitempty"`
 }

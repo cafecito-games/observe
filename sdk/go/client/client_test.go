@@ -93,6 +93,7 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 				Name:      "game.tick.duration_ms",
 				Type:      client.MetricTypeDistribution,
 				Unit:      "millisecond",
+				Origin:    client.MetricOriginIngested,
 				Series:    4,
 				Attributes: map[string][]string{
 					"server_id": {"node-1", "node-2"},
@@ -315,6 +316,7 @@ func TestClientBearerAuthAndCoreEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, names, 1)
 	assert.Equal(t, "game.tick.duration_ms", names[0].Name)
+	assert.Equal(t, client.MetricOriginIngested, names[0].Origin)
 
 	metricRes, err := c.QueryMetrics(ctx, client.MetricQuery{
 		Project:      "game-server",
@@ -1367,4 +1369,34 @@ func TestLogPageCursorCompatibility(t *testing.T) {
 		assert.Equal(t, "second", page2.Logs[0].Body)
 		assert.Equal(t, []string{"", "1796743514202888000"}, seenCursors)
 	})
+}
+
+func TestListMetricNamesOriginDecoding(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/metrics/names", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"metrics":[` +
+			`{"project_id":"1","name":"game.tick.duration_ms","type":"distribution","unit":"millisecond","origin":"ingested","series":2},` +
+			`{"project_id":"1","name":"span.duration","type":"distribution","unit":"millisecond","origin":"derived","series":3,"attributes":{"span.op":["http.server"]}},` +
+			`{"project_id":"1","name":"legacy.metric","type":"gauge","series":1}` +
+			`]}`))
+	}))
+	defer srv.Close()
+
+	apiClient := client.New(srv.URL, "query-token", client.WithHTTPClient(srv.Client()))
+	names, err := apiClient.ListMetricNames(context.Background(), "game-server")
+	require.NoError(t, err)
+	require.Len(t, names, 3)
+
+	assert.Equal(t, "game.tick.duration_ms", names[0].Name)
+	assert.Equal(t, client.MetricOriginIngested, names[0].Origin)
+
+	assert.Equal(t, "span.duration", names[1].Name)
+	assert.Equal(t, client.MetricOriginDerived, names[1].Origin)
+	assert.Equal(t, []string{"http.server"}, names[1].Attributes["span.op"])
+
+	assert.Equal(t, "legacy.metric", names[2].Name)
+	assert.Empty(t, names[2].Origin)
 }

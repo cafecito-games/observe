@@ -4,8 +4,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +22,142 @@ import (
 	"github.com/cafecito-games/observe/cli/internal/charts"
 	"github.com/cafecito-games/observe/sdk/go/client"
 )
+
+// cliMetricNameInfo mirrors model.MetricNameInfo including the additive origin
+// field so the CLI remains buildable with GOWORK=off before sdk/go cuts a new
+// module tag containing client.MetricNameInfo.Origin.
+type cliMetricNameInfo struct {
+	ProjectID  string              `json:"project_id"`
+	Name       string              `json:"name"`
+	Type       client.MetricType   `json:"type"`
+	Unit       string              `json:"unit,omitempty"`
+	Origin     string              `json:"origin,omitempty"`
+	Series     int                 `json:"series"`
+	Attributes map[string][]string `json:"attributes,omitempty"`
+}
+
+func (app *cliApp) fetchMetricNames(ctx context.Context, project string) ([]cliMetricNameInfo, error) {
+	if app.backendFactory != nil {
+		backend, err := app.backendFactory(false)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = backend.Close() }()
+
+		rawNames, err := backend.ListMetricNames(ctx, project)
+		if err != nil {
+			return nil, runtimeError(err)
+		}
+		names := make([]cliMetricNameInfo, 0, len(rawNames))
+		for _, item := range rawNames {
+			names = append(names, cliMetricNameInfo{
+				ProjectID:  item.ProjectID,
+				Name:       item.Name,
+				Type:       item.Type,
+				Unit:       item.Unit,
+				Series:     item.Series,
+				Attributes: item.Attributes,
+			})
+		}
+		return names, nil
+	}
+
+	if err := app.applyConnectionProfile(); err != nil {
+		return nil, err
+	}
+
+	targetURL := strings.TrimRight(strings.TrimSpace(app.url), "/")
+	if targetURL == "" {
+		return nil, usageError("--url (or %s) is required", envObserveURL)
+	}
+	if app.logger != nil {
+		app.logger.Debug("connecting to observe query api", "url", targetURL)
+	}
+
+	endpoint := targetURL + "/v1/metrics/names"
+	if project != "" {
+		params := url.Values{}
+		params.Set("project", project)
+		endpoint += "?" + params.Encode()
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, runtimeError(fmt.Errorf("build metrics names request: %w", err))
+	}
+	req.Header.Set("Accept", "application/json")
+	if token := strings.TrimSpace(app.token); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	httpClient := app.httpClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, runtimeError(fmt.Errorf("request GET /v1/metrics/names: %w", err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, client.DefaultMaxResponseBytes+1))
+	if err != nil {
+		return nil, runtimeError(fmt.Errorf("read GET /v1/metrics/names response: %w", err))
+	}
+	if int64(len(body)) > client.DefaultMaxResponseBytes {
+		return nil, runtimeError(fmt.Errorf("GET /v1/metrics/names response exceeds %d bytes", client.DefaultMaxResponseBytes))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, runtimeError(decodeCLIAPIError(resp.StatusCode, body))
+	}
+
+	names, err := decodeCLIMetricNameSlice(body)
+	if err != nil {
+		return nil, runtimeError(fmt.Errorf("decode GET /v1/metrics/names response: %w", err))
+	}
+	return names, nil
+}
+
+func decodeCLIMetricNameSlice(body []byte) ([]cliMetricNameInfo, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return []cliMetricNameInfo{}, nil
+	}
+	if trimmed[0] == '[' {
+		var direct []cliMetricNameInfo
+		if err := json.Unmarshal(trimmed, &direct); err != nil {
+			return nil, err
+		}
+		if direct == nil {
+			return []cliMetricNameInfo{}, nil
+		}
+		return direct, nil
+	}
+
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"metrics", "names", "items"} {
+		raw, ok := envelope[key]
+		if !ok {
+			continue
+		}
+		raw = bytes.TrimSpace(raw)
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			return []cliMetricNameInfo{}, nil
+		}
+		var out []cliMetricNameInfo
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+		if out == nil {
+			return []cliMetricNameInfo{}, nil
+		}
+		return out, nil
+	}
+	return []cliMetricNameInfo{}, nil
+}
 
 func (app *cliApp) newMetricsCommand() *cobra.Command {
 	cmd := &cobra.Command{
@@ -35,50 +177,53 @@ func (app *cliApp) newMetricsNamesCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "names",
-		Short: "List ingested metric names, types, units, and known attributes",
+		Short: "List catalogued metric names, types, units, provenance, and known attributes",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return app.withBackend(cmd, func(backend cliBackend) error {
-				names, err := backend.ListMetricNames(cmd.Context(), project)
-				if err != nil {
-					return runtimeError(err)
-				}
-				if app.jsonOutput {
-					return app.writeJSON(cmd, names)
-				}
+			names, err := app.fetchMetricNames(cmd.Context(), project)
+			if err != nil {
+				return err
+			}
+			if app.jsonOutput {
+				return app.writeJSON(cmd, names)
+			}
 
-				out := cmd.OutOrStdout()
-				if len(names) == 0 {
-					_, _ = fmt.Fprintln(out, "No metrics found.")
-					return nil
-				}
+			out := cmd.OutOrStdout()
+			if len(names) == 0 {
+				_, _ = fmt.Fprintln(out, "No metrics found.")
+				return nil
+			}
 
-				rows := make([][]string, 0, len(names))
-				for _, item := range names {
-					attrKeys := make([]string, 0, len(item.Attributes))
-					for key := range item.Attributes {
-						attrKeys = append(attrKeys, key)
-					}
-					slices.Sort(attrKeys)
-					attrsText := "-"
-					if len(attrKeys) > 0 {
-						attrsText = strings.Join(attrKeys, ",")
-					}
-					unit := item.Unit
-					if unit == "" {
-						unit = "-"
-					}
-					rows = append(rows, []string{
-						item.ProjectID,
-						item.Name,
-						string(item.Type),
-						unit,
-						strconv.Itoa(item.Series),
-						attrsText,
-					})
+			rows := make([][]string, 0, len(names))
+			for _, item := range names {
+				attrKeys := make([]string, 0, len(item.Attributes))
+				for key := range item.Attributes {
+					attrKeys = append(attrKeys, key)
 				}
-				return runtimeError(writeTable(out, []string{"PROJECT", "NAME", "TYPE", "UNIT", "SERIES", "ATTRIBUTES"}, rows))
-			})
+				slices.Sort(attrKeys)
+				attrsText := "-"
+				if len(attrKeys) > 0 {
+					attrsText = strings.Join(attrKeys, ",")
+				}
+				unit := item.Unit
+				if unit == "" {
+					unit = "-"
+				}
+				origin := item.Origin
+				if origin == "" {
+					origin = "-"
+				}
+				rows = append(rows, []string{
+					item.ProjectID,
+					item.Name,
+					string(item.Type),
+					unit,
+					origin,
+					strconv.Itoa(item.Series),
+					attrsText,
+				})
+			}
+			return runtimeError(writeTable(out, []string{"PROJECT", "NAME", "TYPE", "UNIT", "ORIGIN", "SERIES", "ATTRIBUTES"}, rows))
 		},
 	}
 

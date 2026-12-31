@@ -15,8 +15,13 @@ import (
 )
 
 func TestSpanMetricsConstantsMatchSDKContract(t *testing.T) {
+	assert.Equal(t, "span.", SpanMetricReservedPrefix)
+	assert.Equal(t, "derived", MetricOriginDerived)
+	assert.Equal(t, "ingested", MetricOriginIngested)
 	assert.Equal(t, "span.calls", SpanCallsMetricName)
 	assert.Equal(t, "span.duration", SpanDurationMetricName)
+	assert.True(t, IsReservedSpanMetricName(SpanCallsMetricName))
+	assert.True(t, IsReservedSpanMetricName(SpanDurationMetricName))
 	assert.Equal(t, observe.UnitMillisecond, SpanDurationMetricUnit)
 	assert.Equal(t, "span.op", SpanOpAttributeKey)
 	assert.Equal(t, "span.outcome", SpanOutcomeAttributeKey)
@@ -29,6 +34,41 @@ func TestSpanMetricsConstantsMatchSDKContract(t *testing.T) {
 	assert.Equal(t, "__other__", SpanRouteOverflowValue)
 	assert.Equal(t, 100, DefaultSpanMetricsMaxRoutes)
 	assert.Positive(t, SpanRouteMaxLength)
+}
+
+func TestIsReservedSpanMetricNameAndOrigin(t *testing.T) {
+	t.Parallel()
+
+	reserved := []string{
+		SpanCallsMetricName,
+		SpanDurationMetricName,
+		"span.",
+		"span.foo",
+		"span.future.metric",
+		" span.calls ",
+		"\tspan.duration\n",
+	}
+	for _, metricName := range reserved {
+		assert.True(t, IsReservedSpanMetricName(metricName), "expected %q to be reserved", metricName)
+		assert.Equal(t, MetricOriginDerived, MetricOriginForName(metricName), "expected %q to have derived origin", metricName)
+	}
+
+	unreserved := []string{
+		"",
+		"   ",
+		"span",
+		"spans.calls",
+		"span_calls",
+		"SPAN.calls",
+		"game.span.calls",
+		"game.tick.duration_ms",
+		"observe.ingest.rejections",
+		"observe.storage.span_metrics_derived",
+	}
+	for _, metricName := range unreserved {
+		assert.False(t, IsReservedSpanMetricName(metricName), "expected %q not to be reserved", metricName)
+		assert.Equal(t, MetricOriginIngested, MetricOriginForName(metricName), "expected %q to have ingested origin", metricName)
+	}
 }
 
 func TestSpanMetricsConfig_ZeroValueDefaultsEnabled(t *testing.T) {
