@@ -21,7 +21,7 @@ rules:
     type: metric_threshold
     severity: critical
     metric: game.tick.duration_ms
-    agg: p99                   # count | sum | avg | min | max | p50 | p95 | p99
+    agg: p99                   # count | sum | rate | avg | min | max | p50 | p95 | p99
     window: 1m                 # lookback window (default: 1m)
     where:
       service: gameserver
@@ -161,6 +161,43 @@ rules:
     op: ">="
     threshold: 1
     for: 1m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
+
+  # 11. Span-derived latency: alert when per-route HTTP p95 duration exceeds 500 ms.
+  - id: http-route-latency-p95
+    type: metric_threshold
+    severity: warning
+    metric: span.duration
+    agg: p95
+    window: 5m
+    where:
+      span.op: http.server
+    group_by:
+      - span.route
+    op: ">"
+    threshold: 500             # span.duration unit is millisecond
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+
+  # 12. Span-derived error rate: alert when per-route HTTP errors/second exceeds threshold.
+  # Note: agg: rate evaluates absolute errors/second, not error percentage.
+  - id: http-route-error-rate
+    type: metric_threshold
+    severity: critical
+    metric: span.calls
+    agg: rate
+    window: 5m
+    where:
+      span.op: http.server
+      span.outcome: error
+    group_by:
+      - span.route
+    op: ">"
+    threshold: 1               # > 1 error/second on any route
+    for: 5m
     repeat_interval: 30m
     notify_resolved: true
     notify: infra-critical

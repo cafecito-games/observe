@@ -60,6 +60,12 @@ func subcommands() []subcommand {
 			usageDetail: "Reads JSON configuration from OBSERVE_DELIVERY_PROBE_CONFIG.",
 			run:         runDeliveryCommand,
 		},
+		{
+			name:        "span-metrics",
+			summary:     "Exercise observehttp http.route derivation into span.calls and span.duration",
+			usageDetail: "Reads JSON configuration from OBSERVE_SPAN_METRICS_PROBE_CONFIG.",
+			run:         runSpanMetricsCommand,
+		},
 	}
 }
 

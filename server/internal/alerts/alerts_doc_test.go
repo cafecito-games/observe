@@ -9,8 +9,11 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,6 +22,8 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/protocol"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 func extractMarkedYAML(t *testing.T, doc, startMarker, endMarker string) string {
@@ -45,14 +50,16 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	require.NoError(t, ruleSet.Validate([]string{"game-alerts", "infra-critical"}))
 
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 10)
+	assert.Len(t, ruleSet.Rules, 12)
 
 	seenTypes := make(map[string]bool, 4)
 	seenNotifiers := make(map[string]bool, 2)
 	seenSelfTelemetryIDs := make(map[string]bool, 6)
+	rulesByID := make(map[string]config.AlertRuleEntry, len(ruleSet.Rules))
 	for _, rule := range ruleSet.Rules {
 		seenTypes[rule.Type] = true
 		seenNotifiers[rule.Notify] = true
+		rulesByID[rule.ID] = rule
 		if rule.Project == config.SelfTelemetryProjectSlug {
 			seenSelfTelemetryIDs[rule.ID] = true
 		}
@@ -69,6 +76,23 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.True(t, seenSelfTelemetryIDs["observe-ingest-project-rejections"], "example alerts.yaml must include a per-project ingest rejection rule")
 	assert.True(t, seenSelfTelemetryIDs["observe-storage-disk-budget-shedding"], "example alerts.yaml must include a disk budget shedding rule")
 	assert.True(t, seenSelfTelemetryIDs["observe-alert-notifier-failed"], "example alerts.yaml must include a notifier failure rule")
+
+	p95Rule, hasP95Rule := rulesByID["http-route-latency-p95"]
+	require.True(t, hasP95Rule, "example alerts.yaml must include a per-route p95 span.duration rule")
+	assert.Equal(t, "metric_threshold", p95Rule.Type)
+	assert.Equal(t, config.SpanDurationMetricName, p95Rule.Metric)
+	assert.Equal(t, "p95", p95Rule.Agg)
+	assert.Equal(t, "http.server", p95Rule.Where[config.SpanOpAttributeKey])
+	assert.Equal(t, []string{config.SpanRouteAttributeKey}, p95Rule.GroupBy)
+
+	errorRateRule, hasErrorRateRule := rulesByID["http-route-error-rate"]
+	require.True(t, hasErrorRateRule, "example alerts.yaml must include a per-route error rate span.calls rule")
+	assert.Equal(t, "metric_threshold", errorRateRule.Type)
+	assert.Equal(t, config.SpanCallsMetricName, errorRateRule.Metric)
+	assert.Equal(t, "rate", errorRateRule.Agg)
+	assert.Equal(t, "http.server", errorRateRule.Where[config.SpanOpAttributeKey])
+	assert.Equal(t, config.SpanOutcomeError, errorRateRule.Where[config.SpanOutcomeAttributeKey])
+	assert.Equal(t, []string{config.SpanRouteAttributeKey}, errorRateRule.GroupBy)
 
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
 	require.NoError(t, err)
@@ -140,4 +164,340 @@ func TestAlertsDocOperatorConfigParsesCleanly(t *testing.T) {
 	macTopic, ok := settings.TopicForPlatform(config.PushPlatformMacOS)
 	require.True(t, ok)
 	assert.Equal(t, "com.cafecito.observe.mac", macTopic)
+}
+
+func extractMarkedSection(doc, startMarker, endMarker string) (string, error) {
+	_, afterStart, hasStart := strings.Cut(doc, startMarker)
+	if !hasStart {
+		return "", fmt.Errorf("missing start marker %s", startMarker)
+	}
+	section, _, hasEnd := strings.Cut(afterStart, endMarker)
+	if !hasEnd {
+		return "", fmt.Errorf("missing end marker %s", endMarker)
+	}
+	return strings.TrimSpace(section), nil
+}
+
+type parsedMarkdown struct {
+	inlineTokens []string
+	proseLines   []string
+	fencedBlocks []string
+}
+
+var (
+	inlineCodePattern     = regexp.MustCompile("`([^`\r\n]+)`")
+	spanIdentifierPattern = regexp.MustCompile(`\bspan\.[a-zA-Z0-9_.*-]+`)
+)
+
+// parseMarkdownTokens scans Markdown line by line so inline backticks never pair
+// across triple-backtick code fences or newlines, while collecting prose lines
+// and fenced blocks separately for identifier inspection.
+func parseMarkdownTokens(doc string) parsedMarkdown {
+	var (
+		result       parsedMarkdown
+		inFence      bool
+		currentBlock strings.Builder
+	)
+
+	for line := range strings.SplitSeq(doc, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			if inFence {
+				result.fencedBlocks = append(result.fencedBlocks, currentBlock.String())
+				currentBlock.Reset()
+				inFence = false
+			} else {
+				inFence = true
+			}
+			continue
+		}
+		if inFence {
+			currentBlock.WriteString(line)
+			currentBlock.WriteByte('\n')
+			continue
+		}
+		result.proseLines = append(result.proseLines, line)
+		for _, match := range inlineCodePattern.FindAllStringSubmatch(line, -1) {
+			if len(match) == 2 {
+				result.inlineTokens = append(result.inlineTokens, match[1])
+			}
+		}
+	}
+	if inFence && currentBlock.Len() > 0 {
+		result.fencedBlocks = append(result.fencedBlocks, currentBlock.String())
+	}
+	return result
+}
+
+func allowedSpanIdentifiers() map[string]struct{} {
+	return map[string]struct{}{
+		config.SpanMetricReservedPrefix: {},
+		config.SpanCallsMetricName:      {},
+		config.SpanDurationMetricName:   {},
+		config.SpanOpAttributeKey:       {},
+		config.SpanOutcomeAttributeKey:  {},
+		config.SpanRouteAttributeKey:    {},
+	}
+}
+
+func validateAlertsDocSpanMetrics(doc string) []string {
+	var failures []string
+
+	parsed := parseMarkdownTokens(doc)
+	inlineTokenSet := make(map[string]struct{}, len(parsed.inlineTokens))
+	for _, token := range parsed.inlineTokens {
+		inlineTokenSet[token] = struct{}{}
+	}
+
+	// Require exact inline code tokens rather than bare substring matches so a
+	// misspelled standalone reserved prefix (`span.`) cannot hide behind `span.calls`.
+	requiredInlineTokens := []struct {
+		label string
+		token string
+	}{
+		{"SpanCallsMetricName", config.SpanCallsMetricName},
+		{"SpanDurationMetricName", config.SpanDurationMetricName},
+		{"SpanDurationMetricUnit", config.SpanDurationMetricUnit},
+		{"SpanOpAttributeKey", config.SpanOpAttributeKey},
+		{"SpanOutcomeAttributeKey", config.SpanOutcomeAttributeKey},
+		{"SpanOutcomeOK", config.SpanOutcomeOK},
+		{"SpanOutcomeError", config.SpanOutcomeError},
+		{"SpanRouteAttributeKey", config.SpanRouteAttributeKey},
+		{"SpanRouteOverflowValue", config.SpanRouteOverflowValue},
+		{"SpanMetricReservedPrefix", config.SpanMetricReservedPrefix},
+		{"SpanOpUnknown", config.SpanOpUnknown},
+		{"SpanOpInvalid", config.SpanOpInvalid},
+		{"DefaultSpanMetricsMaxRoutes", strconv.Itoa(config.DefaultSpanMetricsMaxRoutes)},
+		{"SpanRouteMaxLength", strconv.Itoa(config.SpanRouteMaxLength)},
+		{"SpanMetricsRoutesMetricName", storage.SpanMetricsRoutesMetricName},
+		{"SpanMetricsDroppedMetricName", storage.SpanMetricsDroppedMetricName},
+		{"MetricOriginDerived", "origin: " + config.MetricOriginDerived},
+		{"SpanMetricDropReasonRouteBudget", storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonRouteBudget + "}"},
+		{"SpanMetricDropReasonSeriesBudget", storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonSeriesBudget + "}"},
+	}
+	for _, item := range requiredInlineTokens {
+		if _, found := inlineTokenSet[item.token]; !found {
+			failures = append(failures, fmt.Sprintf("missing inline code token for %s (%q)", item.label, item.token))
+		}
+	}
+
+	allowed := allowedSpanIdentifiers()
+
+	// Validate every span.* identifier inside ALL inline code tokens (including
+	// multi-token inline snippets such as `where: {span.op: http.server, span.outcome: error}`),
+	// and require a non-zero match count so the check can never pass vacuously.
+	inlineSpanCount := 0
+	for _, token := range parsed.inlineTokens {
+		if token == config.SpanMetricReservedPrefix {
+			inlineSpanCount++
+			continue
+		}
+		for _, match := range spanIdentifierPattern.FindAllString(token, -1) {
+			inlineSpanCount++
+			if _, ok := allowed[match]; !ok {
+				failures = append(failures, fmt.Sprintf("unknown inline %s identifier %q (in token %q)", config.SpanMetricReservedPrefix, match, token))
+			}
+		}
+	}
+	if inlineSpanCount == 0 {
+		failures = append(failures, "extracted zero inline span.* tokens from docs/alerts.md")
+	}
+
+	// Validate any bare span.* identifiers appearing in non-fenced prose lines
+	// outside backticks as well, stripping only sentence-ending periods so valid
+	// end-of-sentence names pass while malformed doubled-period typos fail.
+	for _, line := range parsed.proseLines {
+		plainLine := inlineCodePattern.ReplaceAllString(line, " ")
+		for _, match := range spanIdentifierPattern.FindAllString(plainLine, -1) {
+			candidate := strings.TrimRight(match, ".")
+			if _, ok := allowed[candidate]; !ok {
+				failures = append(failures, fmt.Sprintf("unknown prose %s identifier %q", config.SpanMetricReservedPrefix, match))
+			}
+		}
+	}
+
+	// Validate every span.<name> identifier inside fenced code blocks as well.
+	fencedSpanCount := 0
+	for _, block := range parsed.fencedBlocks {
+		for _, match := range spanIdentifierPattern.FindAllString(block, -1) {
+			fencedSpanCount++
+			if _, ok := allowed[match]; !ok {
+				failures = append(failures, fmt.Sprintf("unknown fenced-block %s identifier %q", config.SpanMetricReservedPrefix, match))
+			}
+		}
+	}
+	if fencedSpanCount == 0 {
+		failures = append(failures, "extracted zero fenced-block span.* identifiers from docs/alerts.md")
+	}
+
+	// Every documented accepted/rejected route example must agree with protocol.IsSafeSpanRoute.
+	acceptedSection, err := extractMarkedSection(doc, "<!-- span-route-accepted-examples:start -->", "<!-- span-route-accepted-examples:end -->")
+	if err != nil {
+		failures = append(failures, err.Error())
+	} else {
+		acceptedParsed := parseMarkdownTokens(acceptedSection)
+		acceptedCount := 0
+		for _, token := range acceptedParsed.inlineTokens {
+			if token == config.SpanRouteAttributeKey {
+				continue
+			}
+			acceptedCount++
+			if !protocol.IsSafeSpanRoute(token) {
+				failures = append(failures, fmt.Sprintf("documented accepted route example %q fails protocol.IsSafeSpanRoute", token))
+			}
+		}
+		if acceptedCount == 0 {
+			failures = append(failures, "missing accepted route examples in docs/alerts.md")
+		}
+	}
+
+	rejectedSection, err := extractMarkedSection(doc, "<!-- span-route-rejected-examples:start -->", "<!-- span-route-rejected-examples:end -->")
+	if err != nil {
+		failures = append(failures, err.Error())
+	} else {
+		rejectedParsed := parseMarkdownTokens(rejectedSection)
+		if len(rejectedParsed.inlineTokens) == 0 {
+			failures = append(failures, "missing rejected route examples in docs/alerts.md")
+		}
+		for _, example := range rejectedParsed.inlineTokens {
+			if protocol.IsSafeSpanRoute(example) {
+				failures = append(failures, fmt.Sprintf("documented rejected route example %q passes protocol.IsSafeSpanRoute", example))
+			}
+		}
+	}
+
+	return failures
+}
+
+func TestAlertsDocSpanMetricsVocabularyMatchesCode(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
+	require.NoError(t, err)
+	doc := string(docBytes)
+
+	assert.Empty(t, validateAlertsDocSpanMetrics(doc), "docs/alerts.md span-metrics documentation must match exported constants")
+
+	// Verify server/configs/example.yaml documents span_metrics, its cardinality
+	// controls, its series_budget / route_budget observability signals, and only
+	// known span.* identifiers.
+	exampleConfigBytes, err := os.ReadFile(filepath.Join("..", "..", "configs", "example.yaml"))
+	require.NoError(t, err)
+	exampleConfig := string(exampleConfigBytes)
+	for _, expected := range []string{
+		"span_metrics:",
+		"enabled: true",
+		"include_server_id: false",
+		"max_routes: " + strconv.Itoa(config.DefaultSpanMetricsMaxRoutes),
+		config.SpanCallsMetricName,
+		config.SpanDurationMetricName,
+		config.SpanRouteAttributeKey,
+		config.SpanRouteOverflowValue,
+		"storage.max_series_per_project",
+		storage.SpanMetricsRoutesMetricName,
+		storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonRouteBudget + "}",
+		storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonSeriesBudget + "}",
+	} {
+		assert.Contains(t, exampleConfig, expected, "server/configs/example.yaml must document %q", expected)
+	}
+
+	allowed := allowedSpanIdentifiers()
+	exampleSpanMatches := spanIdentifierPattern.FindAllString(exampleConfig, -1)
+	require.NotEmpty(t, exampleSpanMatches, "server/configs/example.yaml must mention span.* identifiers")
+	for _, match := range exampleSpanMatches {
+		_, ok := allowed[match]
+		assert.True(t, ok, "server/configs/example.yaml references unknown %s identifier %q", config.SpanMetricReservedPrefix, match)
+	}
+}
+
+func TestValidateAlertsDocSpanMetricsCatchesDrift(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
+	require.NoError(t, err)
+	baseline := string(docBytes)
+	require.Empty(t, validateAlertsDocSpanMetrics(baseline))
+
+	cases := []struct {
+		name        string
+		mutate      func(string) string
+		wantFailure string
+	}{
+		{
+			name: "misspelled inline metric name",
+			mutate: func(src string) string {
+				return strings.Replace(src, "| `span.duration` |", "| `span.durations` |", 1)
+			},
+			wantFailure: `unknown inline span. identifier "span.durations"`,
+		},
+		{
+			name: "doubled period in inline code",
+			mutate: func(src string) string {
+				return strings.Replace(src, "| `span.duration` |", "| `span..duration` |", 1)
+			},
+			wantFailure: `unknown inline span. identifier "span..duration"`,
+		},
+		{
+			name: "misspelled embedded inline span identifier",
+			mutate: func(src string) string {
+				return strings.Replace(src, "`where: {span.op: http.server, span.outcome: error}`", "`where: {span.op: http.server, span.outcomes: error}`", 1)
+			},
+			wantFailure: `unknown inline span. identifier "span.outcomes"`,
+		},
+		{
+			name: "misspelled bare prose span identifier",
+			mutate: func(src string) string {
+				return src + "\nDo not query span.latency directly.\n"
+			},
+			wantFailure: `unknown prose span. identifier "span.latency"`,
+		},
+		{
+			name: "doubled period in bare prose",
+			mutate: func(src string) string {
+				return src + "\nDo not query span..duration directly.\n"
+			},
+			wantFailure: `unknown prose span. identifier "span..duration"`,
+		},
+		{
+			name: "misspelled fenced yaml metric name",
+			mutate: func(src string) string {
+				return strings.Replace(src, "metric: span.duration", "metric: span.durations", 1)
+			},
+			wantFailure: `unknown fenced-block span. identifier "span.durations"`,
+		},
+		{
+			name: "misspelled standalone reserved prefix",
+			mutate: func(src string) string {
+				return strings.ReplaceAll(src, "`span.`", "`spans.`")
+			},
+			wantFailure: `missing inline code token for SpanMetricReservedPrefix ("span.")`,
+		},
+		{
+			name: "misspelled overflow literal",
+			mutate: func(src string) string {
+				return strings.ReplaceAll(src, "`__other__`", "`__overflow__`")
+			},
+			wantFailure: `missing inline code token for SpanRouteOverflowValue ("__other__")`,
+		},
+		{
+			name: "unsafe accepted route example",
+			mutate: func(src string) string {
+				return strings.Replace(src, "`/orders/{id}`", "`/orders/999`", 1)
+			},
+			wantFailure: `documented accepted route example "/orders/999" fails protocol.IsSafeSpanRoute`,
+		},
+		{
+			name: "safe rejected route example",
+			mutate: func(src string) string {
+				return strings.Replace(src, "`/orders/12345`", "`/orders/{safe}`", 1)
+			},
+			wantFailure: `documented rejected route example "/orders/{safe}" passes protocol.IsSafeSpanRoute`,
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			mutated := testCase.mutate(baseline)
+			require.NotEqual(t, baseline, mutated, "mutation must change baseline document")
+			failures := validateAlertsDocSpanMetrics(mutated)
+			require.NotEmpty(t, failures, "expected drift validator to reject mutation")
+			assert.Contains(t, strings.Join(failures, "\n"), testCase.wantFailure)
+		})
+	}
 }

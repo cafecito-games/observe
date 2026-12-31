@@ -5,9 +5,13 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRootHelpListsSubcommands(t *testing.T) {
@@ -18,7 +22,7 @@ func TestRootHelpListsSubcommands(t *testing.T) {
 		code := runToolsCLI(args, &stdout, &stderr)
 		assert.Equal(t, exitCodeOK, code, "args=%v", args)
 		assert.Empty(t, stderr.String())
-		for _, cmdName := range []string{"integration", "log", "trace", "delivery"} {
+		for _, cmdName := range []string{"integration", "log", "trace", "delivery", "span-metrics"} {
 			assert.Contains(t, stdout.String(), cmdName)
 		}
 	}
@@ -27,7 +31,7 @@ func TestRootHelpListsSubcommands(t *testing.T) {
 func TestSubcommandHelp(t *testing.T) {
 	t.Parallel()
 
-	for _, cmdName := range []string{"integration", "log", "trace", "delivery"} {
+	for _, cmdName := range []string{"integration", "log", "trace", "delivery", "span-metrics"} {
 		for _, args := range [][]string{{cmdName, "--help"}, {"help", cmdName}} {
 			var stdout, stderr bytes.Buffer
 			code := runToolsCLI(args, &stdout, &stderr)
@@ -71,6 +75,7 @@ func TestMissingEnvConfigReturnsFailure(t *testing.T) {
 	t.Setenv("OBSERVE_LOG_PROBE_CONFIG", "")
 	t.Setenv("OBSERVE_TRACE_PROBE_CONFIG", "")
 	t.Setenv("OBSERVE_DELIVERY_PROBE_CONFIG", "")
+	t.Setenv("OBSERVE_SPAN_METRICS_PROBE_CONFIG", "")
 
 	for _, tc := range []struct {
 		cmd     string
@@ -79,6 +84,7 @@ func TestMissingEnvConfigReturnsFailure(t *testing.T) {
 		{cmd: "log", wantErr: "OBSERVE_LOG_PROBE_CONFIG is required"},
 		{cmd: "trace", wantErr: "OBSERVE_TRACE_PROBE_CONFIG is required"},
 		{cmd: "delivery", wantErr: "OBSERVE_DELIVERY_PROBE_CONFIG is required"},
+		{cmd: "span-metrics", wantErr: "OBSERVE_SPAN_METRICS_PROBE_CONFIG is required"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := runToolsCLI([]string{tc.cmd}, &stdout, &stderr)
@@ -86,4 +92,20 @@ func TestMissingEnvConfigReturnsFailure(t *testing.T) {
 		assert.Empty(t, stdout.String())
 		assert.Contains(t, stderr.String(), tc.wantErr)
 	}
+}
+
+func TestPollSpanMetricProbeIncludesMetricAndWindowOnTimeout(t *testing.T) {
+	t.Parallel()
+
+	windowFrom := time.Date(2026, 12, 31, 4, 0, 0, 0, time.UTC)
+	windowTo := windowFrom.Add(2 * time.Minute)
+
+	err := pollSpanMetricProbe(context.Background(), 20*time.Millisecond, "span.duration", func() (time.Time, time.Time, error) {
+		return windowFrom, windowTo, errors.New("not yet visible")
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "span.duration")
+	assert.Contains(t, err.Error(), windowFrom.Format(time.RFC3339))
+	assert.Contains(t, err.Error(), windowTo.Format(time.RFC3339))
+	assert.Contains(t, err.Error(), "not yet visible")
 }

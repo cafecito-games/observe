@@ -130,6 +130,16 @@ func (c *testClock) Advance(delta time.Duration) time.Time {
 	return c.now
 }
 
+func (c *testClock) AdvanceTo(target time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	targetUTC := target.UTC()
+	if targetUTC.After(c.now) {
+		c.now = targetUTC
+	}
+	return c.now
+}
+
 // testServer bundles a live Observe server, its evaluator, stub notifier sink,
 // and Query API clients.
 type testServer struct {
