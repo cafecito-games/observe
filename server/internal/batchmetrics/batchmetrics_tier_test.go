@@ -216,14 +216,25 @@ func TestBatchMetrics13MonthOmittedStepSelects1dResolution(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	// Seed one sample per month across the full 13-month span so both 1h and 1d
-	// have complete on-disk coverage over [from13m, now].
-	for cursor := from13m.Add(12 * time.Hour); cursor.Before(now.AddDate(0, 0, -1)); cursor = cursor.AddDate(0, 1, 0) {
+	// Seed one sealed sample in every expected historical calendar month from
+	// from13m through the month of yesterday so both 1h and 1d have complete
+	// non-partial on-disk coverage and truly exercise the implicit-step 1d tie-break.
+	yesterday := now.AddDate(0, 0, -1)
+	startMonth := time.Date(from13m.Year(), from13m.Month(), 1, 12, 0, 0, 0, time.UTC)
+	endMonth := time.Date(yesterday.Year(), yesterday.Month(), 1, 12, 0, 0, 0, time.UTC)
+	for month := startMonth; !month.After(endMonth); month = month.AddDate(0, 1, 0) {
+		sampleTS := month
+		if sampleTS.Before(from13m) {
+			sampleTS = from13m.Add(time.Hour)
+		}
+		if sampleTS.After(yesterday) {
+			sampleTS = yesterday
+		}
 		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 			ProjectID: "1",
-			SentAt:    cursor,
+			SentAt:    sampleTS,
 			Metrics: []model.MetricSample{
-				{Timestamp: cursor, ProjectID: "1", Name: "yearly.batch.metric", Type: model.MetricTypeCounter, Value: 5},
+				{Timestamp: sampleTS, ProjectID: "1", Name: "yearly.batch.metric", Type: model.MetricTypeCounter, Value: 5},
 			},
 		}))
 	}
@@ -297,4 +308,40 @@ func TestBatchMetricsLogsOnlyPreviousWindowDoesNotCoarsenCurrentMetric(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, time.Hour, res.Step, "logs-only compare=previous_window must not coarsen current metric step to 24h")
 	assert.Equal(t, time.Minute, res.Resolution)
+}
+
+func TestBatchMetricsFailsClosedWhenImplicitLeafPromotesBeyondPlannedStep(t *testing.T) {
+	t.Parallel()
+
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 6, 11, 0, 0, 0, 0, time.UTC) // 10d -> defaultStepForRange = 1h
+
+	// Simulate pruning between preflight planning (step=1h) and leaf execution
+	// causing the leaf backend to promote independently to 24h.
+	backend := &tierStubMetricBackend{
+		fn: func(_ context.Context, query model.MetricQuery, _ model.QueryOptions) (*model.MetricQueryResult, error) {
+			return &model.MetricQueryResult{
+				Name:       query.Name,
+				From:       query.From,
+				To:         query.To,
+				Step:       24 * time.Hour,
+				Resolution: 24 * time.Hour,
+				Series: []model.MetricSeriesResult{{
+					Name:   query.Name,
+					Type:   model.MetricTypeCounter,
+					Points: []model.MetricPoint{{Timestamp: from, Values: map[string]float64{"sum": 1}, Count: 1}},
+				}},
+			}, nil
+		},
+	}
+
+	svc := NewService(backend, nil, model.QueryLimits{})
+	_, err := svc.Execute(context.Background(), model.BatchMetricsRequest{
+		From:     from,
+		To:       to,
+		Queries:  []model.BatchMetricQuery{{Name: "a", Metric: "m", Agg: "sum"}},
+		Formulas: []model.BatchMetricFormula{{Name: "f", Expression: "a"}},
+	})
+	require.ErrorIs(t, err, model.ErrResolutionUnavailable)
+	assert.Contains(t, err.Error(), "24h")
 }

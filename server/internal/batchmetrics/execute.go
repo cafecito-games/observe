@@ -445,6 +445,15 @@ func (s *Service) fetchLeaf(
 		if res == nil {
 			res = &model.MetricQueryResult{}
 		}
+		if implicitStep && res.Step > 0 && res.Step != step {
+			return nil, &model.ResolutionUnavailableError{
+				From:              window.from,
+				To:                window.to,
+				RequestedStep:     step,
+				MinStep:           res.Step,
+				ServingResolution: res.Resolution.String(),
+			}
+		}
 		if err := reconcileMetricLeafBudget(res, beforeSeries, beforePoints, budget); err != nil {
 			return nil, err
 		}

@@ -1091,3 +1091,53 @@ func TestClippedBranchCSelectsRetainedHourlyOverEmptyDailyTier(t *testing.T) {
 	require.Len(t, res.Series[0].Points, 1)
 	assert.InDelta(t, 88.0, res.Series[0].Points[0].Values["avg"], 1e-9)
 }
+
+func TestLaterRollupStartingAfterFromDoesNotDisplaceRetainedRawData(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 1, 3, 12, 0, 0, 0, time.UTC)
+	jan2Sample := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	jan3Live := time.Date(2026, 1, 3, 11, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	// Store begins on Jan 2: seal Jan 2 on Jan 3 (creating 1h/2026-01.db and
+	// 1d/2026.db starting at 2026-01-01) and keep a live unsealed Jan 3 sample.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    jan2Sample,
+		Metrics: []model.MetricSample{
+			{Timestamp: jan2Sample, ProjectID: "1", Name: "newyear.metric", Type: model.MetricTypeGauge, Value: 10},
+		},
+	}))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    jan3Live,
+		Metrics: []model.MetricSample{
+			{Timestamp: jan3Live, ProjectID: "1", Name: "newyear.metric", Type: model.MetricTypeGauge, Value: 99},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	// Query Dec 31..Jan 3 with omitted step: from (Dec 31) predates earliest
+	// rollup (Jan 1) and is inside 14d raw retention, so routing must stay on
+	// raw and include the live unsealed Jan 3 sample (99).
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "newyear.metric",
+		From:         time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		To:           now,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, res.Resolution)
+	require.Len(t, res.Series, 1)
+	require.Len(t, res.Series[0].Points, 2, "must include both sealed Jan 2 and live unsealed Jan 3 samples")
+	assert.InDelta(t, 10.0, res.Series[0].Points[0].Values["avg"], 1e-9)
+	assert.InDelta(t, 99.0, res.Series[0].Points[1].Values["avg"], 1e-9)
+}
