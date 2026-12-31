@@ -180,17 +180,18 @@ func extractMarkedSection(doc, startMarker, endMarker string) (string, error) {
 
 type parsedMarkdown struct {
 	inlineTokens []string
+	proseLines   []string
 	fencedBlocks []string
 }
 
 var (
 	inlineCodePattern     = regexp.MustCompile("`([^`\r\n]+)`")
-	spanIdentifierPattern = regexp.MustCompile(`\bspan\.[a-zA-Z0-9_.*-]+`)
+	spanIdentifierPattern = regexp.MustCompile(`\bspan\.[a-zA-Z0-9_*-]+(?:\.[a-zA-Z0-9_*-]+)*`)
 )
 
 // parseMarkdownTokens scans Markdown line by line so inline backticks never pair
-// across triple-backtick code fences or newlines, while collecting fenced blocks
-// separately for identifier inspection.
+// across triple-backtick code fences or newlines, while collecting prose lines
+// and fenced blocks separately for identifier inspection.
 func parseMarkdownTokens(doc string) parsedMarkdown {
 	var (
 		result       parsedMarkdown
@@ -215,6 +216,7 @@ func parseMarkdownTokens(doc string) parsedMarkdown {
 			currentBlock.WriteByte('\n')
 			continue
 		}
+		result.proseLines = append(result.proseLines, line)
 		for _, match := range inlineCodePattern.FindAllStringSubmatch(line, -1) {
 			if len(match) == 2 {
 				result.inlineTokens = append(result.inlineTokens, match[1])
@@ -281,24 +283,35 @@ func validateAlertsDocSpanMetrics(doc string) []string {
 
 	allowed := allowedSpanIdentifiers()
 
-	// Validate every inline span.* token outside fenced blocks, and require a
-	// non-zero match count so the check can never pass vacuously.
+	// Validate every span.* identifier inside ALL inline code tokens (including
+	// multi-token inline snippets such as `where: {span.op: http.server, span.outcome: error}`),
+	// and require a non-zero match count so the check can never pass vacuously.
 	inlineSpanCount := 0
 	for _, token := range parsed.inlineTokens {
-		if !strings.HasPrefix(token, config.SpanMetricReservedPrefix) {
+		if token == config.SpanMetricReservedPrefix {
+			inlineSpanCount++
 			continue
 		}
-		inlineSpanCount++
-		key := token
-		if before, _, hasColon := strings.Cut(token, ":"); hasColon {
-			key = strings.TrimSpace(before)
-		}
-		if _, ok := allowed[key]; !ok {
-			failures = append(failures, fmt.Sprintf("unknown inline %s identifier %q", config.SpanMetricReservedPrefix, token))
+		for _, match := range spanIdentifierPattern.FindAllString(token, -1) {
+			inlineSpanCount++
+			if _, ok := allowed[match]; !ok {
+				failures = append(failures, fmt.Sprintf("unknown inline %s identifier %q (in token %q)", config.SpanMetricReservedPrefix, match, token))
+			}
 		}
 	}
 	if inlineSpanCount == 0 {
 		failures = append(failures, "extracted zero inline span.* tokens from docs/alerts.md")
+	}
+
+	// Validate any bare span.* identifiers appearing in non-fenced prose lines
+	// outside backticks as well.
+	for _, line := range parsed.proseLines {
+		plainLine := inlineCodePattern.ReplaceAllString(line, " ")
+		for _, match := range spanIdentifierPattern.FindAllString(plainLine, -1) {
+			if _, ok := allowed[match]; !ok {
+				failures = append(failures, fmt.Sprintf("unknown prose %s identifier %q", config.SpanMetricReservedPrefix, match))
+			}
+		}
 	}
 
 	// Validate every span.<name> identifier inside fenced code blocks as well.
@@ -410,6 +423,20 @@ func TestValidateAlertsDocSpanMetricsCatchesDrift(t *testing.T) {
 				return strings.Replace(src, "| `span.duration` |", "| `span.durations` |", 1)
 			},
 			wantFailure: `unknown inline span. identifier "span.durations"`,
+		},
+		{
+			name: "misspelled embedded inline span identifier",
+			mutate: func(src string) string {
+				return strings.Replace(src, "`where: {span.op: http.server, span.outcome: error}`", "`where: {span.op: http.server, span.outcomes: error}`", 1)
+			},
+			wantFailure: `unknown inline span. identifier "span.outcomes"`,
+		},
+		{
+			name: "misspelled bare prose span identifier",
+			mutate: func(src string) string {
+				return src + "\nDo not query span.latency directly.\n"
+			},
+			wantFailure: `unknown prose span. identifier "span.latency"`,
 		},
 		{
 			name: "misspelled fenced yaml metric name",
