@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -168,22 +169,32 @@ type manifestStatus struct {
 }
 
 func (s *Store) loadArchiveManifest(ctx context.Context) map[string]manifestStatus {
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return make(map[string]manifestStatus)
+	}
+	return manifest
+}
+
+func (s *Store) loadArchiveManifestStrict(ctx context.Context) (map[string]manifestStatus, error) {
 	result := make(map[string]manifestStatus)
 	if s.metaReadDB == nil {
-		return result
+		return result, nil
 	}
 	rows, err := metadb.New(s.metaReadDB).LoadArchiveManifest(ctx)
 	if err != nil {
-		return result
+		return nil, fmt.Errorf("load archive_manifest: %w", err)
 	}
 	for _, row := range rows {
 		result[row.Day] = manifestStatus{
-			sealed: row.SealedAt > 0, archived: row.PartitionUploaded != 0,
-			partitionUploaded: row.PartitionUploaded != 0, attachmentsUploaded: row.AttachmentsUploaded != 0,
+			sealed:              row.SealedAt > 0,
+			archived:            row.PartitionUploaded != 0,
+			partitionUploaded:   row.PartitionUploaded != 0,
+			attachmentsUploaded: row.AttachmentsUploaded != 0,
 		}
 	}
 
-	return result
+	return result, nil
 }
 
 type rollupManifestKey struct {

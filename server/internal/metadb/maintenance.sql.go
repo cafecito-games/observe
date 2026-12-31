@@ -87,6 +87,31 @@ func (q *Queries) MarkRollupUploaded(ctx context.Context, arg MarkRollupUploaded
 	return q.db.ExecContext(ctx, MarkRollupUploaded, arg.ResolutionName, arg.PeriodKey, arg.UploadedAt)
 }
 
+const ResetArchiveManifestDay = `-- name: ResetArchiveManifestDay :execresult
+UPDATE archive_manifest
+SET partition_uploaded = 0,
+    attachments_uploaded = 0,
+    uploaded_at = 0
+WHERE day = ?1
+  AND (partition_uploaded != 0 OR attachments_uploaded != 0 OR uploaded_at != 0)
+`
+
+func (q *Queries) ResetArchiveManifestDay(ctx context.Context, day string) (sql.Result, error) {
+	return q.db.ExecContext(ctx, ResetArchiveManifestDay, day)
+}
+
+const ResetArchiveManifestPartition = `-- name: ResetArchiveManifestPartition :execresult
+UPDATE archive_manifest
+SET partition_uploaded = 0,
+    uploaded_at = 0
+WHERE day = ?1
+  AND (partition_uploaded != 0 OR uploaded_at != 0)
+`
+
+func (q *Queries) ResetArchiveManifestPartition(ctx context.Context, day string) (sql.Result, error) {
+	return q.db.ExecContext(ctx, ResetArchiveManifestPartition, day)
+}
+
 const ResetRollupManifestPeriod = `-- name: ResetRollupManifestPeriod :execresult
 DELETE FROM rollup_manifest
 WHERE resolution_name = ?1
