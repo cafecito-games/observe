@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -20,6 +21,8 @@ import (
 	"github.com/cafecito-games/observe/server/internal/rollupdb"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
+
+var errCoarseSeriesIdentityConflict = errors.New("coarse rollup metric_series identity conflict")
 
 type coarseBucketActionKind int
 
@@ -109,6 +112,78 @@ func coarseBucketRowEquals(existing rollupdb.MetricBucket, rebuilt metricBucketR
 		float64Equal(existing.Max, rebuilt.max) &&
 		float64Equal(existing.Last, rebuilt.last) &&
 		bytes.Equal(existing.Sketch, rebuilt.sketchBlob)
+}
+
+func coarseSeriesIdentityMatches(expected *seriesMeta, snap rollupdb.ListCoarseSeriesSnapshotsRow) bool {
+	return expected != nil &&
+		snap.ProjectID == expected.projectID &&
+		snap.Name == expected.name &&
+		snap.MetricType == string(expected.metricType) &&
+		snap.Unit == expected.unit &&
+		snap.Service == expected.service &&
+		snap.ServerID == expected.serverID &&
+		snap.Environment == expected.environment &&
+		snap.Release == expected.release &&
+		snap.AttrsCanonical == expected.attrsCanonical
+}
+
+// verifyCoarseSeriesIdentities checks every metric_series snapshot row in a
+// coarse rollup file matching seriesIDs against the authoritative meta.db
+// series identity in matchedByID. If a series_id was reused across projects or
+// series identities (for example after disabling rollups, deleting a series,
+// ingesting another series, and re-enabling rollups), it fails closed so
+// another project's retained coarse buckets are never touched.
+func verifyCoarseSeriesIdentities(
+	ctx context.Context,
+	db *sql.DB,
+	resName string,
+	periodKey string,
+	matchedByID map[int64]*seriesMeta,
+	seriesIDs []int64,
+) (int64, error) {
+	if len(seriesIDs) == 0 {
+		return 0, nil
+	}
+	queries := rollupdb.New(db)
+	var snapshotCount int64
+	for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
+		chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
+		snapshots, err := queries.ListCoarseSeriesSnapshots(ctx, chunk)
+		if err != nil {
+			return 0, err
+		}
+		for _, snap := range snapshots {
+			expected := matchedByID[snap.SeriesID]
+			if !coarseSeriesIdentityMatches(expected, snap) {
+				expectedProject, expectedName := "", ""
+				if expected != nil {
+					expectedProject = expected.projectID
+					expectedName = expected.name
+				}
+				return 0, fmt.Errorf(
+					"%w in %s/%s for series_id=%d: meta.db has project=%q name=%q, coarse snapshot has project=%q name=%q",
+					errCoarseSeriesIdentityConflict,
+					resName, periodKey, snap.SeriesID,
+					expectedProject, expectedName,
+					snap.ProjectID, snap.Name,
+				)
+			}
+			snapshotCount++
+		}
+	}
+	return snapshotCount, nil
+}
+
+func (s *Store) readCoarseRollupForDelete(
+	dryRun bool,
+	res config.MetricResolution,
+	periodKey string,
+	fn func(db *sql.DB) error,
+) error {
+	if dryRun {
+		return s.withDryRunReadRollupPartition(res, periodKey, fn)
+	}
+	return s.withReadRollupPartition(res, periodKey, fn)
 }
 
 func (s *Store) coarsePeriodsInRange(
@@ -275,7 +350,8 @@ func projectSurvivingMinuteBucket(
 // coarseBucketAccumulator (including UTC-hour sketch staging for 1d so rebuilt
 // sketches match seal-built sketches byte-for-byte). When projectDryRun is
 // true, 1m buckets overlapping [fromSec, toSec] are projected read-only from
-// their surviving 10s buckets so dry-run reports exact parity with live runs.
+// their surviving 10s buckets ONLY for days in dryRunReconciledDays (matching
+// the exact days the live daily pass actually reconciles).
 func (s *Store) rebuildCoarseBucketFromDailyPartitions(
 	ctx context.Context,
 	seriesID int64,
@@ -283,6 +359,7 @@ func (s *Store) rebuildCoarseBucketFromDailyPartitions(
 	resolutionSeconds int64,
 	coveredDays []string,
 	projectDryRun bool,
+	dryRunReconciledDays map[string]bool,
 	hasFrom bool,
 	fromSec int64,
 	hasTo bool,
@@ -324,6 +401,7 @@ func (s *Store) rebuildCoarseBucketFromDailyPartitions(
 		if ctx.Err() != nil {
 			return metricBucketRow{}, false, 0, ctx.Err()
 		}
+		projectDay := projectDryRun && dryRunReconciledDays[day]
 		dayErr := s.withReadPartition(day, func(db *sql.DB) error {
 			minuteRows, err := partitiondb.New(db).SurvivingMinuteBuckets(ctx, partitiondb.SurvivingMinuteBucketsParams{
 				SeriesID: seriesID,
@@ -334,7 +412,7 @@ func (s *Store) rebuildCoarseBucketFromDailyPartitions(
 				return err
 			}
 			for _, m := range minuteRows {
-				if projectDryRun && (!hasFrom || m.BucketTs >= from1m) && (!hasTo || m.BucketTs <= to1m) {
+				if projectDay && (!hasFrom || m.BucketTs >= from1m) && (!hasTo || m.BucketTs <= to1m) {
 					projected, ok, projErr := projectSurvivingMinuteBucket(ctx, db, seriesID, m.BucketTs, hasFrom, fromSec, hasTo, toSec)
 					if projErr != nil {
 						return projErr
@@ -374,15 +452,17 @@ func (s *Store) rebuildCoarseBucketFromDailyPartitions(
 }
 
 // planCoarsePeriodReconciliation inspects one (resolution, periodKey) strictly
-// read-only (validating rollup_meta and failing closed on unreadable or
-// refused files) and returns the exact deletions, rebuilds, and unrebuildable
-// destructions required.
+// read-only (validating rollup_meta, verifying metric_series identity against
+// meta.db, and failing closed on unreadable or refused files) and returns the
+// exact deletions, rebuilds, and unrebuildable destructions required.
 func (s *Store) planCoarsePeriodReconciliation(
 	ctx context.Context,
 	res config.MetricResolution,
 	periodKey string,
 	matchedIDs []int64,
+	matchedByID map[int64]*seriesMeta,
 	allDaysSet map[string]struct{},
+	dryRunReconciledDays map[string]bool,
 	hasFrom bool,
 	fromSec int64,
 	hasTo bool,
@@ -396,7 +476,10 @@ func (s *Store) planCoarsePeriodReconciliation(
 
 	if !hasFrom && !hasTo {
 		var count int64
-		err := s.withReadRollupPartition(res, periodKey, func(db *sql.DB) error {
+		err := s.readCoarseRollupForDelete(projectDryRun, res, periodKey, func(db *sql.DB) error {
+			if _, idErr := verifyCoarseSeriesIdentities(ctx, db, res.Name, periodKey, matchedByID, matchedIDs); idErr != nil {
+				return idErr
+			}
 			var countErr error
 			count, countErr = countCoarseBucketsInRange(ctx, db, matchedIDs, math.MinInt64, math.MaxInt64)
 			return countErr
@@ -424,7 +507,10 @@ func (s *Store) planCoarsePeriodReconciliation(
 		sourceDays []string
 		affected   []rollupdb.MetricBucket
 	)
-	err := s.withReadRollupPartition(res, periodKey, func(db *sql.DB) error {
+	err := s.readCoarseRollupForDelete(projectDryRun, res, periodKey, func(db *sql.DB) error {
+		if _, idErr := verifyCoarseSeriesIdentities(ctx, db, res.Name, periodKey, matchedByID, matchedIDs); idErr != nil {
+			return idErr
+		}
 		var queryErr error
 		sourceDays, queryErr = rollupdb.New(db).ListSourceDays(ctx)
 		if queryErr != nil {
@@ -489,6 +575,7 @@ func (s *Store) planCoarsePeriodReconciliation(
 			res.Seconds,
 			coveredDays,
 			projectDryRun,
+			dryRunReconciledDays,
 			hasFrom,
 			fromSec,
 			hasTo,
@@ -616,19 +703,23 @@ func recordCoarsePlanCounts(result *model.MetricDeleteResult, plan coarsePeriodP
 }
 
 // deleteMetricsCoarsePass reconciles every configured coarse rollup tier for
-// matchedIDs over [fromSec, toSec]. All overlapping coarse periods are
-// validated and planned read-only before any coarse period is modified, so an
-// unreadable or rollup_meta-refused file fails closed without modifying other
-// coarse periods.
+// matchedIDs over [fromSec, toSec]. All overlapping coarse periods—plus any
+// non-overlapping coarse periods required to evaluate series pruning when
+// remainingAfterDaily is non-empty—are validated read-only before any coarse
+// period is modified, so an unreadable, rollup_meta-refused, or identity-
+// conflicting file fails closed without modifying other coarse periods.
 func (s *Store) deleteMetricsCoarsePass(
 	ctx context.Context,
 	matchedIDs []int64,
+	matchedByID map[int64]*seriesMeta,
 	allDays []string,
+	dryRunReconciledDays map[string]bool,
 	hasFrom bool,
 	fromSec int64,
 	hasTo bool,
 	toSec int64,
 	dryRun bool,
+	remainingAfterDaily []int64,
 	result *model.MetricDeleteResult,
 ) error {
 	tiers := s.cfg.EffectiveMetricRollupTiers()
@@ -641,7 +732,10 @@ func (s *Store) deleteMetricsCoarsePass(
 		allDaysSet[day] = struct{}{}
 	}
 
-	var plans []coarsePeriodPlan
+	var (
+		plans            []coarsePeriodPlan
+		validatedPeriods = make(map[string]struct{})
+	)
 	for _, tier := range tiers {
 		periods, err := s.coarsePeriodsInRange(tier.Resolution, hasFrom, fromSec, hasTo, toSec)
 		if err != nil {
@@ -656,7 +750,9 @@ func (s *Store) deleteMetricsCoarsePass(
 				tier.Resolution,
 				periodKey,
 				matchedIDs,
+				matchedByID,
 				allDaysSet,
+				dryRunReconciledDays,
 				hasFrom,
 				fromSec,
 				hasTo,
@@ -666,6 +762,7 @@ func (s *Store) deleteMetricsCoarsePass(
 			if err != nil {
 				return fmt.Errorf("reconcile coarse rollup %q/%q: %w", tier.Resolution.Name, periodKey, err)
 			}
+			validatedPeriods[rollupHandleKey(tier.Resolution.Name, periodKey)] = struct{}{}
 			if plan.hasChanges() {
 				plans = append(plans, plan)
 			}
@@ -677,6 +774,31 @@ func (s *Store) deleteMetricsCoarsePass(
 			recordCoarsePlanCounts(result, plan)
 		}
 		return nil
+	}
+
+	// Pre-validate every non-overlapping coarse period that series-pruning
+	// survival checks will inspect before applying any coarse mutations.
+	if len(remainingAfterDaily) > 0 {
+		for _, tier := range tiers {
+			allPeriods, err := s.listRollupPeriods(tier.Resolution.Name)
+			if err != nil {
+				return fmt.Errorf("list coarse rollup periods for %q: %w", tier.Resolution.Name, err)
+			}
+			for _, periodKey := range allPeriods {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if _, already := validatedPeriods[rollupHandleKey(tier.Resolution.Name, periodKey)]; already {
+					continue
+				}
+				if err := s.withReadRollupPartition(tier.Resolution, periodKey, func(db *sql.DB) error {
+					_, idErr := verifyCoarseSeriesIdentities(ctx, db, tier.Resolution.Name, periodKey, matchedByID, remainingAfterDaily)
+					return idErr
+				}); err != nil {
+					return fmt.Errorf("validate coarse rollup %q/%q: %w", tier.Resolution.Name, periodKey, err)
+				}
+			}
+		}
 	}
 
 	for _, plan := range plans {
@@ -704,10 +826,12 @@ func (s *Store) deleteMetricsCoarsePass(
 // findSeriesWithSurvivingCoarsePoints checks configured coarse rollup tiers
 // for any remaining candidate series that still have at least one bucket row
 // (or, when excludeRange is true, at least one bucket row outside the floored
-// delete window).
+// delete window). Every period is verified for readability, rollup_meta, and
+// metric_series identity consistency.
 func (s *Store) findSeriesWithSurvivingCoarsePoints(
 	ctx context.Context,
 	remaining []int64,
+	matchedByID map[int64]*seriesMeta,
 	surviving map[int64]bool,
 	hasFrom bool,
 	fromSec int64,
@@ -728,9 +852,6 @@ func (s *Store) findSeriesWithSurvivingCoarsePoints(
 
 	pending := slices.Clone(remaining)
 	for _, tier := range tiers {
-		if len(pending) == 0 {
-			break
-		}
 		periods, err := s.listRollupPeriods(tier.Resolution.Name)
 		if err != nil {
 			return fmt.Errorf("list coarse rollup periods for %q: %w", tier.Resolution.Name, err)
@@ -749,10 +870,13 @@ func (s *Store) findSeriesWithSurvivingCoarsePoints(
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if len(pending) == 0 {
-				break
-			}
-			partErr := s.withReadRollupPartition(tier.Resolution, periodKey, func(db *sql.DB) error {
+			partErr := s.readCoarseRollupForDelete(excludeRange, tier.Resolution, periodKey, func(db *sql.DB) error {
+				if _, idErr := verifyCoarseSeriesIdentities(ctx, db, tier.Resolution.Name, periodKey, matchedByID, remaining); idErr != nil {
+					return idErr
+				}
+				if len(pending) == 0 {
+					return nil
+				}
 				if !excludeRange {
 					queries := rollupdb.New(db)
 					for _, id := range pending {
@@ -810,8 +934,13 @@ func (s *Store) findSeriesWithSurvivingCoarsePoints(
 }
 
 // pruneCoarseSeriesMetadata removes pruned seriesIDs from the metric_series
-// snapshot table of any on-disk coarse rollup partition that references them.
-func (s *Store) pruneCoarseSeriesMetadata(ctx context.Context, seriesIDs []int64) error {
+// snapshot table of any on-disk coarse rollup partition that references them,
+// verifying snapshot identity against meta.db before deleting.
+func (s *Store) pruneCoarseSeriesMetadata(
+	ctx context.Context,
+	seriesIDs []int64,
+	matchedByID map[int64]*seriesMeta,
+) error {
 	if len(seriesIDs) == 0 {
 		return nil
 	}
@@ -831,19 +960,9 @@ func (s *Store) pruneCoarseSeriesMetadata(ctx context.Context, seriesIDs []int64
 			}
 			var present int64
 			readErr := s.withReadRollupPartition(tier.Resolution, periodKey, func(db *sql.DB) error {
-				queries := rollupdb.New(db)
-				for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
-					chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
-					count, countErr := queries.CountCoarseMetricSeries(ctx, chunk)
-					if countErr != nil {
-						return countErr
-					}
-					present += count
-					if present > 0 {
-						return nil
-					}
-				}
-				return nil
+				var idErr error
+				present, idErr = verifyCoarseSeriesIdentities(ctx, db, tier.Resolution.Name, periodKey, matchedByID, seriesIDs)
+				return idErr
 			})
 			if readErr != nil {
 				return fmt.Errorf("inspect coarse metric_series snapshot %q/%q: %w", tier.Resolution.Name, periodKey, readErr)

@@ -36,8 +36,8 @@ SELECT day
 FROM rollup_source_days
 ORDER BY day ASC;
 
--- name: CountCoarseMetricSeries :one
-SELECT COUNT(*)
+-- name: ListCoarseSeriesSnapshots :many
+SELECT series_id, project_id, name, metric_type, unit, service, server_id, environment, release, attrs_canonical
 FROM metric_series
 WHERE series_id IN (sqlc.slice('series_ids'));
 

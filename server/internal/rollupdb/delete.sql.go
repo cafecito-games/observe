@@ -47,29 +47,6 @@ func (q *Queries) CountCoarseBucketsInRange(ctx context.Context, arg CountCoarse
 	return count, err
 }
 
-const CountCoarseMetricSeries = `-- name: CountCoarseMetricSeries :one
-SELECT COUNT(*)
-FROM metric_series
-WHERE series_id IN (/*SLICE:series_ids*/?)
-`
-
-func (q *Queries) CountCoarseMetricSeries(ctx context.Context, seriesIds []int64) (int64, error) {
-	query := CountCoarseMetricSeries
-	var queryParams []interface{}
-	if len(seriesIds) > 0 {
-		for _, v := range seriesIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:series_ids*/?", strings.Repeat(",?", len(seriesIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:series_ids*/?", "NULL", 1)
-	}
-	row := q.db.QueryRowContext(ctx, query, queryParams...)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const DeleteCoarseBucket = `-- name: DeleteCoarseBucket :execresult
 DELETE FROM metric_buckets
 WHERE series_id = ?1
@@ -190,6 +167,69 @@ func (q *Queries) ListAffectedCoarseBuckets(ctx context.Context, arg ListAffecte
 			&i.Max,
 			&i.Last,
 			&i.Sketch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ListCoarseSeriesSnapshots = `-- name: ListCoarseSeriesSnapshots :many
+SELECT series_id, project_id, name, metric_type, unit, service, server_id, environment, release, attrs_canonical
+FROM metric_series
+WHERE series_id IN (/*SLICE:series_ids*/?)
+`
+
+type ListCoarseSeriesSnapshotsRow struct {
+	SeriesID       int64
+	ProjectID      string
+	Name           string
+	MetricType     string
+	Unit           string
+	Service        string
+	ServerID       string
+	Environment    string
+	Release        string
+	AttrsCanonical string
+}
+
+func (q *Queries) ListCoarseSeriesSnapshots(ctx context.Context, seriesIds []int64) ([]ListCoarseSeriesSnapshotsRow, error) {
+	query := ListCoarseSeriesSnapshots
+	var queryParams []interface{}
+	if len(seriesIds) > 0 {
+		for _, v := range seriesIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:series_ids*/?", strings.Repeat(",?", len(seriesIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:series_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCoarseSeriesSnapshotsRow
+	for rows.Next() {
+		var i ListCoarseSeriesSnapshotsRow
+		if err := rows.Scan(
+			&i.SeriesID,
+			&i.ProjectID,
+			&i.Name,
+			&i.MetricType,
+			&i.Unit,
+			&i.Service,
+			&i.ServerID,
+			&i.Environment,
+			&i.Release,
+			&i.AttrsCanonical,
 		); err != nil {
 			return nil, err
 		}

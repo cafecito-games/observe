@@ -475,31 +475,38 @@ func TestDeleteMetricsCoarseDryRunNoWritesAndReadOnlyMtime(t *testing.T) {
 	path1d := filepath.Join(dataDir, "rollups", "1d", "2026.db")
 	fixedTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, p := range []string{path1h, path1d} {
-		// Checkpoint and switch to DELETE journal mode so SQLite read-only opens
-		// do not need to create WAL/SHM sidecars.
+		// Checkpoint WAL into the main .db file while keeping WAL journal mode
+		// intact so we test cold checkpointed WAL-mode coarse files.
 		db, openErr := openWriterDB(p)
 		require.NoError(t, openErr)
-		_, execErr := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;`)
+		_, execErr := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)
 		require.NoError(t, execErr)
 		require.NoError(t, db.Close())
 		_ = os.Remove(p + "-wal")
 		_ = os.Remove(p + "-shm")
+
+		// Verify the cold coarse file remains in WAL journal mode (SQLite
+		// header bytes 18-19 == 2) with no WAL/SHM sidecars on disk.
+		headerBytes, readErr := os.ReadFile(p)
+		require.NoError(t, readErr)
+		require.GreaterOrEqual(t, len(headerBytes), 20)
+		assert.Equal(t, byte(2), headerBytes[18], "expected WAL write version in %s", p)
+		assert.Equal(t, byte(2), headerBytes[19], "expected WAL read version in %s", p)
+		_, walErr := os.Stat(p + "-wal")
+		assert.True(t, os.IsNotExist(walErr), "expected no leftover -wal before dry-run for %s", p)
+		_, shmErr := os.Stat(p + "-shm")
+		assert.True(t, os.IsNotExist(shmErr), "expected no leftover -shm before dry-run for %s", p)
 		require.NoError(t, os.Chtimes(p, fixedTime, fixedTime))
-		// Mark read-only so any accidental write open fails immediately.
-		require.NoError(t, os.Chmod(p, 0o400))
 	}
-	t.Cleanup(func() {
-		for _, p := range []string{path1h, path1d} {
-			_ = os.Chmod(p, 0o600)
-		}
-	})
 
 	beforeBytes1h, err := os.ReadFile(path1h)
 	require.NoError(t, err)
 	beforeBytes1d, err := os.ReadFile(path1d)
 	require.NoError(t, err)
 
-	reopened, err := Open(cfg, testProjects())
+	// Open without background usage warmup so coarse files stay cold (no cached
+	// read/write handles) while keeping the directory writable (0600 files).
+	reopened, err := Open(cfg, testProjects(), WithoutProjectUsageWarmup())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		for _, p := range []string{path1h, path1d} {
@@ -541,15 +548,7 @@ func TestDeleteMetricsCoarseDryRunNoWritesAndReadOnlyMtime(t *testing.T) {
 		},
 	}
 
-	dryResults := make([]*model.MetricDeleteResult, len(cases))
-	for i, tc := range cases {
-		dryFilter := tc.filter
-		dryFilter.DryRun = true
-		res, delErr := reopened.DeleteMetrics(ctx, dryFilter)
-		require.NoError(t, delErr, tc.name)
-		dryResults[i] = res
-
-		// Verify mtime, bytes, and absence of WAL/SHM sidecars after each dry-run.
+	assertUnchanged := func(label string) {
 		for _, check := range []struct {
 			path  string
 			bytes []byte
@@ -559,13 +558,38 @@ func TestDeleteMetricsCoarseDryRunNoWritesAndReadOnlyMtime(t *testing.T) {
 		} {
 			info, statErr := os.Stat(check.path)
 			require.NoError(t, statErr)
-			assert.True(t, fixedTime.Equal(info.ModTime()), "dry-run mutated mtime of %s in %s", check.path, tc.name)
+			assert.True(t, fixedTime.Equal(info.ModTime()), "dry-run mutated mtime of %s in %s", check.path, label)
 			afterBytes, readErr := os.ReadFile(check.path)
 			require.NoError(t, readErr)
-			assert.Equal(t, check.bytes, afterBytes, "dry-run mutated bytes of %s in %s", check.path, tc.name)
+			assert.Equal(t, check.bytes, afterBytes, "dry-run mutated bytes of %s in %s", check.path, label)
 			_, walErr := os.Stat(check.path + "-wal")
-			assert.True(t, os.IsNotExist(walErr), "dry-run created WAL for %s", check.path)
+			assert.True(t, os.IsNotExist(walErr), "dry-run created WAL for %s in %s", check.path, label)
+			_, shmErr := os.Stat(check.path + "-shm")
+			assert.True(t, os.IsNotExist(shmErr), "dry-run created SHM for %s in %s", check.path, label)
 		}
+	}
+
+	dryResults := make([]*model.MetricDeleteResult, len(cases))
+	for i, tc := range cases {
+		dryFilter := tc.filter
+		dryFilter.DryRun = true
+		res, delErr := reopened.DeleteMetrics(ctx, dryFilter)
+		require.NoError(t, delErr, tc.name)
+		dryResults[i] = res
+		assertUnchanged("writable WAL " + tc.name)
+	}
+
+	// Also assert dry-run succeeds on read-only (0400) cold WAL coarse files.
+	for _, p := range []string{path1h, path1d} {
+		require.NoError(t, os.Chmod(p, 0o400))
+	}
+	for i, tc := range cases {
+		dryFilter := tc.filter
+		dryFilter.DryRun = true
+		res, delErr := reopened.DeleteMetrics(ctx, dryFilter)
+		require.NoError(t, delErr, "ro "+tc.name)
+		assert.Equal(t, dryResults[i], res)
+		assertUnchanged("readonly WAL " + tc.name)
 	}
 
 	// Restore writable permissions and execute live runs, asserting exact parity.
@@ -1233,5 +1257,323 @@ func TestDeleteMetricsConcurrentWithRunMaintenance(t *testing.T) {
 		require.NoError(t, destDB.Close())
 
 		assert.Equal(t, expected, readAllCoarseBuckets(t, store, pair.res, pair.period))
+	}
+}
+
+func TestDeleteMetricsCoarseReusedSeriesIDIdentityConflictFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	res1h := mustCoarseRes(t, "1h")
+	res1d := mustCoarseRes(t, "1d")
+
+	enabledCfg := config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       30,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       100 * time.Millisecond,
+	}
+	disabledCfg := enabledCfg
+	disabledCfg.MetricRollups.Enabled = new(false)
+
+	day1 := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+
+	// 1. Ingest project A ("game-server") series (series_id = 1) and build coarse rollups.
+	store1, err := Open(enabledCfg, testProjects())
+	require.NoError(t, err)
+	require.NoError(t, store1.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    day1,
+		Metrics: []model.MetricSample{
+			{Timestamp: day1, ProjectID: "game-server", Name: "proj_a.metric", Type: model.MetricTypeCounter, Value: 42, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store1.Flush(ctx))
+	require.NoError(t, store1.RunMaintenance(ctx, day2, nil))
+	projectA1h := readAllCoarseBuckets(t, store1, res1h, "2026-11")
+	projectA1d := readAllCoarseBuckets(t, store1, res1d, "2026")
+	require.Len(t, projectA1h, 1)
+	require.Len(t, projectA1d, 1)
+	origSeriesID := projectA1h[0].seriesID
+	require.NoError(t, store1.Close())
+
+	// 2. Disable rollups, delete project A's series from meta.db (coarse files stay on disk),
+	// and ingest project B ("game-client"), reusing the same series_id.
+	store2, err := Open(disabledCfg, testProjects())
+	require.NoError(t, err)
+	delA, err := store2.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project: "game-server",
+		Name:    "proj_a.metric",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, delA.SeriesPruned)
+
+	require.NoError(t, store2.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-client",
+		SentAt:    day2,
+		Metrics: []model.MetricSample{
+			{Timestamp: day2, ProjectID: "game-client", Name: "proj_b.metric", Type: model.MetricTypeCounter, Value: 99, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store2.Flush(ctx))
+	var reusedID int64
+	require.NoError(t, store2.metaReadDB.QueryRowContext(ctx, `SELECT series_id FROM metric_series WHERE name = 'proj_b.metric'`).Scan(&reusedID))
+	require.Equal(t, origSeriesID, reusedID, "expected SQLite to reuse deleted series_id")
+	require.NoError(t, store2.Close())
+
+	// 3. Re-enable rollups and attempt to delete project B's series:
+	// both dry-run and live MUST fail closed on identity conflict and leave project A's coarse buckets untouched.
+	store3, err := Open(enabledCfg, testProjects(), WithoutProjectUsageWarmup())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store3.Close()) })
+
+	_, err = store3.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project: "game-client",
+		Name:    "proj_b.metric",
+		DryRun:  true,
+	})
+	require.ErrorIs(t, err, errCoarseSeriesIdentityConflict)
+
+	_, err = store3.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project: "game-client",
+		Name:    "proj_b.metric",
+	})
+	require.ErrorIs(t, err, errCoarseSeriesIdentityConflict)
+
+	assert.Equal(t, projectA1h, readAllCoarseBuckets(t, store3, res1h, "2026-11"))
+	assert.Equal(t, projectA1d, readAllCoarseBuckets(t, store3, res1d, "2026"))
+}
+
+func TestDeleteMetricsCoarseUnreadableNonOverlappingPeriodFailsBeforeWrites(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 0000 is bypassed by root")
+	}
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	res1h := mustCoarseRes(t, "1h")
+	res1d := mustCoarseRes(t, "1d")
+
+	cfg := config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       7,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       100 * time.Millisecond,
+	}
+
+	novDay := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	decDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	pruneNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	store, err := Open(cfg, testProjects())
+	require.NoError(t, err)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    novDay,
+		Metrics: []model.MetricSample{
+			{Timestamp: novDay, ProjectID: "game-server", Name: "nonoverlap.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+			{Timestamp: decDay, ProjectID: "game-server", Name: "nonoverlap.metric", Type: model.MetricTypeCounter, Value: 20, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	// Seal both days into coarse rollups, then prune both daily partitions.
+	require.NoError(t, store.RunMaintenance(ctx, novDay.Add(24*time.Hour), nil))
+	require.NoError(t, store.RunMaintenance(ctx, decDay.Add(24*time.Hour), nil))
+	require.NoError(t, store.RunMaintenance(ctx, pruneNow, nil))
+	require.NoError(t, store.Close())
+
+	novPath := filepath.Join(dataDir, "rollups", "1h", "2026-11.db")
+	decPath := filepath.Join(dataDir, "rollups", "1h", "2026-12.db")
+	yearPath := filepath.Join(dataDir, "rollups", "1d", "2026.db")
+
+	novBefore, err := os.ReadFile(novPath)
+	require.NoError(t, err)
+	yearBefore, err := os.ReadFile(yearPath)
+	require.NoError(t, err)
+
+	// Make the non-overlapping December 1h period unreadable.
+	require.NoError(t, os.Chmod(decPath, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(decPath, 0o600) })
+
+	reopened, err := Open(cfg, testProjects(), WithoutProjectUsageWarmup())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = os.Chmod(decPath, 0o600)
+		require.NoError(t, reopened.Close())
+	})
+
+	novFilter := model.MetricDeleteFilter{
+		Project: "game-server",
+		Name:    "nonoverlap.metric",
+		From:    time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 11, 30, 23, 59, 59, 0, time.UTC),
+	}
+	dryNov := novFilter
+	dryNov.DryRun = true
+
+	_, err = reopened.DeleteMetrics(ctx, dryNov)
+	require.Error(t, err)
+
+	_, err = reopened.DeleteMetrics(ctx, novFilter)
+	require.Error(t, err)
+
+	// Both overlapping periods (Nov 1h and yearly 1d) must remain completely untouched.
+	novAfter, err := os.ReadFile(novPath)
+	require.NoError(t, err)
+	yearAfter, err := os.ReadFile(yearPath)
+	require.NoError(t, err)
+	assert.Equal(t, novBefore, novAfter)
+	assert.Equal(t, yearBefore, yearAfter)
+	assert.Len(t, readAllCoarseBuckets(t, reopened, res1h, "2026-11"), 1)
+	assert.Len(t, readAllCoarseBuckets(t, reopened, res1d, "2026"), 2)
+}
+
+func TestDeleteMetricsCoarseDryRunLiveParityWhenDailyPassSkipsCorrupt1mSketch(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := openTestStore(t, nil)
+	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    day1,
+		Metrics: []model.MetricSample{
+			{Timestamp: day1, ProjectID: "game-server", Name: "corrupt.skip.parity", Type: model.MetricTypeDistribution, Value: 25.0, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, day2, nil))
+
+	// Corrupt stored 1m sketch blob while leaving 10s bucket intact.
+	require.NoError(t, store.withExistingWritePartition(ctx, "2026-12-08", true, func(db *sql.DB) error {
+		_, err := db.ExecContext(ctx, `UPDATE metric_buckets_1m SET sketch = X'DEADBEEF' WHERE bucket_ts = ?`, day1.Unix())
+		return err
+	}))
+
+	// Delete window [12:00:20, 12:00:50] hits zero 10s buckets so live daily pass
+	// skips the day and reads the stored corrupt 1m row during coarse rebuild.
+	filter := model.MetricDeleteFilter{
+		Project: "game-server",
+		Name:    "corrupt.skip.parity",
+		From:    day1.Add(20 * time.Second),
+		To:      day1.Add(50 * time.Second),
+	}
+	dryFilter := filter
+	dryFilter.DryRun = true
+
+	dryRes, err := store.DeleteMetrics(ctx, dryFilter)
+	require.NoError(t, err)
+	liveRes, err := store.DeleteMetrics(ctx, filter)
+	require.NoError(t, err)
+
+	assertMetricDeleteResultParity(t, dryRes, liveRes)
+	assert.Equal(t, map[string]int64{"1h": 1, "1d": 1}, liveRes.CoarseBucketsRebuilt)
+	assert.Equal(t, 2, liveRes.RollupPeriodsAffected)
+}
+
+func TestDeleteMetricsCoarseSnapshotPruneFailureRetainsMetaForRetry(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 0400 is bypassed by root")
+	}
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	res1h := mustCoarseRes(t, "1h")
+	res1d := mustCoarseRes(t, "1d")
+
+	cfg := config.StorageConfig{
+		DataDir:             dataDir,
+		RetentionDays:       7,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       100 * time.Millisecond,
+	}
+
+	novDay := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	decDay := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	pruneNow := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	store, err := Open(cfg, testProjects())
+	require.NoError(t, err)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "game-server",
+		SentAt:    novDay,
+		Metrics: []model.MetricSample{
+			{Timestamp: novDay, ProjectID: "game-server", Name: "retry.snapshot.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+			{Timestamp: decDay, ProjectID: "game-server", Name: "retry.snapshot.metric", Type: model.MetricTypeCounter, Value: 20, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, novDay.Add(24*time.Hour), nil))
+	require.NoError(t, store.RunMaintenance(ctx, decDay.Add(24*time.Hour), nil))
+	require.NoError(t, store.RunMaintenance(ctx, pruneNow, nil))
+
+	// Delete Dec buckets first: series survives in Nov, so Dec's metric_series snapshot stays present.
+	delDec, err := store.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project: "game-server",
+		Name:    "retry.snapshot.metric",
+		From:    time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, delDec.SeriesPruned)
+	require.NoError(t, store.Close())
+
+	// Make 1h/2026-12.db read-only (0400): readable for pre-validation & survival scan,
+	// but fails when pruneCoarseSeriesMetadata attempts to open it for write.
+	decPath := filepath.Join(dataDir, "rollups", "1h", "2026-12.db")
+	require.NoError(t, os.Chmod(decPath, 0o400))
+	t.Cleanup(func() { _ = os.Chmod(decPath, 0o600) })
+
+	reopened, err := Open(cfg, testProjects(), WithoutProjectUsageWarmup())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = os.Chmod(decPath, 0o600)
+		require.NoError(t, reopened.Close())
+	})
+
+	novFilter := model.MetricDeleteFilter{
+		Project: "game-server",
+		Name:    "retry.snapshot.metric",
+		From:    time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 11, 30, 23, 59, 59, 0, time.UTC),
+	}
+	_, err = reopened.DeleteMetrics(ctx, novFilter)
+	require.Error(t, err)
+
+	// Series MUST still exist in meta.db so retrying the identical delete can clean up coarse snapshots.
+	names, err := reopened.ListMetricNames(ctx, "game-server")
+	require.NoError(t, err)
+	require.Len(t, names, 1)
+	assert.Equal(t, "retry.snapshot.metric", names[0].Name)
+
+	// Restore write permission and repeat the identical delete: converges cleanly!
+	require.NoError(t, os.Chmod(decPath, 0o600))
+	retryRes, err := reopened.DeleteMetrics(ctx, novFilter)
+	require.NoError(t, err)
+	assert.Equal(t, 1, retryRes.SeriesPruned)
+
+	names, err = reopened.ListMetricNames(ctx, "game-server")
+	require.NoError(t, err)
+	assert.Empty(t, names)
+
+	for _, target := range []struct {
+		res    config.MetricResolution
+		period string
+	}{
+		{res: res1h, period: "2026-11"},
+		{res: res1h, period: "2026-12"},
+		{res: res1d, period: "2026"},
+	} {
+		var count int64
+		require.NoError(t, reopened.withReadRollupPartition(target.res, target.period, func(db *sql.DB) error {
+			return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM metric_series`).Scan(&count)
+		}))
+		assert.Equal(t, int64(0), count, "expected metric_series pruned from %s/%s", target.res.Name, target.period)
 	}
 }
