@@ -178,14 +178,24 @@ projects:
     #   private_keys_env: [OBSERVE_PRIVATE_INGEST_KEY_GAME_SERVER]
     strip_ip: true
     # Writer-stage RED metric derivation from decoded root transactions.
-    # Enabled by default: emits span.calls (counter, labeled with span.op,
-    # span.outcome, and optional span.route) and span.duration (distribution in
-    # milliseconds, labeled with span.op and optional span.route) into the
-    # standard 10-second metric accumulators. max_routes bounds distinct
-    # templated span.route values per (project, span.op) before collapsing
-    # overflow into __other__ (default 100; 0 disables span.route). Bounded by
-    # storage.max_series_per_project; drops derived samples rather than
-    # transactions when the project series budget is exhausted.
+    # Enabled by default when omitted: upgrading Observe starts deriving
+    # span.calls (counter, labeled with span.op, span.outcome, and optional
+    # span.route) and span.duration (distribution in milliseconds, labeled with
+    # span.op and optional span.route) into the standard 10-second metric
+    # accumulators with no config changes. Set enabled: false to opt out.
+    #
+    # Cardinality tradeoff:
+    # - include_server_id defaults to false so derived series scale with
+    #   (span.op, span.route) rather than multiplying across fleet hosts.
+    # - max_routes bounds distinct templated span.route values per
+    #   (project, span.op) before collapsing overflow into __other__ and
+    #   counting observe.storage.span_metrics_dropped{reason=route_budget}
+    #   (default 100; 0 disables span.route entirely). Track active distinct
+    #   routes per project with observe.storage.span_metrics_routes.
+    # - Derived series share storage.max_series_per_project with ingested
+    #   metrics. If the project series budget is exhausted, Observe drops
+    #   derived samples rather than transactions and reports
+    #   observe.storage.span_metrics_dropped{reason=series_budget}.
     span_metrics:
       enabled: true
       include_server_id: false

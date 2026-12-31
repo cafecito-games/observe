@@ -11,6 +11,8 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,6 +21,8 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/config"
+	"github.com/cafecito-games/observe/server/internal/protocol"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 func extractMarkedYAML(t *testing.T, doc, startMarker, endMarker string) string {
@@ -45,14 +49,16 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	require.NoError(t, ruleSet.Validate([]string{"game-alerts", "infra-critical"}))
 
 	assert.Equal(t, "game-server", ruleSet.RuleSet)
-	assert.Len(t, ruleSet.Rules, 10)
+	assert.Len(t, ruleSet.Rules, 12)
 
 	seenTypes := make(map[string]bool, 4)
 	seenNotifiers := make(map[string]bool, 2)
 	seenSelfTelemetryIDs := make(map[string]bool, 6)
+	rulesByID := make(map[string]config.AlertRuleEntry, len(ruleSet.Rules))
 	for _, rule := range ruleSet.Rules {
 		seenTypes[rule.Type] = true
 		seenNotifiers[rule.Notify] = true
+		rulesByID[rule.ID] = rule
 		if rule.Project == config.SelfTelemetryProjectSlug {
 			seenSelfTelemetryIDs[rule.ID] = true
 		}
@@ -69,6 +75,23 @@ func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
 	assert.True(t, seenSelfTelemetryIDs["observe-ingest-project-rejections"], "example alerts.yaml must include a per-project ingest rejection rule")
 	assert.True(t, seenSelfTelemetryIDs["observe-storage-disk-budget-shedding"], "example alerts.yaml must include a disk budget shedding rule")
 	assert.True(t, seenSelfTelemetryIDs["observe-alert-notifier-failed"], "example alerts.yaml must include a notifier failure rule")
+
+	p95Rule, hasP95Rule := rulesByID["http-route-latency-p95"]
+	require.True(t, hasP95Rule, "example alerts.yaml must include a per-route p95 span.duration rule")
+	assert.Equal(t, "metric_threshold", p95Rule.Type)
+	assert.Equal(t, config.SpanDurationMetricName, p95Rule.Metric)
+	assert.Equal(t, "p95", p95Rule.Agg)
+	assert.Equal(t, "http.server", p95Rule.Where[config.SpanOpAttributeKey])
+	assert.Equal(t, []string{config.SpanRouteAttributeKey}, p95Rule.GroupBy)
+
+	errorRateRule, hasErrorRateRule := rulesByID["http-route-error-rate"]
+	require.True(t, hasErrorRateRule, "example alerts.yaml must include a per-route error rate span.calls rule")
+	assert.Equal(t, "metric_threshold", errorRateRule.Type)
+	assert.Equal(t, config.SpanCallsMetricName, errorRateRule.Metric)
+	assert.Equal(t, "rate", errorRateRule.Agg)
+	assert.Equal(t, "http.server", errorRateRule.Where[config.SpanOpAttributeKey])
+	assert.Equal(t, config.SpanOutcomeError, errorRateRule.Where[config.SpanOutcomeAttributeKey])
+	assert.Equal(t, []string{config.SpanRouteAttributeKey}, errorRateRule.GroupBy)
 
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
 	require.NoError(t, err)
@@ -140,4 +163,133 @@ func TestAlertsDocOperatorConfigParsesCleanly(t *testing.T) {
 	macTopic, ok := settings.TopicForPlatform(config.PushPlatformMacOS)
 	require.True(t, ok)
 	assert.Equal(t, "com.cafecito.observe.mac", macTopic)
+}
+
+func extractMarkedSection(t *testing.T, doc, startMarker, endMarker string) string {
+	t.Helper()
+
+	startIndex := strings.Index(doc, startMarker)
+	require.NotEqual(t, -1, startIndex, "missing start marker %s", startMarker)
+	afterStart := doc[startIndex+len(startMarker):]
+	endIndex := strings.Index(afterStart, endMarker)
+	require.NotEqual(t, -1, endIndex, "missing end marker %s", endMarker)
+	return strings.TrimSpace(afterStart[:endIndex])
+}
+
+func extractBacktickTokens(text string) []string {
+	pattern := regexp.MustCompile("`([^`]+)`")
+	matches := pattern.FindAllStringSubmatch(text, -1)
+	tokens := make([]string, 0, len(matches))
+	for _, match := range matches {
+		if len(match) == 2 {
+			tokens = append(tokens, match[1])
+		}
+	}
+	return tokens
+}
+
+func TestAlertsDocSpanMetricsVocabularyMatchesCode(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
+	require.NoError(t, err)
+	doc := string(docBytes)
+
+	// Every exported span-metrics constant must appear verbatim in docs/alerts.md
+	// so documentation cannot silently drift from code.
+	requiredDocumentedLiterals := []struct {
+		label string
+		value string
+	}{
+		{"SpanCallsMetricName", config.SpanCallsMetricName},
+		{"SpanDurationMetricName", config.SpanDurationMetricName},
+		{"SpanDurationMetricUnit", config.SpanDurationMetricUnit},
+		{"SpanOpAttributeKey", config.SpanOpAttributeKey},
+		{"SpanOutcomeAttributeKey", config.SpanOutcomeAttributeKey},
+		{"SpanOutcomeOK", config.SpanOutcomeOK},
+		{"SpanOutcomeError", config.SpanOutcomeError},
+		{"SpanRouteAttributeKey", config.SpanRouteAttributeKey},
+		{"SpanRouteOverflowValue", config.SpanRouteOverflowValue},
+		{"SpanMetricReservedPrefix", config.SpanMetricReservedPrefix},
+		{"MetricOriginDerived", config.MetricOriginDerived},
+		{"SpanOpUnknown", config.SpanOpUnknown},
+		{"SpanOpInvalid", config.SpanOpInvalid},
+		{"DefaultSpanMetricsMaxRoutes", strconv.Itoa(config.DefaultSpanMetricsMaxRoutes)},
+		{"SpanRouteMaxLength", strconv.Itoa(config.SpanRouteMaxLength)},
+		{"SpanMetricsRoutesMetricName", storage.SpanMetricsRoutesMetricName},
+		{"SpanMetricsDroppedMetricName", storage.SpanMetricsDroppedMetricName},
+		{"SpanMetricDropReasonRouteBudget", storage.SpanMetricDropReasonRouteBudget},
+		{"SpanMetricDropReasonSeriesBudget", storage.SpanMetricDropReasonSeriesBudget},
+	}
+	for _, item := range requiredDocumentedLiterals {
+		assert.Contains(t, doc, item.value, "docs/alerts.md must document %s (%q)", item.label, item.value)
+	}
+
+	// Verify origin: derived and drop-reason signals appear with exact vocabulary.
+	assert.Contains(t, doc, "origin: "+config.MetricOriginDerived)
+	assert.Contains(t, doc, storage.SpanMetricsDroppedMetricName+"{reason="+storage.SpanMetricDropReasonRouteBudget+"}")
+	assert.Contains(t, doc, storage.SpanMetricsDroppedMetricName+"{reason="+storage.SpanMetricDropReasonSeriesBudget+"}")
+
+	// Reject any backtick-quoted span.<name> token in docs/alerts.md that is not
+	// in the closed set of exported span metric names or attribute keys.
+	allowedSpanTokens := map[string]struct{}{
+		config.SpanMetricReservedPrefix: {},
+		config.SpanCallsMetricName:      {},
+		config.SpanDurationMetricName:   {},
+		config.SpanOpAttributeKey:       {},
+		config.SpanOutcomeAttributeKey:  {},
+		config.SpanRouteAttributeKey:    {},
+	}
+	for _, token := range extractBacktickTokens(doc) {
+		if !strings.HasPrefix(token, config.SpanMetricReservedPrefix) {
+			continue
+		}
+		// Allow inline "span.key: value" prose only if the key itself is allowed.
+		key := token
+		if before, _, hasColon := strings.Cut(token, ":"); hasColon {
+			key = strings.TrimSpace(before)
+		}
+		_, ok := allowedSpanTokens[key]
+		assert.True(t, ok, "docs/alerts.md references unknown %s identifier %q (not in exported constants)", config.SpanMetricReservedPrefix, token)
+	}
+
+	// Every documented accepted/rejected route example must agree with protocol.IsSafeSpanRoute.
+	acceptedSection := extractMarkedSection(t, doc, "<!-- span-route-accepted-examples:start -->", "<!-- span-route-accepted-examples:end -->")
+	acceptedTokens := extractBacktickTokens(acceptedSection)
+	var acceptedExamples []string
+	for _, token := range acceptedTokens {
+		if token == config.SpanRouteAttributeKey {
+			continue
+		}
+		acceptedExamples = append(acceptedExamples, token)
+		assert.True(t, protocol.IsSafeSpanRoute(token), "documented accepted route example %q must pass protocol.IsSafeSpanRoute", token)
+	}
+	require.NotEmpty(t, acceptedExamples, "docs/alerts.md must include accepted route examples")
+
+	rejectedSection := extractMarkedSection(t, doc, "<!-- span-route-rejected-examples:start -->", "<!-- span-route-rejected-examples:end -->")
+	rejectedExamples := extractBacktickTokens(rejectedSection)
+	require.NotEmpty(t, rejectedExamples, "docs/alerts.md must include rejected route examples")
+	for _, example := range rejectedExamples {
+		assert.False(t, protocol.IsSafeSpanRoute(example), "documented rejected route example %q must fail protocol.IsSafeSpanRoute", example)
+	}
+
+	// Verify server/configs/example.yaml documents span_metrics, its cardinality
+	// controls, and its series_budget / route_budget observability signals.
+	exampleConfigBytes, err := os.ReadFile(filepath.Join("..", "..", "configs", "example.yaml"))
+	require.NoError(t, err)
+	exampleConfig := string(exampleConfigBytes)
+	for _, expected := range []string{
+		"span_metrics:",
+		"enabled: true",
+		"include_server_id: false",
+		"max_routes: " + strconv.Itoa(config.DefaultSpanMetricsMaxRoutes),
+		config.SpanCallsMetricName,
+		config.SpanDurationMetricName,
+		config.SpanRouteAttributeKey,
+		config.SpanRouteOverflowValue,
+		"storage.max_series_per_project",
+		storage.SpanMetricsRoutesMetricName,
+		storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonRouteBudget + "}",
+		storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonSeriesBudget + "}",
+	} {
+		assert.Contains(t, exampleConfig, expected, "server/configs/example.yaml must document %q", expected)
+	}
 }

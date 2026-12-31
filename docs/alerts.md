@@ -318,9 +318,10 @@ destination marked `DEFAULT = true`.
 
 ### 2. Write `alerts.yaml`
 
-Start by copying [`configs/alerts.example.yaml`](../configs/alerts.example.yaml) into your
+Start by copying [`server/configs/alerts.example.yaml`](../server/configs/alerts.example.yaml) into your
 repository as `alerts.yaml`. It includes one rule of each of Observe's four rule types
-(`metric_threshold`, `log_rate`, `new_issue`, and `absence`):
+(`metric_threshold`, `log_rate`, `new_issue`, and `absence`), Observe self-telemetry rules, and
+per-route span-derived latency and error-rate rules:
 
 <!-- example-alerts-yaml:start -->
 ```yaml
@@ -347,7 +348,7 @@ rules:
     type: metric_threshold
     severity: critical
     metric: game.tick.duration_ms
-    agg: p99                   # count | sum | avg | min | max | p50 | p95 | p99
+    agg: p99                   # count | sum | rate | avg | min | max | p50 | p95 | p99
     window: 1m                 # lookback window (default: 1m)
     where:
       service: gameserver
@@ -490,6 +491,43 @@ rules:
     repeat_interval: 30m
     notify_resolved: true
     notify: infra-critical
+
+  # 11. Span-derived latency: alert when per-route HTTP p95 duration exceeds 500 ms.
+  - id: http-route-latency-p95
+    type: metric_threshold
+    severity: warning
+    metric: span.duration
+    agg: p95
+    window: 5m
+    where:
+      span.op: http.server
+    group_by:
+      - span.route
+    op: ">"
+    threshold: 500             # span.duration unit is millisecond
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+
+  # 12. Span-derived error rate: alert when per-route HTTP errors/second exceeds threshold.
+  # Note: agg: rate evaluates absolute errors/second, not error percentage.
+  - id: http-route-error-rate
+    type: metric_threshold
+    severity: critical
+    metric: span.calls
+    agg: rate
+    window: 5m
+    where:
+      span.op: http.server
+      span.outcome: error
+    group_by:
+      - span.route
+    op: ">"
+    threshold: 1               # > 1 error/second on any route
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+    notify: infra-critical
 ```
 <!-- example-alerts-yaml:end -->
 
@@ -519,7 +557,114 @@ strictly. When omitted on a rule, Observe defaults `severity` to `warning`, `rep
 | `new_issue` | `id` | `project`, `service`, `repeat_interval`, `notify`, `mention_role_id` |
 | `absence` | `id`, `metric` | `project`, `where`, `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
 
-### 3. `validate` vs. `submit --dry-run`
+### 3. Alerting on span-derived metrics
+
+Services that emit traces/transactions do not need to emit duplicate custom metrics to alert on
+endpoint latency, error rate, or traffic silence. Observe's storage writer automatically derives
+RED metric series from every decoded root transaction and folds them into the standard 10-second
+metric accumulators, so ordinary `metric_threshold` and `absence` rules work on them without a new
+rule type.
+
+#### Derived metrics, units, attributes, and aggregations
+
+| Metric | Kind | Unit | Attributes | Meaningful aggregations |
+| --- | --- | --- | --- | --- |
+| `span.calls` | `counter` | *(none)* | `span.op`, `span.outcome` (`ok` \| `error`), optional `span.route` | `count`, `sum`, `rate` |
+| `span.duration` | `distribution` | `millisecond` | `span.op`, optional `span.route` | `p50`, `p95`, `p99`, `avg` (also `min`, `max`) |
+
+- **`span.op`** carries the root transaction's normalized operation (for example `http.server` or
+  `grpc.server`). Empty or whitespace-only operations default to `unknown`; values longer than
+  `128` bytes or containing control characters are replaced with `invalid` (and counted under
+  `observe.storage.span_metrics_dropped` with `reason: invalid_op`).
+- **`span.outcome`** is emitted on **`span.calls` only** (not `span.duration`). Empty, `ok`,
+  `unknown`, and `unset` transaction statuses map to `ok`; every other status maps to `error`.
+- **`span.duration`** is recorded in `millisecond` only when a root transaction carries a finite,
+  positive duration (`DurationMs > 0`). Zero or invalid durations still emit `span.calls` while
+  incrementing `observe.storage.span_metrics_dropped` (`reason: no_duration` or
+  `reason: invalid_duration`).
+- Standard promoted dimensions (`service`, `environment`, `release`) are copied from the root
+  transaction. `server_id` is omitted by default (`projects[].span_metrics.include_server_id: false`)
+  so series cardinality scales with operations and routes rather than fleet size.
+
+> **Absolute error rate, not error percentage:** `metric_threshold` rules cannot express error
+> *percentage* (ratio) thresholds yet (deferred follow-up, Open decision 4 on `#565`). Pointing a
+> rule at `span.calls` with `where: {span.op: http.server, span.outcome: error}` and `agg: rate`
+> evaluates **absolute errors per second** over the rule's `window`. Do not write a threshold
+> expecting a percentage — for example, `threshold: 1` means more than 1 error/second on a route,
+> not a 1% error ratio, which would mis-tune low-traffic endpoints.
+
+#### Route templating (`span.route`) and failure modes
+
+Observe selects the first safe route candidate for each root transaction in this precedence order:
+
+1. `contexts.trace.data["http.route"]` (set automatically by `sdk/go/observehttp.Middleware` from
+   Go 1.22+ `http.Request.Pattern` or a configured `RouteNamer`).
+2. `tags["route"]`
+3. Transaction `Name`
+
+Every candidate is validated fail-closed before it is attached as `span.route`. **Rejected
+candidates are omitted — never normalized or truncated** — so raw dynamic paths cannot explode
+`metric_series` cardinality. A candidate is rejected if it:
+
+- is empty or whitespace-only;
+- is invalid UTF-8 or contains any control character;
+- exceeds `256` bytes;
+- looks like a raw URL containing a scheme separator (`://`), query string (`?`), or fragment
+  (`#`); or
+- contains dynamic tokens altered by `NormalizeMessage` — UUIDs, ULIDs, prefixed or bare hex
+  IDs/addresses, bare numbers, or leading/trailing/repeated whitespace.
+
+<!-- span-route-accepted-examples:start -->
+- **Accepted `span.route` examples:** `/orders/{id}`, `GET /orders/{id}`, `/health`, `/api/users/:userId`, `__other__`
+<!-- span-route-accepted-examples:end -->
+<!-- span-route-rejected-examples:start -->
+- **Rejected (omitted) examples:** `/orders/12345`, `/orders/550e8400-e29b-41d4-a716-446655440000`, `https://api.example.com/orders`, `/orders?page=1`, `/orders#top`
+<!-- span-route-rejected-examples:end -->
+
+#### Route budget (`max_routes`) and the `__other__` overflow bucket
+
+Each project's `projects[].span_metrics.max_routes` caps the number of distinct `span.route` values
+tracked per `(project, span.op)` pair in the storage writer (default `100`; set `0` to disable
+`span.route` completely). Once a `(project, span.op)` pair reaches `max_routes`, any additional
+unseen routes collapse into the explicit overflow value `__other__`, and Observe increments
+`observe.storage.span_metrics_dropped{reason=route_budget}`. Monitor active distinct tracked routes
+per project with `observe.storage.span_metrics_routes` on the reserved `observe` project.
+
+#### Reserved `span.` prefix and `origin: derived`
+
+The `span.` metric name prefix is reserved for server-derived series; client-submitted
+`trace_metric` items starting with `span.` are rejected at HTTP ingest. In `GET /v1/metrics/names`
+and `observe metrics names`, derived span metrics report `origin: derived` (while client-submitted
+metrics report `origin: ingested`).
+
+#### Dead-man alerting ("endpoint went quiet") with `absence`
+
+Because `span.calls` emits a counter sample on every root transaction, an ordinary `absence` rule
+pointing at `metric: span.calls` detects when an endpoint or operation stops receiving traffic:
+
+```yaml
+  - id: checkout-endpoint-quiet
+    type: absence
+    severity: warning
+    metric: span.calls
+    where:
+      span.op: http.server
+      span.route: /checkout
+    for: 5m
+    repeat_interval: 30m
+    notify_resolved: true
+```
+
+#### Upgrade behavior and `storage.max_series_per_project`
+
+`projects[].span_metrics.enabled` defaults to **`true`** when omitted, so upgrading Observe enables
+`span.calls` and `span.duration` derivation immediately for every project without config changes
+(set `enabled: false` per project in `observe.yaml` to opt out). Derived series share the project's
+`storage.max_series_per_project` ceiling with directly ingested metrics. If a project exhausts its
+series budget, Observe drops derived samples rather than dropping transactions and reports
+`observe.storage.span_metrics_dropped{reason=series_budget}` on the reserved `observe` project.
+
+### 4. `validate` vs. `submit --dry-run`
 
 Observe gives you two checks before mutating server state. Use both:
 
@@ -533,11 +678,11 @@ Both commands default `--file` to `./alerts.yaml`, and every command supports `-
 #### Example: local validation
 
 ```sh
-observe alerts validate --file configs/alerts.example.yaml
+observe alerts validate --file server/configs/alerts.example.yaml
 ```
 
 ```text
-Valid rule set "game-server" (10 rules) in configs/alerts.example.yaml
+Valid rule set "game-server" (12 rules) in server/configs/alerts.example.yaml
 ```
 
 #### Example: initial `--dry-run`
@@ -546,13 +691,15 @@ Valid rule set "game-server" (10 rules) in configs/alerts.example.yaml
 export OBSERVE_URL="https://observe.internal:8081"
 export OBSERVE_ADMIN_TOKEN="..."
 
-observe alerts submit --file configs/alerts.example.yaml --dry-run
+observe alerts submit --file server/configs/alerts.example.yaml --dry-run
 ```
 
 ```text
 Ruleset "game-server" (revision 1, dry run — no changes applied)
 ACTION   RULE
 created  high-error-rate
+created  http-route-error-rate
+created  http-route-latency-p95
 created  new-unhandled-exception
 created  observe-alert-notifier-failed
 created  observe-archive-sync-failed
@@ -590,7 +737,7 @@ observe alerts submit --file alerts.yaml
 Submissions are idempotent, and the evaluator picks up the new rule set on its next `eval_interval`
 tick.
 
-### 4. CI recipe
+### 5. CI recipe
 
 Validate `alerts.yaml` on every pull request with **no credentials**, and submit on merge to `main`
 using `OBSERVE_URL` and `OBSERVE_ADMIN_TOKEN` repository secrets.

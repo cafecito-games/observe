@@ -18,7 +18,7 @@ func TestRootHelpListsSubcommands(t *testing.T) {
 		code := runToolsCLI(args, &stdout, &stderr)
 		assert.Equal(t, exitCodeOK, code, "args=%v", args)
 		assert.Empty(t, stderr.String())
-		for _, cmdName := range []string{"integration", "log", "trace", "delivery"} {
+		for _, cmdName := range []string{"integration", "log", "trace", "delivery", "span-metrics"} {
 			assert.Contains(t, stdout.String(), cmdName)
 		}
 	}
@@ -27,7 +27,7 @@ func TestRootHelpListsSubcommands(t *testing.T) {
 func TestSubcommandHelp(t *testing.T) {
 	t.Parallel()
 
-	for _, cmdName := range []string{"integration", "log", "trace", "delivery"} {
+	for _, cmdName := range []string{"integration", "log", "trace", "delivery", "span-metrics"} {
 		for _, args := range [][]string{{cmdName, "--help"}, {"help", cmdName}} {
 			var stdout, stderr bytes.Buffer
 			code := runToolsCLI(args, &stdout, &stderr)
@@ -71,6 +71,7 @@ func TestMissingEnvConfigReturnsFailure(t *testing.T) {
 	t.Setenv("OBSERVE_LOG_PROBE_CONFIG", "")
 	t.Setenv("OBSERVE_TRACE_PROBE_CONFIG", "")
 	t.Setenv("OBSERVE_DELIVERY_PROBE_CONFIG", "")
+	t.Setenv("OBSERVE_SPAN_METRICS_PROBE_CONFIG", "")
 
 	for _, tc := range []struct {
 		cmd     string
@@ -79,6 +80,7 @@ func TestMissingEnvConfigReturnsFailure(t *testing.T) {
 		{cmd: "log", wantErr: "OBSERVE_LOG_PROBE_CONFIG is required"},
 		{cmd: "trace", wantErr: "OBSERVE_TRACE_PROBE_CONFIG is required"},
 		{cmd: "delivery", wantErr: "OBSERVE_DELIVERY_PROBE_CONFIG is required"},
+		{cmd: "span-metrics", wantErr: "OBSERVE_SPAN_METRICS_PROBE_CONFIG is required"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := runToolsCLI([]string{tc.cmd}, &stdout, &stderr)
