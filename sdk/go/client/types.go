@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 )
 
 // MetricType represents the telemetry metric kind.
@@ -630,28 +632,7 @@ type ServerStats struct {
 }
 
 // AlertRuleEntry defines a single alert rule in an alert rule set.
-type AlertRuleEntry struct {
-	ID             string            `yaml:"id"`
-	Type           string            `yaml:"type"`                       // metric_threshold | log_rate | new_issue | absence
-	Severity       string            `yaml:"severity" json:",omitempty"` // critical | warning | info
-	Project        string            `yaml:"project" json:",omitempty"`
-	Metric         string            `yaml:"metric" json:",omitempty"`
-	Agg            string            `yaml:"agg" json:",omitempty"`
-	Window         time.Duration     `yaml:"window" json:",omitempty"`
-	Where          map[string]string `yaml:"where" json:",omitempty"`
-	GroupBy        []string          `yaml:"group_by" json:",omitempty"`
-	Op             string            `yaml:"op" json:",omitempty"` // >, >=, <, <=, ==
-	Threshold      float64           `yaml:"threshold" json:",omitempty"`
-	Levels         []string          `yaml:"levels" json:",omitempty"`
-	Service        string            `yaml:"service" json:",omitempty"`
-	ServerID       string            `yaml:"server_id" json:",omitempty"`
-	Search         string            `yaml:"q" json:",omitempty"`
-	For            time.Duration     `yaml:"for" json:",omitempty"`
-	RepeatInterval time.Duration     `yaml:"repeat_interval" json:",omitempty"`
-	NotifyResolved bool              `yaml:"notify_resolved" json:",omitempty"`
-	Notify         string            `yaml:"notify" json:",omitempty"`
-	MentionRoleID  string            `yaml:"mention_role_id" json:",omitempty"`
-}
+type AlertRuleEntry = alertrule.AlertRuleEntry
 
 // AlertRuleSet is a named, declaratively replaced collection of submitted alert rules.
 type AlertRuleSet struct {

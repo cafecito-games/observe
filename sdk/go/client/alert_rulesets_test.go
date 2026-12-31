@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 	"github.com/cafecito-games/observe/sdk/go/client"
 )
 
@@ -382,4 +384,10 @@ func TestClientAlertRuleSetTypedErrors(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
 		assert.Equal(t, "forbidden: admin token required", apiErr.Message)
 	})
+}
+
+func TestAlertRuleEntryAlias(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, reflect.TypeFor[alertrule.AlertRuleEntry](), reflect.TypeFor[client.AlertRuleEntry]())
 }
