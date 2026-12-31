@@ -439,3 +439,110 @@ func TestAlertRuleSetReadOnlyArchiveStore(t *testing.T) {
 	require.ErrorIs(t, archiveStore.DeleteAlertRuleSet(ctx, "any"), ErrReadOnly)
 	require.ErrorIs(t, archiveStore.DeleteAlertStates(ctx, []string{"any/rule"}), ErrReadOnly)
 }
+
+func TestAlertRuleSetLoadsPreAliasStoredJSON(t *testing.T) {
+	store := openTestStore(t, nil)
+	ctx := context.Background()
+
+	// Exact wire payload written by pre-alias config.AlertRuleEntry into meta.db.
+	const preAliasRulesJSON = `[
+		{
+			"ID": "tick-overrun-p99",
+			"Type": "metric_threshold",
+			"Severity": "critical",
+			"Project": "oakhaven",
+			"Metric": "game.tick.duration_ms",
+			"Agg": "p99",
+			"Window": 300000000000,
+			"Where": {"env": "prod", "service": "gameserver"},
+			"GroupBy": ["server_id"],
+			"Op": ">",
+			"Threshold": 45.5,
+			"For": 120000000000,
+			"RepeatInterval": 1800000000000,
+			"NotifyResolved": true,
+			"Notify": "game-alerts",
+			"MentionRoleID": "1234567890"
+		},
+		{
+			"ID": "high-error-rate",
+			"Type": "log_rate",
+			"Severity": "warning",
+			"Project": "oakhaven",
+			"Window": 60000000000,
+			"Op": ">=",
+			"Threshold": 20,
+			"Levels": ["error", "fatal"],
+			"Service": "gameserver",
+			"ServerID": "node-1",
+			"Search": "timeout",
+			"RepeatInterval": 3600000000000
+		}
+	]`
+
+	_, err := store.metaWriteDB.ExecContext(
+		ctx,
+		`INSERT INTO alert_rulesets (name, revision, updated_ts, source, rules_json) VALUES (?, ?, ?, ?, ?)`,
+		"legacy-stored-set",
+		int64(7),
+		int64(1765200000),
+		"pre-alias-server",
+		preAliasRulesJSON,
+	)
+	require.NoError(t, err)
+
+	got, found, err := store.GetAlertRuleSet(ctx, "legacy-stored-set")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "legacy-stored-set", got.Name)
+	assert.Equal(t, int64(7), got.Revision)
+	assert.Equal(t, "pre-alias-server", got.Source)
+	require.Len(t, got.Rules, 2)
+
+	want := []config.AlertRuleEntry{
+		{
+			ID:             "tick-overrun-p99",
+			Type:           "metric_threshold",
+			Severity:       "critical",
+			Project:        "oakhaven",
+			Metric:         "game.tick.duration_ms",
+			Agg:            "p99",
+			Window:         5 * time.Minute,
+			Where:          map[string]string{"env": "prod", "service": "gameserver"},
+			GroupBy:        []string{"server_id"},
+			Op:             ">",
+			Threshold:      45.5,
+			For:            2 * time.Minute,
+			RepeatInterval: 30 * time.Minute,
+			NotifyResolved: true,
+			Notify:         "game-alerts",
+			MentionRoleID:  "1234567890",
+		},
+		{
+			ID:             "high-error-rate",
+			Type:           "log_rate",
+			Severity:       "warning",
+			Project:        "oakhaven",
+			Window:         time.Minute,
+			Op:             ">=",
+			Threshold:      20,
+			Levels:         []string{"error", "fatal"},
+			Service:        "gameserver",
+			ServerID:       "node-1",
+			Search:         "timeout",
+			RepeatInterval: time.Hour,
+		},
+	}
+	assert.Equal(t, want, got.Rules)
+
+	// Re-persisting through the aliased type writes byte-equivalent JSON.
+	require.NoError(t, store.PutAlertRuleSet(ctx, model.AlertRuleSet{
+		Name:   "legacy-stored-set",
+		Source: "post-alias-server",
+		Rules:  got.Rules,
+	}))
+	var rewrittenJSON string
+	err = store.metaReadDB.QueryRowContext(ctx, `SELECT rules_json FROM alert_rulesets WHERE name = ?`, "legacy-stored-set").Scan(&rewrittenJSON)
+	require.NoError(t, err)
+	assert.JSONEq(t, preAliasRulesJSON, rewrittenJSON)
+}

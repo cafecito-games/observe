@@ -1,0 +1,5 @@
+ruleset: oakhaven-server
+rules:
+  - id: neg-repeat
+    type: new_issue
+    repeat_interval: -5m

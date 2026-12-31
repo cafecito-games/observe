@@ -1,0 +1,6 @@
+ruleset: oakhaven-server
+rules:
+  - id: bad-log-op
+    type: log_rate
+    op: "="
+    threshold: 10

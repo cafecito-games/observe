@@ -1,0 +1,7 @@
+ruleset: oakhaven-server
+rules:
+  - id: bad-agg
+    type: metric_threshold
+    metric: game.players
+    op: ">"
+    threshold: 90

@@ -19,6 +19,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 	"github.com/cafecito-games/observe/server/internal/alerts"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
@@ -342,7 +343,7 @@ func (s *Server) humaPutAlertRuleSet(ctx context.Context, input *putAlertRuleSet
 
 	name := input.Name
 	if !alerts.IsValidRuleSetName(name) {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("invalid ruleset name %q (must match ^[a-z0-9][a-z0-9_-]{0,63}$)", name))
+		return nil, huma.Error400BadRequest(fmt.Sprintf("invalid ruleset name %q (must match %s)", name, alertrule.IdentifierPattern))
 	}
 
 	prune := true
@@ -477,7 +478,7 @@ func (s *Server) humaDeleteAlertRuleSet(ctx context.Context, input *deleteAlertR
 
 	name := input.Name
 	if !alerts.IsValidRuleSetName(name) {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("invalid ruleset name %q (must match ^[a-z0-9][a-z0-9_-]{0,63}$)", name))
+		return nil, huma.Error400BadRequest(fmt.Sprintf("invalid ruleset name %q (must match %s)", name, alertrule.IdentifierPattern))
 	}
 
 	s.ruleSetMu.Lock()

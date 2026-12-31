@@ -1,0 +1,4 @@
+ruleset: oakhaven-server
+rules:
+  - id: Bad-Rule
+    type: new_issue

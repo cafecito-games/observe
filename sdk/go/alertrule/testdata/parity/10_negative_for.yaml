@@ -1,0 +1,5 @@
+ruleset: oakhaven-server
+rules:
+  - id: neg-for
+    type: new_issue
+    for: -1m

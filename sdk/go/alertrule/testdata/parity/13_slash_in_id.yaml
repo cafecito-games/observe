@@ -1,0 +1,4 @@
+ruleset: oakhaven-server
+rules:
+  - id: nested/rule
+    type: new_issue

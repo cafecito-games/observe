@@ -17,13 +17,14 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 )
 
 const (
@@ -37,7 +38,7 @@ const (
 	DefaultMaxSeriesPerProject    = 50000
 	DefaultFlushInterval          = 500 * time.Millisecond
 	DefaultAlertEvalInterval      = 15 * time.Second
-	DefaultRepeatInterval         = time.Hour
+	DefaultRepeatInterval         = alertrule.DefaultRepeatInterval
 	DefaultNotifierName           = "default"
 	DefaultAPNsProductionEndpoint = "https://api.push.apple.com"
 	DefaultAPNsSandboxEndpoint    = "https://api.sandbox.push.apple.com"
@@ -222,11 +223,9 @@ const (
 	maxAPNsSigningKeyFileBytes = 64 << 10 // 64 KiB
 )
 
-var notifierNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-
 // IsValidNotifierName reports whether name matches the allowed notifier destination pattern.
 func IsValidNotifierName(name string) bool {
-	return notifierNamePattern.MatchString(name)
+	return alertrule.IsValidIdentifier(name)
 }
 
 // Config is the root configuration for Observe.
@@ -703,44 +702,12 @@ func (n NotifierConfig) isZero() bool {
 }
 
 // AlertRuleEntry defines a single declarative alert rule.
-type AlertRuleEntry struct {
-	ID             string            `yaml:"id"`
-	Type           string            `yaml:"type"`                       // metric_threshold | log_rate | new_issue | absence
-	Severity       string            `yaml:"severity" json:",omitempty"` // critical | warning | info
-	Project        string            `yaml:"project" json:",omitempty"`
-	Metric         string            `yaml:"metric" json:",omitempty"`
-	Agg            string            `yaml:"agg" json:",omitempty"`
-	Window         time.Duration     `yaml:"window" json:",omitempty"`
-	Where          map[string]string `yaml:"where" json:",omitempty"`
-	GroupBy        []string          `yaml:"group_by" json:",omitempty"`
-	Op             string            `yaml:"op" json:",omitempty"` // >, >=, <, <=, ==
-	Threshold      float64           `yaml:"threshold" json:",omitempty"`
-	Levels         []string          `yaml:"levels" json:",omitempty"`
-	Service        string            `yaml:"service" json:",omitempty"`
-	ServerID       string            `yaml:"server_id" json:",omitempty"`
-	Search         string            `yaml:"q" json:",omitempty"`
-	For            time.Duration     `yaml:"for" json:",omitempty"`
-	RepeatInterval time.Duration     `yaml:"repeat_interval" json:",omitempty"`
-	NotifyResolved bool              `yaml:"notify_resolved" json:",omitempty"`
-	Notify         string            `yaml:"notify" json:",omitempty"`
-	MentionRoleID  string            `yaml:"mention_role_id" json:",omitempty"`
-}
+type AlertRuleEntry = alertrule.AlertRuleEntry
 
 // ApplyAlertRuleDefaults populates default severity, repeat_interval, and window
 // on a single alert rule when those fields are unset.
 func ApplyAlertRuleDefaults(rule *AlertRuleEntry) {
-	if rule == nil {
-		return
-	}
-	if rule.Severity == "" {
-		rule.Severity = "warning"
-	}
-	if rule.RepeatInterval == 0 {
-		rule.RepeatInterval = DefaultRepeatInterval
-	}
-	if rule.Window == 0 && (rule.Type == "metric_threshold" || rule.Type == "log_rate") {
-		rule.Window = time.Minute
-	}
+	alertrule.ApplyRuleDefaults(rule)
 }
 
 // ValidateAlertRules validates a slice of alert rules. When destinations is
@@ -752,101 +719,7 @@ func ApplyAlertRuleDefaults(rule *AlertRuleEntry) {
 // must match the identifier pattern; when false (legacy observe.yaml rules),
 // only non-empty and unique IDs are required so existing deployments do not break.
 func ValidateAlertRules(rules []AlertRuleEntry, destinations []string, qualify string, strictRuleIDs bool) error {
-	var errs []error
-
-	var destSet map[string]struct{}
-	var sortedDestinations []string
-	if destinations != nil {
-		destSet = make(map[string]struct{}, len(destinations))
-		for _, dest := range destinations {
-			if _, exists := destSet[dest]; !exists {
-				destSet[dest] = struct{}{}
-				sortedDestinations = append(sortedDestinations, dest)
-			}
-		}
-		slices.Sort(sortedDestinations)
-	}
-
-	seenRules := make(map[string]struct{}, len(rules))
-	for index, rule := range rules {
-		indexLabel := alertRuleIndexLabel(qualify, index)
-		if strings.TrimSpace(rule.ID) == "" {
-			errs = append(errs, fmt.Errorf("%s: id is required", indexLabel))
-			continue
-		}
-		if strictRuleIDs {
-			if strings.Contains(rule.ID, "/") {
-				errs = append(errs, fmt.Errorf("%s: rule id %q must not contain '/'", indexLabel, rule.ID))
-			} else if !IsValidNotifierName(rule.ID) {
-				errs = append(errs, fmt.Errorf("%s: invalid rule id %q (must match %s)", indexLabel, rule.ID, notifierNamePattern.String()))
-			}
-		}
-		if _, exists := seenRules[rule.ID]; exists {
-			errs = append(errs, fmt.Errorf("%s: duplicate rule id %q", indexLabel, rule.ID))
-		}
-		seenRules[rule.ID] = struct{}{}
-
-		label := alertRuleLabel(qualify, rule.ID)
-		if destSet != nil && rule.Notify != "" {
-			if _, exists := destSet[rule.Notify]; !exists {
-				if len(sortedDestinations) > 0 {
-					errs = append(errs, fmt.Errorf("%s: notify %q is not a configured notifier (valid: %s)", label, rule.Notify, strings.Join(sortedDestinations, ", ")))
-				} else {
-					errs = append(errs, fmt.Errorf("%s: notify %q is not a configured notifier (none configured)", label, rule.Notify))
-				}
-			}
-		}
-
-		if rule.Window < 0 {
-			errs = append(errs, fmt.Errorf("%s: window must not be negative", label))
-		}
-		if rule.For < 0 {
-			errs = append(errs, fmt.Errorf("%s: for must not be negative", label))
-		}
-		if rule.RepeatInterval < 0 {
-			errs = append(errs, fmt.Errorf("%s: repeat_interval must not be negative", label))
-		}
-
-		switch rule.Type {
-		case "metric_threshold":
-			if rule.Metric == "" {
-				errs = append(errs, fmt.Errorf("%s: metric is required", label))
-			}
-			if rule.Agg == "" {
-				errs = append(errs, fmt.Errorf("%s: agg is required", label))
-			}
-			if !slices.Contains([]string{">", ">=", "<", "<=", "=="}, rule.Op) {
-				errs = append(errs, fmt.Errorf("%s: invalid op %q", label, rule.Op))
-			}
-		case "log_rate":
-			if !slices.Contains([]string{">", ">=", "<", "<=", "=="}, rule.Op) {
-				errs = append(errs, fmt.Errorf("%s: invalid op %q", label, rule.Op))
-			}
-		case "new_issue":
-		case "absence":
-			if rule.Metric == "" {
-				errs = append(errs, fmt.Errorf("%s: metric is required for absence rule", label))
-			}
-		default:
-			errs = append(errs, fmt.Errorf("%s: unknown rule type %q", label, rule.Type))
-		}
-	}
-
-	return errors.Join(errs...)
-}
-
-func alertRuleIndexLabel(qualify string, index int) string {
-	if qualify != "" {
-		return fmt.Sprintf("ruleset %q rules[%d]", qualify, index)
-	}
-	return fmt.Sprintf("alerts.rules[%d]", index)
-}
-
-func alertRuleLabel(qualify, ruleID string) string {
-	if qualify != "" {
-		return fmt.Sprintf("alerts.rules[%s/%s]", qualify, ruleID)
-	}
-	return fmt.Sprintf("alerts.rules[%s]", ruleID)
+	return alertrule.ValidateRules(rules, destinations, qualify, strictRuleIDs)
 }
 
 // Load reads and validates a YAML configuration file, resolving secret env vars.
@@ -1392,7 +1265,7 @@ func (c *Config) Validate() error {
 		var defaultNames []string
 		for _, name := range names {
 			if !IsValidNotifierName(name) {
-				errs = append(errs, fmt.Errorf("alerts.notifiers[%q]: invalid notifier name (must match %s)", name, notifierNamePattern.String()))
+				errs = append(errs, fmt.Errorf("alerts.notifiers[%q]: invalid notifier name (must match %s)", name, alertrule.IdentifierPattern))
 			} else {
 				validNotifierNames = append(validNotifierNames, name)
 			}

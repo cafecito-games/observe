@@ -1,0 +1,6 @@
+ruleset: oakhaven-server
+rules:
+  - id: dup-rule
+    type: new_issue
+  - id: dup-rule
+    type: new_issue
