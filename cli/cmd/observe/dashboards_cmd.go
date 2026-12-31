@@ -24,11 +24,12 @@ import (
 )
 
 type dashboardValidateEntry struct {
-	File      string `json:"file"`
-	Dashboard string `json:"dashboard"`
-	Title     string `json:"title"`
-	Sections  int    `json:"sections"`
-	Widgets   int    `json:"widgets"`
+	File      string                       `json:"file"`
+	Dashboard string                       `json:"dashboard"`
+	Title     string                       `json:"title"`
+	Sections  int                          `json:"sections"`
+	Widgets   int                          `json:"widgets"`
+	Warnings  dashboard.ValidationWarnings `json:"warnings,omitempty"`
 }
 
 type dashboardValidateOutput struct {
@@ -93,6 +94,7 @@ func (app *cliApp) newDashboardsValidateCommand() *cobra.Command {
 					Title:     item.Dashboard.Title,
 					Sections:  len(item.Dashboard.Sections),
 					Widgets:   item.Dashboard.WidgetCount(),
+					Warnings:  item.Dashboard.Lint(),
 				})
 			}
 
@@ -105,9 +107,20 @@ func (app *cliApp) newDashboardsValidateCommand() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
+			errOut := cmd.ErrOrStderr()
+			writeLintWarnings := func() error {
+				for _, entry := range entries {
+					for _, warning := range entry.Warnings {
+						if _, writeErr := fmt.Fprintf(errOut, "warning: %s: %s\n", entry.File, warning.String()); writeErr != nil {
+							return writeErr
+						}
+					}
+				}
+				return nil
+			}
 			if len(entries) == 1 {
 				entry := entries[0]
-				_, writeErr := fmt.Fprintf(
+				if _, writeErr := fmt.Fprintf(
 					out,
 					"Valid dashboard %q (%d %s, %d %s) in %s\n",
 					entry.Dashboard,
@@ -116,8 +129,10 @@ func (app *cliApp) newDashboardsValidateCommand() *cobra.Command {
 					entry.Widgets,
 					pluralize("widget", "widgets", entry.Widgets),
 					entry.File,
-				)
-				return runtimeError(writeErr)
+				); writeErr != nil {
+					return runtimeError(writeErr)
+				}
+				return runtimeError(writeLintWarnings())
 			}
 
 			rows := make([][]string, 0, len(entries))
@@ -130,7 +145,10 @@ func (app *cliApp) newDashboardsValidateCommand() *cobra.Command {
 					entry.File,
 				})
 			}
-			return runtimeError(writeTable(out, []string{"DASHBOARD", "TITLE", "SECTIONS", "WIDGETS", "FILE"}, rows))
+			if err := writeTable(out, []string{"DASHBOARD", "TITLE", "SECTIONS", "WIDGETS", "FILE"}, rows); err != nil {
+				return runtimeError(err)
+			}
+			return runtimeError(writeLintWarnings())
 		},
 	}
 

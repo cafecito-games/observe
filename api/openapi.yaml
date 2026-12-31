@@ -571,6 +571,10 @@ components:
       type: object
     BatchMetricsResult:
       properties:
+        covered_from:
+          description: Earliest covered timestamp retained by the serving resolution when later than the requested from.
+          format: date-time
+          type: string
         formulas:
           description: Ordered evaluated formula results (empty array when no formulas were declared).
           items:
@@ -580,11 +584,18 @@ components:
           description: Resolved inclusive query window start timestamp.
           format: date-time
           type: string
+        partial:
+          description: True when one or more coarse rollup periods within the covered range are missing on disk.
+          type: boolean
         queries:
           description: Ordered normalized leaf query results (present only when include_queries is true).
           items:
             $ref: "#/components/schemas/BatchQueryResult"
           type: array
+        resolution:
+          description: Stored metric bucket width in nanoseconds that served metric leaves (coarsest resolution across metric leaves; omitted for logs-only batches).
+          format: int64
+          type: integer
         step:
           description: Resolved bucket aggregation step in nanoseconds (matching GET /v1/metrics/query).
           format: int64
@@ -2699,6 +2710,10 @@ components:
             format: double
             type: number
           type: array
+        covered_from:
+          description: Earliest covered timestamp retained by the serving resolution when later than the requested from.
+          format: date-time
+          type: string
         from:
           description: Resolved inclusive query window start timestamp.
           format: date-time
@@ -2706,6 +2721,13 @@ components:
         name:
           description: Resolved metric name.
           type: string
+        partial:
+          description: True when one or more coarse rollup periods within the covered range are missing on disk.
+          type: boolean
+        resolution:
+          description: Stored metric bucket width in nanoseconds that served the request, distinct from step_seconds.
+          format: int64
+          type: integer
         series:
           description: Grouped adaptive distributions (empty array when no samples match; count zero is represented by absence of a series).
           items:
@@ -2724,6 +2746,7 @@ components:
         - name
         - from
         - to
+        - resolution
         - series
       type: object
     MetricDistributionSeries:
@@ -2877,11 +2900,22 @@ components:
       type: object
     MetricQueryResult:
       properties:
+        covered_from:
+          description: Earliest covered timestamp retained by the serving resolution when later than the requested from.
+          format: date-time
+          type: string
         from:
           format: date-time
           type: string
         name:
           type: string
+        partial:
+          description: True when one or more coarse rollup periods within the covered range are missing on disk.
+          type: boolean
+        resolution:
+          description: Stored metric bucket width in nanoseconds that served the request, distinct from step.
+          format: int64
+          type: integer
         series:
           items:
             $ref: "#/components/schemas/MetricSeriesResult"
@@ -2897,6 +2931,7 @@ components:
         - from
         - to
         - step
+        - resolution
         - series
       type: object
     MetricSeriesResult:

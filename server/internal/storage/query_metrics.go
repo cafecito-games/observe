@@ -17,13 +17,10 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
-	"github.com/cafecito-games/observe/server/internal/partitiondb"
 	"github.com/cafecito-games/observe/server/internal/sketch"
 )
 
 const (
-	sixHours = 6 * time.Hour
-
 	// queryCancellationCheckRows is how often a partition scan checks whether
 	// its request context has been cancelled.
 	queryCancellationCheckRows = 512
@@ -137,7 +134,7 @@ func (s *Store) QueryMetrics(ctx context.Context, query model.MetricQuery) (*mod
 }
 
 func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts model.QueryOptions) (*model.MetricQueryResult, error) {
-	now := time.Now().UTC()
+	now := s.currentTimeUTC()
 	to := query.To.UTC()
 	from := query.From.UTC()
 	if to.IsZero() {
@@ -150,8 +147,8 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 		from, to = to, from
 	}
 
-	// The requested window is bounded before any series or partition work, so
-	// an arbitrarily wide range costs nothing to refuse.
+	// The requested window is bounded before any series, routing, or partition
+	// work, so an arbitrarily wide range costs nothing to refuse.
 	if maxWindow := s.cfg.MaxQueryWindow; maxWindow > 0 && to.Sub(from) > maxWindow {
 		return nil, fmt.Errorf(
 			"%w: requested range %s exceeds the maximum query window of %s",
@@ -162,27 +159,45 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 		return nil, err
 	}
 
-	step := query.Step
-	if step <= 0 {
-		step = defaultStepForRange(to.Sub(from))
-	}
-	if step < 10*time.Second {
-		step = 10 * time.Second
-	}
-	stepSec := int64(step.Seconds())
-
 	effectiveTo := to
+	emptyExclusiveWindow := false
 	if opts.ExclusiveTo {
 		if !to.After(from) {
-			return &model.MetricQueryResult{
-				Name:   query.Name,
-				From:   from,
-				To:     to,
-				Step:   step,
-				Series: []model.MetricSeriesResult{},
-			}, nil
+			emptyExclusiveWindow = true
+		} else {
+			effectiveTo = to.Add(-time.Nanosecond)
 		}
-		effectiveTo = to.Add(-time.Nanosecond)
+	}
+
+	explicitStep := query.Step > 0 && !query.ImplicitStep
+	requestedStep := query.Step
+	if requestedStep <= 0 {
+		requestedStep = defaultStepForRange(to.Sub(from))
+	}
+
+	// Select a single serving resolution above the scan loop and before the
+	// bucket-count budget check so explicit untileable steps return
+	// ErrResolutionUnavailable and omitted steps promote together with
+	// resolution.
+	selection, err := s.routeMetricQuery(ctx, now, from, effectiveTo, requestedStep, explicitStep, query.RawOnly)
+	if err != nil {
+		return nil, err
+	}
+	step := max(selection.PromotedStep, minMetricStep)
+	stepSec := int64(step / time.Second)
+
+	result := &model.MetricQueryResult{
+		Name:        query.Name,
+		From:        from,
+		To:          to,
+		Step:        step,
+		Resolution:  selection.Resolution.Duration(),
+		CoveredFrom: selection.CoveredFrom,
+		Partial:     selection.Partial,
+		Series:      []model.MetricSeriesResult{},
+	}
+	if emptyExclusiveWindow {
+		return result, nil
 	}
 
 	// A single series cannot exceed the point budget on its own, so an absurd
@@ -203,14 +218,6 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 
 	aggs := normalizeAggregations(query.Aggregations)
 
-	result := &model.MetricQueryResult{
-		Name:   query.Name,
-		From:   from,
-		To:     to,
-		Step:   step,
-		Series: []model.MetricSeriesResult{},
-	}
-
 	matched, seriesByID, err := s.matchMetricSeries(ctx, query.Project, query.Name, query.Where)
 	if err != nil {
 		return nil, err
@@ -222,19 +229,15 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 		return nil, err
 	}
 
-	days, err := s.partitionDaysInRange(from, effectiveTo)
+	partitions, err := s.metricPartitionsForSelection(selection.Resolution, from, effectiveTo)
 	if err != nil {
 		return nil, err
 	}
-	if len(days) == 0 {
+	if len(partitions.keys) == 0 {
 		return result, nil
 	}
 
-	// Process days oldest-first so last-value tie-breaking is naturally chronological.
-	slices.Reverse(days)
-
 	toSec := to.Unix()
-	prefer1m := to.Sub(from) > sixHours
 
 	type bucketAgg struct {
 		count      int64
@@ -308,21 +311,17 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 	// sketch after that, so the scratch is read and never retained.
 	rowScratch := sketch.New()
 
-	for _, day := range days {
-		err := s.withReadPartition(day, func(db *sql.DB) error {
-			table, queryFromSec, tableErr := selectMetricBucketTable(ctx, db, from, prefer1m)
+	for _, partKey := range partitions.keys {
+		err := partitions.open(partKey, func(db *sql.DB) error {
+			table, bucketSec, tableErr := resolveMetricScanTable(ctx, db, selection.Resolution)
 			if tableErr != nil {
 				return tableErr
 			}
 
+			queryFromSec := floorToSeconds(from.Unix(), bucketSec)
 			queryToSec := toSec
-
 			if opts.ExclusiveTo {
-				bucketSec := int64(10)
-				if table == "metric_buckets_1m" {
-					bucketSec = 60
-				}
-				queryToSec = (to.Unix() / bucketSec) * bucketSec
+				queryToSec = floorToSeconds(to.Unix(), bucketSec)
 			}
 
 			b := sq.Select("series_id, bucket_ts, count, sum, min, max, last, sketch").
@@ -430,7 +429,7 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 			if errors.Is(err, ErrQueryBudgetExceeded) {
 				return nil, err
 			}
-			return nil, fmt.Errorf("query metrics partition %q: %w", day, err)
+			return nil, fmt.Errorf("query metrics %s %q: %w", partitions.kind, partKey, err)
 		}
 	}
 
@@ -599,25 +598,6 @@ func matchedSeriesIDs(matched []*seriesMeta) []int64 {
 	return ids
 }
 
-func selectMetricBucketTable(ctx context.Context, db *sql.DB, from time.Time, prefer1m bool) (string, int64, error) {
-	fromSec := (from.Unix() / 10) * 10
-	if !prefer1m {
-		return "metric_buckets_10s", fromSec, nil
-	}
-	_, checkErr := partitiondb.New(db).HasMinuteBuckets(ctx)
-
-	if checkErr == nil {
-		return "metric_buckets_1m", (from.Unix() / 60) * 60, nil
-	}
-	if errors.Is(checkErr, sql.ErrNoRows) {
-		return "metric_buckets_10s", fromSec, nil
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", 0, ctxErr
-	}
-	return "metric_buckets_10s", fromSec, nil
-}
-
 func (s *Store) loadSeriesMeta(ctx context.Context, projectID, metricName string) ([]*seriesMeta, error) {
 	querySeries := func(db *sql.DB) ([]*seriesMeta, error) {
 		b := sq.Select(`series_id, project_id, name, metric_type, unit, service, server_id, environment, release, attrs_canonical`).
@@ -731,12 +711,16 @@ func defaultStepForRange(dur time.Duration) time.Duration {
 	switch {
 	case dur <= 15*time.Minute:
 		return 10 * time.Second
-	case dur <= sixHours:
+	case dur <= 6*time.Hour:
 		return time.Minute
 	case dur <= 24*time.Hour:
 		return 5 * time.Minute
-	default:
+	case dur <= sevenDays:
 		return time.Hour
+	case dur <= ninetyDays:
+		return time.Hour
+	default:
+		return oneDayDuration
 	}
 }
 

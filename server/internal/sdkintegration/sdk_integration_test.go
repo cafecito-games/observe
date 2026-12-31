@@ -592,3 +592,121 @@ func firstSpan(t *testing.T, payload json.RawMessage) map[string]any {
 	require.NotEmpty(t, decoded.Spans, "the stored transaction has no spans")
 	return decoded.Spans[0]
 }
+
+// TestCoarseMetricResolutionDisclosureLiveRoundTrip starts a live Observe
+// server, rolls up a past day into the 1h coarse tier, prunes the raw daily
+// partition, and verifies over HTTP that coarse queries disclose resolution=1h
+// while untileable explicit steps are refused with HTTP 400.
+func TestCoarseMetricResolutionDisclosureLiveRoundTrip(t *testing.T) {
+	if os.Getenv(integrationEnvVar) == "" {
+		t.Skipf("set %s=1 (or run `task sdk:integration`) to run the live coarse resolution round trip", integrationEnvVar)
+	}
+
+	const (
+		projectID   = "1"
+		projectSlug = "coarse-probe-project"
+		projectKey  = "fedcba9876543210fedcba9876543210"
+		queryToken  = "coarse-integration-token"
+	)
+
+	now := time.Now().UTC().Truncate(24 * time.Hour)
+	pastSampleAt := now.AddDate(0, 0, -30).Add(10 * time.Hour)
+
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			IngestAddr:         "127.0.0.1:0",
+			QueryAddr:          "127.0.0.1:0",
+			QueryToken:         queryToken,
+			MaxEnvelopeBytes:   config.DefaultMaxEnvelopeBytes,
+			MaxAttachmentBytes: config.DefaultMaxAttachmentBytes,
+			QueueSize:          256,
+		},
+		Storage: config.StorageConfig{
+			DataDir:             t.TempDir(),
+			RetentionDays:       14,
+			MaxSeriesPerProject: 5000,
+			FlushInterval:       50 * time.Millisecond,
+		},
+		Projects: []config.ProjectConfig{{
+			ID:         projectID,
+			Slug:       projectSlug,
+			PublicKeys: []string{projectKey},
+		}},
+	}
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	ctx := context.Background()
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: projectID,
+		SentAt:    pastSampleAt,
+		Metrics: []model.MetricSample{
+			{
+				Timestamp: pastSampleAt,
+				ProjectID: projectID,
+				Name:      "sdk.coarse.latency_ms",
+				Type:      model.MetricTypeDistribution,
+				Unit:      "ms",
+				Value:     88.5,
+				Service:   "checkout",
+			},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	srv, err := server.New(cfg, store)
+	require.NoError(t, err)
+	require.NoError(t, srv.Start(ctx))
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	})
+
+	from30d := now.AddDate(0, 0, -30).Format(time.RFC3339)
+	toNow := now.Format(time.RFC3339)
+
+	// 1. Live HTTP query over 30d with step=1h -> HTTP 200 disclosing resolution=1h.
+	reqURL := fmt.Sprintf(
+		"http://%s/v1/metrics/query?project=%s&name=sdk.coarse.latency_ms&from=%s&to=%s&step=1h&agg=avg,count",
+		srv.QueryAddr(), projectID, url.QueryEscape(from30d), url.QueryEscape(toNow),
+	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+queryToken)
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+	var result model.MetricQueryResult
+	require.NoError(t, json.Unmarshal(body, &result))
+	assert.Equal(t, time.Hour, result.Resolution)
+	assert.Equal(t, time.Hour, result.Step)
+	require.Len(t, result.Series, 1)
+	require.Len(t, result.Series[0].Points, 1)
+	assert.InDelta(t, 88.5, result.Series[0].Points[0].Values["avg"], 1e-9)
+
+	// 2. Live HTTP query over 30d with explicit step=5m -> HTTP 400 naming 1h.
+	badURL := fmt.Sprintf(
+		"http://%s/v1/metrics/query?project=%s&name=sdk.coarse.latency_ms&from=%s&to=%s&step=5m",
+		srv.QueryAddr(), projectID, url.QueryEscape(from30d), url.QueryEscape(toNow),
+	)
+	badReq, err := http.NewRequestWithContext(ctx, http.MethodGet, badURL, nil)
+	require.NoError(t, err)
+	badReq.Header.Set("Authorization", "Bearer "+queryToken)
+
+	badResp, err := http.DefaultClient.Do(badReq)
+	require.NoError(t, err)
+	defer func() { _ = badResp.Body.Close() }()
+	badBody, err := io.ReadAll(badResp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, badResp.StatusCode, string(badBody))
+	assert.Contains(t, string(badBody), "1h")
+}

@@ -23,6 +23,191 @@ import (
 	"github.com/cafecito-games/observe/sdk/go/client"
 )
 
+// cliMetricQueryResult mirrors client.MetricQueryResult including additive
+// tier-routing disclosure fields so the CLI remains buildable with GOWORK=off
+// before sdk/go cuts a new module tag containing them.
+type cliMetricQueryResult struct {
+	Name        string                      `json:"name"`
+	From        time.Time                   `json:"from"`
+	To          time.Time                   `json:"to"`
+	Step        time.Duration               `json:"step"`
+	Resolution  time.Duration               `json:"resolution"`
+	CoveredFrom time.Time                   `json:"covered_from,omitzero"`
+	Partial     bool                        `json:"partial,omitempty"`
+	Series      []client.MetricSeriesResult `json:"series"`
+}
+
+func (r *cliMetricQueryResult) toClientResult() *client.MetricQueryResult {
+	if r == nil {
+		return nil
+	}
+	return &client.MetricQueryResult{
+		Name:   r.Name,
+		From:   r.From,
+		To:     r.To,
+		Step:   r.Step,
+		Series: r.Series,
+	}
+}
+
+type detailedMetricsBackend interface {
+	QueryMetricsDetailed(ctx context.Context, query client.MetricQuery) (*cliMetricQueryResult, error)
+}
+
+func (app *cliApp) fetchMetricQuery(
+	ctx context.Context,
+	backend cliBackend,
+	query client.MetricQuery,
+) (*cliMetricQueryResult, error) {
+	if detailed, ok := backend.(detailedMetricsBackend); ok {
+		return detailed.QueryMetricsDetailed(ctx, query)
+	}
+	if app.backendFactory != nil {
+		res, err := backend.QueryMetrics(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if res == nil {
+			return &cliMetricQueryResult{}, nil
+		}
+		return &cliMetricQueryResult{
+			Name:   res.Name,
+			From:   res.From,
+			To:     res.To,
+			Step:   res.Step,
+			Series: res.Series,
+		}, nil
+	}
+
+	cb, ok := backend.(*clientBackend)
+	if !ok {
+		res, err := backend.QueryMetrics(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if res == nil {
+			return &cliMetricQueryResult{}, nil
+		}
+		return &cliMetricQueryResult{
+			Name:   res.Name,
+			From:   res.From,
+			To:     res.To,
+			Step:   res.Step,
+			Series: res.Series,
+		}, nil
+	}
+
+	params := url.Values{}
+	if query.Project != "" {
+		params.Set("project", query.Project)
+	}
+	if query.Name != "" {
+		params.Set("name", query.Name)
+	}
+	if !query.From.IsZero() {
+		params.Set("from", query.From.UTC().Format(time.RFC3339Nano))
+	}
+	if !query.To.IsZero() {
+		params.Set("to", query.To.UTC().Format(time.RFC3339Nano))
+	}
+	if query.Step > 0 {
+		params.Set("step", query.Step.String())
+	}
+	if len(query.Aggregations) > 0 {
+		params.Set("agg", strings.Join(query.Aggregations, ","))
+	}
+	if len(query.Where) > 0 {
+		keys := make([]string, 0, len(query.Where))
+		for key := range query.Where {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			params.Add("where", key+"="+query.Where[key])
+		}
+	}
+	if len(query.GroupBy) > 0 {
+		params.Set("group_by", strings.Join(query.GroupBy, ","))
+	}
+	if query.Top > 0 {
+		params.Set("top", strconv.Itoa(query.Top))
+	}
+
+	endpoint := cb.baseURL + "/v1/metrics/query"
+	if encoded := params.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build metrics query request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	if token := strings.TrimSpace(cb.token); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	httpClient := cb.httpClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request GET /v1/metrics/query: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, client.DefaultMaxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read GET /v1/metrics/query response: %w", err)
+	}
+	if int64(len(body)) > client.DefaultMaxResponseBytes {
+		return nil, fmt.Errorf("GET /v1/metrics/query response exceeds %d bytes", client.DefaultMaxResponseBytes)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, decodeCLIAPIError(resp.StatusCode, body)
+	}
+
+	var result cliMetricQueryResult
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("decode GET /v1/metrics/query response: %w", err)
+	}
+	if result.Series == nil {
+		result.Series = []client.MetricSeriesResult{}
+	}
+	return &result, nil
+}
+
+func formatMetricResolutionNote(requestedStep time.Duration, result *cliMetricQueryResult) string {
+	if result == nil {
+		return ""
+	}
+	coarserThanRequested := requestedStep > 0 && result.Resolution > requestedStep
+	clipped := !result.CoveredFrom.IsZero()
+	partial := result.Partial
+	if !coarserThanRequested && !clipped && !partial {
+		return ""
+	}
+
+	var parts []string
+	if result.Resolution > 0 {
+		if coarserThanRequested {
+			parts = append(parts, fmt.Sprintf("served at %s resolution (requested step %s)", result.Resolution, requestedStep))
+		} else {
+			parts = append(parts, fmt.Sprintf("served at %s resolution", result.Resolution))
+		}
+	}
+	if clipped {
+		parts = append(parts, fmt.Sprintf("covered from %s", result.CoveredFrom.UTC().Format(time.RFC3339)))
+	}
+	if partial {
+		parts = append(parts, "partial coverage (one or more rollup periods missing)")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Note: " + strings.Join(parts, "; ")
+}
+
 // cliMetricNameInfo mirrors model.MetricNameInfo including the additive origin
 // field so the CLI remains buildable with GOWORK=off before sdk/go cuts a new
 // module tag containing client.MetricNameInfo.Origin.
@@ -313,7 +498,7 @@ func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
 					GroupBy:      groupBy,
 					Top:          topN,
 				}
-				result, queryErr := backend.QueryMetrics(cmd.Context(), query)
+				result, queryErr := app.fetchMetricQuery(cmd.Context(), backend, query)
 				if queryErr != nil {
 					return runtimeError(queryErr)
 				}
@@ -322,6 +507,8 @@ func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
 				}
 
 				out := cmd.OutOrStdout()
+				clientResult := result.toClientResult()
+				note := formatMetricResolutionNote(stepDur, result)
 				if showChart {
 					chartOpts := metricChartOptions{
 						aggs:         aggs,
@@ -332,12 +519,25 @@ func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
 						width:        width,
 						height:       height,
 					}
-					rendered := renderMetricChart(result, chartOpts)
-					_, writeErr := fmt.Fprintln(out, rendered)
-					return runtimeError(writeErr)
+					rendered := renderMetricChart(clientResult, chartOpts)
+					if _, writeErr := fmt.Fprintln(out, rendered); writeErr != nil {
+						return runtimeError(writeErr)
+					}
+					if note != "" {
+						_, writeErr := fmt.Fprintln(out, note)
+						return runtimeError(writeErr)
+					}
+					return nil
 				}
 
-				return runtimeError(renderMetricTable(out, result, aggs))
+				if err := renderMetricTable(out, clientResult, aggs); err != nil {
+					return runtimeError(err)
+				}
+				if note != "" {
+					_, writeErr := fmt.Fprintln(out, note)
+					return runtimeError(writeErr)
+				}
+				return nil
 			})
 		},
 	}

@@ -346,9 +346,12 @@ type BatchFormulaResult struct {
 
 // BatchMetricsResult is the response envelope for a bounded batch metrics execution.
 type BatchMetricsResult struct {
-	From     time.Time            `json:"from" doc:"Resolved inclusive query window start timestamp."`
-	To       time.Time            `json:"to" doc:"Resolved inclusive query window end timestamp."`
-	Step     time.Duration        `json:"step" doc:"Resolved bucket aggregation step in nanoseconds (matching GET /v1/metrics/query)."`
-	Formulas []BatchFormulaResult `json:"formulas" doc:"Ordered evaluated formula results (empty array when no formulas were declared)."`
-	Queries  []BatchQueryResult   `json:"queries,omitempty" doc:"Ordered normalized leaf query results (present only when include_queries is true)."`
+	From        time.Time            `json:"from" doc:"Resolved inclusive query window start timestamp."`
+	To          time.Time            `json:"to" doc:"Resolved inclusive query window end timestamp."`
+	Step        time.Duration        `json:"step" doc:"Resolved bucket aggregation step in nanoseconds (matching GET /v1/metrics/query)."`
+	Resolution  time.Duration        `json:"resolution,omitempty" doc:"Stored metric bucket width in nanoseconds that served metric leaves (coarsest resolution across metric leaves; omitted for logs-only batches)."`
+	CoveredFrom time.Time            `json:"covered_from,omitzero" doc:"Earliest covered timestamp retained by the serving resolution when later than the requested from."`
+	Partial     bool                 `json:"partial,omitempty" doc:"True when one or more coarse rollup periods within the covered range are missing on disk."`
+	Formulas    []BatchFormulaResult `json:"formulas" doc:"Ordered evaluated formula results (empty array when no formulas were declared)."`
+	Queries     []BatchQueryResult   `json:"queries,omitempty" doc:"Ordered normalized leaf query results (present only when include_queries is true)."`
 }

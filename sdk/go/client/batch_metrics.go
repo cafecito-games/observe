@@ -288,9 +288,18 @@ type BatchFormulaResult struct {
 
 // BatchMetricsResult is the response envelope for POST /v1/metrics/batch.
 type BatchMetricsResult struct {
-	From     time.Time            `json:"from"`
-	To       time.Time            `json:"to"`
-	Step     time.Duration        `json:"step"`
+	From time.Time     `json:"from"`
+	To   time.Time     `json:"to"`
+	Step time.Duration `json:"step"`
+	// Resolution is the stored metric bucket width that served metric leaves
+	// (coarsest resolution across metric leaves; omitted for logs-only batches).
+	Resolution time.Duration `json:"resolution,omitempty"`
+	// CoveredFrom is the earliest covered timestamp retained by the serving
+	// resolution when later than the requested From.
+	CoveredFrom time.Time `json:"covered_from,omitzero"`
+	// Partial reports whether one or more coarse rollup periods within the
+	// covered range were missing on disk.
+	Partial  bool                 `json:"partial,omitempty"`
 	Formulas []BatchFormulaResult `json:"formulas"`
 	Queries  []BatchQueryResult   `json:"queries,omitempty"`
 }

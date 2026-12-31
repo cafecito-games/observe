@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cafecito-games/observe/server/internal/model"
 )
@@ -59,6 +60,14 @@ func (e *ValidationError) Is(target error) bool {
 // budget and half-open window options.
 type MetricBackend interface {
 	QueryMetricsWithOptions(ctx context.Context, query model.MetricQuery, opts model.QueryOptions) (*model.MetricQueryResult, error)
+}
+
+// MetricStepPromoter is optionally implemented by a MetricBackend (such as
+// *storage.Store) so batch requests with an omitted step can promote step and
+// resolution consistently across current and comparison windows before
+// enforcing point budgets or fetching leaves.
+type MetricStepPromoter interface {
+	ResolveMetricQueryStep(ctx context.Context, from, to time.Time, exclusiveTo bool, step time.Duration, explicitStep bool) (time.Duration, error)
 }
 
 // LogCountBackend executes individual bucketed log-count leaf queries with

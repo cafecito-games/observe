@@ -300,10 +300,18 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func writePromSuccess(w http.ResponseWriter, data any) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	writePromSuccessWithWarnings(w, data, nil)
+}
+
+func writePromSuccessWithWarnings(w http.ResponseWriter, data any, warnings []string) {
+	payload := map[string]any{
 		"status": "success",
 		"data":   data,
-	})
+	}
+	if len(warnings) > 0 {
+		payload["warnings"] = warnings
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func writePromError(w http.ResponseWriter, status int, errorType, message string) {
@@ -320,7 +328,7 @@ func writePromError(w http.ResponseWriter, status int, errorType, message string
 // change. Reporting it as a 5xx would tell Grafana to retry a request that can
 // never succeed.
 func writePromBackendError(w http.ResponseWriter, err error) {
-	if errors.Is(err, model.ErrQueryBudgetExceeded) {
+	if errors.Is(err, model.ErrQueryBudgetExceeded) || errors.Is(err, model.ErrResolutionUnavailable) {
 		writePromError(w, http.StatusBadRequest, "bad_data", err.Error())
 		return
 	}

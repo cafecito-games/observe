@@ -660,6 +660,7 @@ func (e *Evaluator) evaluateMetricThresholdLocked(ctx context.Context, rule conf
 		Aggregations: []string{rule.Agg},
 		Where:        maps.Clone(rule.Where),
 		GroupBy:      slices.Clone(rule.GroupBy),
+		RawOnly:      true,
 	})
 	if err != nil {
 		return fmt.Errorf("query metrics: %w", err)
@@ -939,6 +940,7 @@ func (e *Evaluator) evaluateAbsenceLocked(ctx context.Context, rule config.Alert
 		Aggregations: []string{"count"},
 		Where:        maps.Clone(rule.Where),
 		GroupBy:      slices.Clone(rule.GroupBy),
+		RawOnly:      true,
 	})
 	if err != nil {
 		return fmt.Errorf("query metrics for absence: %w", err)

@@ -824,10 +824,10 @@ func (s *Server) humaQueryMetrics(ctx context.Context, input *queryMetricsInput)
 
 	result, err := s.store.QueryMetrics(ctx, query)
 	if err != nil {
-		// A query refused for exceeding its work budget is a client error: the
-		// request asked for more than the server will do, and the message says
-		// which knob to change.
-		if errors.Is(err, storage.ErrQueryBudgetExceeded) {
+		// A query refused for exceeding its work budget or asking for an
+		// unavailable resolution is a client error: the message says which
+		// knob or minimum workable step to use.
+		if errors.Is(err, storage.ErrQueryBudgetExceeded) || errors.Is(err, storage.ErrResolutionUnavailable) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 		return nil, huma.Error500InternalServerError(err.Error())
@@ -914,7 +914,7 @@ func (s *Server) humaGetMetricDistribution(
 	}
 	result, err := queryFn(ctx, query)
 	if err != nil {
-		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) {
+		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) || errors.Is(err, storage.ErrResolutionUnavailable) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 		return nil, huma.Error500InternalServerError(err.Error())
@@ -1360,7 +1360,7 @@ func (s *Server) humaQueryTraceFacets(ctx context.Context, input *queryTraceFace
 	}
 	result, err := queryFn(ctx, query)
 	if err != nil {
-		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) {
+		if errors.Is(err, storage.ErrInvalidQuery) || errors.Is(err, storage.ErrQueryBudgetExceeded) || errors.Is(err, storage.ErrResolutionUnavailable) {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 		return nil, huma.Error500InternalServerError(err.Error())

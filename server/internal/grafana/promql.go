@@ -5,6 +5,7 @@ package grafana
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -588,13 +589,29 @@ type promEvalResult struct {
 }
 
 type promEvalContext struct {
-	backend   model.QueryBackend
-	start     time.Time
-	end       time.Time
-	step      time.Duration
-	isInstant bool
-	catalog   []model.MetricNameInfo
-	catalogOK bool
+	backend    model.QueryBackend
+	start      time.Time
+	end        time.Time
+	step       time.Duration
+	isInstant  bool
+	catalog    []model.MetricNameInfo
+	catalogOK  bool
+	warnings   []string
+	warningSet map[string]struct{}
+}
+
+func (c *promEvalContext) addWarning(msg string) {
+	if msg == "" {
+		return
+	}
+	if c.warningSet == nil {
+		c.warningSet = make(map[string]struct{})
+	}
+	if _, seen := c.warningSet[msg]; seen {
+		return
+	}
+	c.warningSet[msg] = struct{}{}
+	c.warnings = append(c.warnings, msg)
 }
 
 func (c *promEvalContext) loadCatalog(ctx context.Context) ([]model.MetricNameInfo, error) {
@@ -828,16 +845,37 @@ func (c *promEvalContext) evalSelector(
 			queryProject = target.project
 		}
 
+		queryStep := step
 		res, err := c.backend.QueryMetrics(ctx, model.MetricQuery{
 			Project:      queryProject,
 			Name:         target.observeName,
 			From:         from,
 			To:           to,
-			Step:         step,
+			Step:         queryStep,
 			Aggregations: requestedAggs,
 			Where:        maps.Clone(where),
 			GroupBy:      groupBy,
 		})
+		if err != nil && !c.isInstant {
+			var resErr *model.ResolutionUnavailableError
+			if errors.As(err, &resErr) && resErr.MinStep > 0 {
+				promotedStep := promotePromStep(queryStep, resErr.MinStep)
+				res, err = c.backend.QueryMetrics(ctx, model.MetricQuery{
+					Project:      queryProject,
+					Name:         target.observeName,
+					From:         from,
+					To:           to,
+					Step:         promotedStep,
+					Aggregations: requestedAggs,
+					Where:        maps.Clone(where),
+					GroupBy:      groupBy,
+				})
+				if err == nil {
+					c.addWarning(formatPromStepPromotionWarning(queryStep, promotedStep, from, resErr))
+					queryStep = promotedStep
+				}
+			}
+		}
 		if err != nil {
 			return promEvalResult{}, fmt.Errorf("query metric %q: %w", target.observeName, err)
 		}
@@ -864,7 +902,7 @@ func (c *promEvalContext) evalSelector(
 				continue
 			}
 
-			samples := extractPromSamples(s, explicitAgg, rangeWindow, step, c.isInstant)
+			samples := extractPromSamples(s, explicitAgg, rangeWindow, queryStep, c.isInstant)
 			if len(samples) == 0 {
 				continue
 			}
@@ -1326,4 +1364,61 @@ func sortPromSeries(series []promSeries) {
 	slices.SortFunc(series, func(a, b promSeries) int {
 		return strings.Compare(canonicalLabelKey(a.labels), canonicalLabelKey(b.labels))
 	})
+}
+
+func promotePromStep(requested, minStep time.Duration) time.Duration {
+	if minStep <= 0 {
+		return requested
+	}
+	if requested <= minStep {
+		return minStep
+	}
+	rem := requested % minStep
+	if rem == 0 {
+		return requested
+	}
+	return requested + (minStep - rem)
+}
+
+func formatPromStepPromotionWarning(
+	origStep, promotedStep time.Duration,
+	fallbackFrom time.Time,
+	resErr *model.ResolutionUnavailableError,
+) string {
+	resName := ""
+	retainedBefore := fallbackFrom
+	if resErr != nil {
+		resName = resErr.ServingResolution
+		if !resErr.RetainedBefore.IsZero() {
+			retainedBefore = resErr.RetainedBefore
+		}
+	}
+	if resName == "" {
+		resName = formatCompactPromDuration(promotedStep)
+	}
+	return fmt.Sprintf(
+		"step promoted from %s to %s: only %s resolution is retained before %s",
+		formatCompactPromDuration(origStep),
+		formatCompactPromDuration(promotedStep),
+		resName,
+		retainedBefore.UTC().Format(time.RFC3339),
+	)
+}
+
+func formatCompactPromDuration(d time.Duration) string {
+	if d <= 0 {
+		return d.String()
+	}
+	switch {
+	case d%(24*time.Hour) == 0:
+		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	case d%time.Second == 0:
+		return fmt.Sprintf("%ds", d/time.Second)
+	default:
+		return d.String()
+	}
 }

@@ -2,6 +2,7 @@
   "name": "game.tick.duration_ms",
   "from": "2026-12-09T20:41:39Z",
   "to": "2026-12-09T21:01:39Z",
+  "resolution": 60000000000,
   "series": []
 }
 

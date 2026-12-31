@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/cafecito-games/observe/server/internal/config"
@@ -22,6 +23,51 @@ import (
 // Prometheus and Loki compatibility handlers, must be able to tell this apart
 // from an internal failure and answer with a client error.
 var ErrQueryBudgetExceeded = errors.New("query exceeds the configured work budget")
+
+// ErrResolutionUnavailable is returned by a QueryBackend when an explicit step
+// cannot be tiled by any retained metric resolution covering the requested
+// window. Answering at a coarser resolution that does not tile the step would
+// misalign buckets, so the request is refused with a client error naming the
+// smallest step that works.
+var ErrResolutionUnavailable = errors.New("requested metric resolution is unavailable")
+
+// ResolutionUnavailableError carries structured context for an
+// ErrResolutionUnavailable refusal so HTTP handlers return an actionable error
+// and adapters such as Prometheus can promote to MinStep instead of refusing.
+type ResolutionUnavailableError struct {
+	From              time.Time
+	To                time.Time
+	RequestedStep     time.Duration
+	MinStep           time.Duration
+	ServingResolution string
+	RetainedBefore    time.Time
+}
+
+// Error formats the requested range, requested step, and minimum workable step.
+func (e *ResolutionUnavailableError) Error() string {
+	if e == nil {
+		return ErrResolutionUnavailable.Error()
+	}
+	rangeSpan := e.To.Sub(e.From).Round(time.Second)
+	minStepLabel := e.MinStep.String()
+	if e.ServingResolution != "" && e.ServingResolution != minStepLabel {
+		minStepLabel = e.ServingResolution + " (" + minStepLabel + ")"
+	}
+	return fmt.Sprintf(
+		"%s: requested range %s..%s (%s) cannot be served at step %s; minimum workable step is %s",
+		ErrResolutionUnavailable,
+		e.From.UTC().Format(time.RFC3339),
+		e.To.UTC().Format(time.RFC3339),
+		rangeSpan,
+		e.RequestedStep,
+		minStepLabel,
+	)
+}
+
+// Unwrap allows errors.Is(err, ErrResolutionUnavailable).
+func (e *ResolutionUnavailableError) Unwrap() error {
+	return ErrResolutionUnavailable
+}
 
 // MetricAggregations is the canonical ordered set of aggregation names a metric
 // query may request. A query may request all of them at once, so this is also
@@ -112,6 +158,16 @@ type MetricQuery struct {
 	Where        map[string]string `json:"where,omitempty"`
 	GroupBy      []string          `json:"group_by,omitempty"`
 	Top          int               `json:"top,omitempty"`
+	// RawOnly forces raw daily partition routing (10s/1m) regardless of coarse
+	// tier configuration or window length. Set internally by the alert
+	// evaluator so long alert windows (for example, a 48h absence rule) never
+	// evaluate exclusively against sealed coarse rollups and miss live unsealed
+	// samples.
+	RawOnly bool `json:"-"`
+	// ImplicitStep marks a non-zero Step that was defaulted or pre-promoted on
+	// behalf of a caller that omitted step (for example, batch metric execution)
+	// so tier routing retains omitted-step semantics.
+	ImplicitStep bool `json:"-"`
 }
 
 // MetricPoint is a single time bucket in a metric query response.
@@ -133,11 +189,14 @@ type MetricSeriesResult struct {
 
 // MetricQueryResult is the response envelope for metric queries.
 type MetricQueryResult struct {
-	Name   string               `json:"name"`
-	From   time.Time            `json:"from"`
-	To     time.Time            `json:"to"`
-	Step   time.Duration        `json:"step"`
-	Series []MetricSeriesResult `json:"series"`
+	Name        string               `json:"name"`
+	From        time.Time            `json:"from"`
+	To          time.Time            `json:"to"`
+	Step        time.Duration        `json:"step"`
+	Resolution  time.Duration        `json:"resolution" doc:"Stored metric bucket width in nanoseconds that served the request, distinct from step."`
+	CoveredFrom time.Time            `json:"covered_from,omitzero" doc:"Earliest covered timestamp retained by the serving resolution when later than the requested from."`
+	Partial     bool                 `json:"partial,omitempty" doc:"True when one or more coarse rollup periods within the covered range are missing on disk."`
+	Series      []MetricSeriesResult `json:"series"`
 }
 
 // LogRecord is a single decoded Sentry structured log record.
