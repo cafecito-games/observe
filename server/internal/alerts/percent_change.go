@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -27,18 +28,26 @@ func isZeroBaseline(baseline float64) bool {
 }
 
 // computeRelativePercentChange computes ((current - baseline) / |baseline|) * 100
-// while multiplying before dividing when safe from overflow so exact integer
-// percentage changes (such as 107 vs 100 = 7%) do not incur IEEE 754 drift.
+// using exact rational arithmetic before a single IEEE 754 float64 rounding so
+// intermediate floating-point rounding cannot push exact percentage boundaries
+// (such as 107 vs 100 at 7%, 819 vs 750 at 9.2%, or 2.07 vs 2.76 at 25%) past
+// the configured threshold.
 func computeRelativePercentChange(current, baseline float64) (float64, bool) {
-	absBase := math.Abs(baseline)
-	diff := current - baseline
-	scaled := diff * 100
-	var pct float64
-	if !math.IsInf(scaled, 0) {
-		pct = scaled / absBase
-	} else {
-		pct = (diff / absBase) * 100
+	if math.IsNaN(current) || math.IsInf(current, 0) ||
+		math.IsNaN(baseline) || math.IsInf(baseline, 0) ||
+		baseline == 0 {
+		return 0, false
 	}
+	rCur := new(big.Rat).SetFloat64(current)
+	rBase := new(big.Rat).SetFloat64(baseline)
+	if rCur == nil || rBase == nil {
+		return 0, false
+	}
+	rDiff := new(big.Rat).Sub(rCur, rBase)
+	rScaled := new(big.Rat).Mul(rDiff, big.NewRat(100, 1))
+	rAbsBase := new(big.Rat).Abs(rBase)
+	rPct := new(big.Rat).Quo(rScaled, rAbsBase)
+	pct, _ := rPct.Float64()
 	if math.IsNaN(pct) || math.IsInf(pct, 0) {
 		return 0, false
 	}

@@ -242,6 +242,22 @@ func TestComputeSeasonalBaselineDecision(t *testing.T) {
 			wantUsable:    3,
 		},
 		{
+			name:    "band_percent exact -25% binary64 boundary (2.07 vs 2.76) does not falsely breach",
+			current: metricWindowSample{value: 2.07, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 2.76, hasValue: true, samples: 20},
+				{value: 2.76, hasValue: true, samples: 20},
+				{value: 2.76, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(3, 3, alertrule.BaselineAggMedian, seasonalBandPercent, 25, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: false,
+			wantHasDev:    true,
+			wantDeviation: -25,
+			wantBaseline:  2.76,
+			wantUsable:    3,
+		},
+		{
 			name:    "band_percent exact +14% boundary (114 vs 100) does not falsely breach",
 			current: metricWindowSample{value: 114, hasValue: true, samples: 20},
 			history: []metricWindowSample{
