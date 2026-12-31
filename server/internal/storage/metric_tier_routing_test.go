@@ -992,3 +992,102 @@ func TestExplicit24hStepPrefersFinestCovering1hTierAndPreservesNoonBoundary(t *t
 	assert.InDelta(t, 9.0, res.Series[0].Summary["sum"], 1e-9)
 	assert.InDelta(t, 1.0, res.Series[0].Summary["count"], 1e-9)
 }
+
+func TestUnrelatedHistoricalRollupDoesNotDisplaceRecentRawData(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 1, 16, 0, 30, 0, 0, time.UTC)
+	decSample := time.Date(2025, 12, 10, 12, 0, 0, 0, time.UTC)
+	jan16Sample := time.Date(2026, 1, 16, 0, 10, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	// Ingest a Dec 2025 sample, seal & prune it so Dec 2025 coarse rollups exist
+	// (2025-12.db and 2025.db) while no Jan 2026 coarse files exist.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    decSample,
+		Metrics: []model.MetricSample{
+			{Timestamp: decSample, ProjectID: "1", Name: "midnight.metric", Type: model.MetricTypeGauge, Value: 1},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	// Ingest a live Jan 16 sample so 2026-01-16.db is the only daily partition.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    jan16Sample,
+		Metrics: []model.MetricSample{
+			{Timestamp: jan16Sample, ProjectID: "1", Name: "midnight.metric", Type: model.MetricTypeGauge, Value: 42},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	from := time.Date(2026, 1, 15, 23, 30, 0, 0, time.UTC)
+	to := time.Date(2026, 1, 16, 0, 30, 0, 0, time.UTC)
+
+	// Both omitted step and explicit step=1m must stay on raw and serve the Jan 16 sample.
+	for _, step := range []time.Duration{0, time.Minute} {
+		res, err := store.QueryMetrics(ctx, model.MetricQuery{
+			Project:      "1",
+			Name:         "midnight.metric",
+			From:         from,
+			To:           to,
+			Step:         step,
+			Aggregations: []string{"avg", "count"},
+		})
+		require.NoError(t, err, "step=%s", step)
+		assert.Equal(t, time.Minute, res.Resolution, "step=%s", step)
+		require.Len(t, res.Series, 1, "step=%s", step)
+		require.Len(t, res.Series[0].Points, 1, "step=%s", step)
+		assert.InDelta(t, 42.0, res.Series[0].Points[0].Values["avg"], 1e-9, "step=%s", step)
+	}
+}
+
+func TestClippedBranchCSelectsRetainedHourlyOverEmptyDailyTier(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2025, 12, 31, 12, 0, 0, 0, time.UTC)
+	dec10 := time.Date(2025, 12, 10, 8, 0, 0, 0, time.UTC)
+
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+	})
+	store.nowFunc = func() time.Time { return now }
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    dec10,
+		Metrics: []model.MetricSample{
+			{Timestamp: dec10, ProjectID: "1", Name: "hourly.only.ondisk", Type: model.MetricTypeGauge, Value: 88},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	// Remove 1d/2025.db so only 1h/2025-12.db exists on disk while both tiers are configured.
+	require.NoError(t, store.pruneRollupPeriod("1d", "2025"))
+
+	fromNov := time.Date(2025, 11, 20, 0, 0, 0, 0, time.UTC)
+	res, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "hourly.only.ondisk",
+		From:         fromNov,
+		To:           now,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Hour, res.Resolution)
+	assert.Equal(t, time.Hour, res.Step)
+	assert.Equal(t, time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC), res.CoveredFrom)
+	assert.False(t, res.Partial)
+	require.Len(t, res.Series, 1)
+	require.Len(t, res.Series[0].Points, 1)
+	assert.InDelta(t, 88.0, res.Series[0].Points[0].Values["avg"], 1e-9)
+}

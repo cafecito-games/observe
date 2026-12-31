@@ -164,6 +164,10 @@ type MetricQuery struct {
 	// evaluate exclusively against sealed coarse rollups and miss live unsealed
 	// samples.
 	RawOnly bool `json:"-"`
+	// ImplicitStep marks a non-zero Step that was defaulted or pre-promoted on
+	// behalf of a caller that omitted step (for example, batch metric execution)
+	// so tier routing retains omitted-step semantics.
+	ImplicitStep bool `json:"-"`
 }
 
 // MetricPoint is a single time bucket in a metric query response.

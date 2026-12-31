@@ -92,9 +92,10 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 	}
 
 	// When the caller omitted step and the batch reads metrics, resolve any
-	// required tier promotion across both the current window and any previous
-	// comparison window BEFORE enforcing point budgets or fetching leaves so
-	// every operand and the response Step agree on one promoted step.
+	// required tier promotion across the current window and any previous
+	// comparison window that actually references metric leaves BEFORE enforcing
+	// point budgets or fetching leaves so every operand and the response Step
+	// agree on one promoted step.
 	if !plan.stepExplicit && plan.needsMetrics {
 		if promoter, ok := s.metrics.(MetricStepPromoter); ok {
 			promoted, err := promoter.ResolveMetricQueryStep(ctx, currentWindow.from, currentWindow.to, currentWindow.exclusiveTo, plan.step, false)
@@ -102,7 +103,7 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 				return nil, err
 			}
 			effectiveStep := max(plan.step, promoted)
-			if plan.hasComparePrevious {
+			if plan.hasComparePreviousMetrics {
 				prevPromoted, err := promoter.ResolveMetricQueryStep(ctx, prevWindow.from, prevWindow.to, prevWindow.exclusiveTo, effectiveStep, false)
 				if err != nil {
 					return nil, err
@@ -131,7 +132,7 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 		emittedLeaves := make(map[*fetchedLeaf]struct{}, len(plan.queries))
 		for index := range plan.queries {
 			query := &plan.queries[index]
-			leaf, err := s.fetchLeaf(ctx, query, currentWindow, plan.step, query.effectiveAgg, budget, cache)
+			leaf, err := s.fetchLeaf(ctx, query, currentWindow, plan.step, !plan.stepExplicit, query.effectiveAgg, budget, cache)
 			if err != nil {
 				return nil, err
 			}
@@ -161,7 +162,7 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 					continue
 				}
 				query := plan.queryByName[leafName]
-				leaf, err := s.fetchLeaf(ctx, query, currentWindow, plan.step, query.effectiveAgg, budget, cache)
+				leaf, err := s.fetchLeaf(ctx, query, currentWindow, plan.step, !plan.stepExplicit, query.effectiveAgg, budget, cache)
 				if err != nil {
 					return nil, err
 				}
@@ -231,7 +232,7 @@ func (s *Service) executePlan(ctx context.Context, plan *batchPlan) (*model.Batc
 					continue
 				}
 				query := plan.queryByName[leafName]
-				leaf, err := s.fetchLeaf(ctx, query, prevWindow, plan.step, query.effectiveAgg, budget, cache)
+				leaf, err := s.fetchLeaf(ctx, query, prevWindow, plan.step, !plan.stepExplicit, query.effectiveAgg, budget, cache)
 				if err != nil {
 					return nil, err
 				}
@@ -382,6 +383,7 @@ func (s *Service) fetchLeaf(
 	query *plannedQuery,
 	window windowSpec,
 	step time.Duration,
+	implicitStep bool,
 	requiredAgg string,
 	budget *model.QueryBudget,
 	cache map[leafFetchKey]*fetchedLeaf,
@@ -428,6 +430,7 @@ func (s *Service) fetchLeaf(
 			From:         window.from,
 			To:           window.to,
 			Step:         step,
+			ImplicitStep: implicitStep,
 			Aggregations: []string{cacheAgg},
 			Where:        maps.Clone(query.where),
 			GroupBy:      slices.Clone(query.sortedGroupBy),
@@ -626,7 +629,7 @@ func (s *Service) evaluateScalarFormula(
 
 		for _, leafName := range item.leafRefs {
 			query := plan.queryByName[leafName]
-			leaf, err := s.fetchLeaf(ctx, query, window, plan.step, item.agg, budget, cache)
+			leaf, err := s.fetchLeaf(ctx, query, window, plan.step, !plan.stepExplicit, item.agg, budget, cache)
 			if err != nil {
 				return nil, err
 			}

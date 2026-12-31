@@ -53,26 +53,27 @@ type plannedFormula struct {
 }
 
 type batchPlan struct {
-	from               time.Time
-	to                 time.Time
-	step               time.Duration
-	stepExplicit       bool
-	windowSeconds      float64
-	includeQueries     bool
-	hasComparePrevious bool
-	prevFrom           time.Time
-	prevTo             time.Time
-	queries            []plannedQuery
-	queryByName        map[string]*plannedQuery
-	formulas           []plannedFormula
-	formulaByName      map[string]*plannedFormula
-	program            *formula.Program
-	seriesProgram      *formula.Program
-	prevSeriesProgram  *formula.Program
-	needsCurrentSeries bool
-	needsPrevSeries    bool
-	needsMetrics       bool
-	needsLogs          bool
+	from                      time.Time
+	to                        time.Time
+	step                      time.Duration
+	stepExplicit              bool
+	windowSeconds             float64
+	includeQueries            bool
+	hasComparePrevious        bool
+	hasComparePreviousMetrics bool
+	prevFrom                  time.Time
+	prevTo                    time.Time
+	queries                   []plannedQuery
+	queryByName               map[string]*plannedQuery
+	formulas                  []plannedFormula
+	formulaByName             map[string]*plannedFormula
+	program                   *formula.Program
+	seriesProgram             *formula.Program
+	prevSeriesProgram         *formula.Program
+	needsCurrentSeries        bool
+	needsPrevSeries           bool
+	needsMetrics              bool
+	needsLogs                 bool
 }
 
 func planBatch(req model.BatchMetricsRequest) (*batchPlan, error) {
@@ -231,6 +232,15 @@ func planBatch(req model.BatchMetricsRequest) (*batchPlan, error) {
 				return nil, translateCompileError(err)
 			}
 			item.subProgram = subProgram
+
+			if item.compare == dashboard.ComparePreviousWindow {
+				for _, leafName := range item.leafRefs {
+					if plan.queryByName[leafName].source != dashboard.QuerySourceLogs {
+						plan.hasComparePreviousMetrics = true
+						break
+					}
+				}
+			}
 
 			usesSeriesEval := item.output == model.BatchMetricOutputSeries ||
 				(item.output == model.BatchMetricOutputScalar && item.aggOrder == dashboard.AggOrderAfter)

@@ -107,23 +107,29 @@ func selectMetricResolution(
 
 	todayStart := nowUTC.Truncate(oneDayDuration)
 	rawFloor := todayStart.AddDate(0, 0, -retentionDays)
+	earliestDaily, _, hasDaily := earliestValidDailyStart(coverage.dailyDays)
 
 	// Pre-evaluate on-disk coarse inventory so both raw-fallback detection
 	// (early disk-pressure daily pruning) and coarse selection use the exact
-	// same authoritative on-disk facts.
+	// same authoritative on-disk facts. Only a coarse period actually
+	// overlapping the pre-daily slice [from, earliestDaily) may displace
+	// configured raw retention; unrelated older rollups must not displace
+	// recent raw data.
 	anyCoarseTierHasOnDisk := false
-	anyCoarseCoversFromOnDisk := false
+	anyCoarseOverlapsPreDaily := false
 	for _, tier := range tiers {
-		earliest := earliestValidPeriodStart(tier.Resolution.PartitionPeriod, coverage.coarsePeriods[tier.Resolution.Name])
+		onDisk := coverage.coarsePeriods[tier.Resolution.Name]
+		earliest := earliestValidPeriodStart(tier.Resolution.PartitionPeriod, onDisk)
 		if !earliest.IsZero() {
 			anyCoarseTierHasOnDisk = true
-			if !fromUTC.Before(earliest) {
-				anyCoarseCoversFromOnDisk = true
+			if hasDaily && fromUTC.Before(earliestDaily) &&
+				coarseHasOnDiskPeriodOverlapping(tier.Resolution.PartitionPeriod, onDisk, fromUTC, earliestDaily) {
+				anyCoarseOverlapsPreDaily = true
 			}
 		}
 	}
 
-	if rawCoversRange(fromUTC, rawFloor, coverage.dailyDays, anyCoarseCoversFromOnDisk) {
+	if rawCoversRange(fromUTC, rawFloor, earliestDaily, hasDaily, anyCoarseOverlapsPreDaily) {
 		return selectEnabledRawResolution(raw10s, raw1m, nowUTC, fromUTC, toUTC, step, explicitStep)
 	}
 
@@ -222,9 +228,18 @@ func selectMetricResolution(
 	}
 
 	// Branch C: from starts before every retained tier's coverage horizon.
-	// Serve the covered sub-range from the coarsest configured tier (or the
-	// coarsest tier with on-disk files if any exist) and disclose covered_from.
+	// Serve the covered sub-range from the coarsest tier that actually has
+	// on-disk files (falling back to the coarsest configured tier only when
+	// all coarse inventories are empty) and disclose covered_from.
 	coarsestIdx := len(evals) - 1
+	if anyCoarseTierHasOnDisk {
+		for i := len(evals) - 1; i >= 0; i-- {
+			if evals[i].hasAnyOnDisk {
+				coarsestIdx = i
+				break
+			}
+		}
+	}
 	coarsest := evals[coarsestIdx]
 	minStep := coarsest.tier.Resolution.Duration()
 	if coarsest.tiles {
@@ -379,20 +394,20 @@ func earliestValidDailyStart(dailyDays []string) (time.Time, string, bool) {
 	return earliestStart, earliestDay, true
 }
 
-func rawCoversRange(fromUTC, rawFloor time.Time, dailyDays []string, anyCoarseCoversFromOnDisk bool) bool {
-	earliestStart, _, hasDaily := earliestValidDailyStart(dailyDays)
-
+func rawCoversRange(fromUTC, rawFloor, earliestDaily time.Time, hasDaily, anyCoarseOverlapsPreDaily bool) bool {
 	if hasDaily {
 		// Daily partitions exist on disk. If from is at or after the earliest
 		// retained daily partition, raw daily storage has not been pruned past
 		// from (idle days with zero telemetry have no .db file due to lazy creation).
-		if !fromUTC.Before(earliestStart) {
+		if !fromUTC.Before(earliestDaily) {
 			return true
 		}
-		// from predates the earliest retained daily partition on disk. If coarse
-		// rollups exist covering from (for example, daily partitions were pruned
-		// early under disk pressure inside retention_days), route to coarse.
-		if anyCoarseCoversFromOnDisk {
+		// from predates the earliest retained daily partition on disk. If a
+		// coarse rollup period actually overlaps [from, earliestDaily) (for
+		// example, daily partitions were pruned early under disk pressure
+		// inside retention_days), route to coarse. Unrelated older coarse
+		// periods must not displace recent raw data.
+		if anyCoarseOverlapsPreDaily {
 			return false
 		}
 		return !fromUTC.Before(rawFloor)
@@ -402,6 +417,23 @@ func rawCoversRange(fromUTC, rawFloor time.Time, dailyDays []string, anyCoarseCo
 	// the configured raw retention floor so recent queries still route to raw
 	// while older queries route to coarse tiers.
 	return !fromUTC.Before(rawFloor)
+}
+
+func coarseHasOnDiskPeriodOverlapping(
+	period config.PartitionPeriod,
+	onDiskPeriods []string,
+	rangeStart, rangeEnd time.Time,
+) bool {
+	for _, pk := range onDiskPeriods {
+		start, end, ok := parseRollupPeriodBounds(period, pk)
+		if !ok {
+			continue
+		}
+		if start.Before(rangeEnd) && end.After(rangeStart) {
+			return true
+		}
+	}
+	return false
 }
 
 func truncateToPeriodBoundary(period config.PartitionPeriod, ts time.Time) time.Time {

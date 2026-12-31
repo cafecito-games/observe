@@ -199,3 +199,102 @@ func TestBatchMetricsOmittedStepPromotesTo1dWhenHourlyDisabled(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrResolutionUnavailable)
 	assert.Contains(t, err.Error(), "24h")
 }
+
+func TestBatchMetrics13MonthOmittedStepSelects1dResolution(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(24 * time.Hour)
+	from13m := now.AddDate(0, -13, 0)
+
+	store, err := storage.Open(config.StorageConfig{
+		DataDir:             t.TempDir(),
+		RetentionDays:       14,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       50 * time.Millisecond,
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server"}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	// Seed one sample per month across the full 13-month span so both 1h and 1d
+	// have complete on-disk coverage over [from13m, now].
+	for cursor := from13m.Add(12 * time.Hour); cursor.Before(now.AddDate(0, 0, -1)); cursor = cursor.AddDate(0, 1, 0) {
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    cursor,
+			Metrics: []model.MetricSample{
+				{Timestamp: cursor, ProjectID: "1", Name: "yearly.batch.metric", Type: model.MetricTypeCounter, Value: 5},
+			},
+		}))
+	}
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+
+	svc := NewServiceFromStore(store)
+	res, err := svc.Execute(ctx, model.BatchMetricsRequest{
+		From:     from13m,
+		To:       now,
+		Queries:  []model.BatchMetricQuery{{Name: "a", Project: "1", Metric: "yearly.batch.metric", Agg: "sum"}},
+		Formulas: []model.BatchMetricFormula{{Name: "f", Expression: "a"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, res.Step)
+	assert.Equal(t, 24*time.Hour, res.Resolution, "omitted-step 13m batch must retain implicit-step 1d resolution matching /v1/metrics/query")
+	require.Len(t, res.Formulas, 1)
+	require.Len(t, res.Formulas[0].Series, 1)
+}
+
+func TestBatchMetricsLogsOnlyPreviousWindowDoesNotCoarsenCurrentMetric(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(24 * time.Hour)
+	day5Ago := now.AddDate(0, 0, -5).Add(10 * time.Hour)
+
+	store, err := storage.Open(config.StorageConfig{
+		DataDir:             t.TempDir(),
+		RetentionDays:       14,
+		MaxSeriesPerProject: 1000,
+		FlushInterval:       50 * time.Millisecond,
+		MetricRollups: config.MetricRollupsConfig{
+			Enabled: new(true),
+			Tiers: []config.MetricRollupTier{
+				{Resolution: 24 * time.Hour, RetentionDays: 365},
+			},
+		},
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server"}})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    day5Ago,
+		Metrics: []model.MetricSample{
+			{Timestamp: day5Ago, ProjectID: "1", Name: "current.only.metric", Type: model.MetricTypeCounter, Value: 3},
+		},
+		Logs: []model.LogRecord{
+			{Timestamp: day5Ago, ProjectID: "1", Level: "error", Body: "boom"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	svc := NewServiceFromStore(store)
+	// 10-day window (inside 14d raw retention): current metric series defaults
+	// to 1h step; separate logs-only compare=previous_window reaches 20d ago
+	// (only 1d coarse metric tier), which must NOT coarsen the metric to 24h!
+	res, err := svc.Execute(ctx, model.BatchMetricsRequest{
+		From: now.AddDate(0, 0, -10),
+		To:   now,
+		Queries: []model.BatchMetricQuery{
+			{Name: "m", Project: "1", Metric: "current.only.metric", Agg: "sum"},
+			{Name: "errs", Source: dashboard.QuerySourceLogs, Project: "1", Levels: []string{"error"}},
+		},
+		Formulas: []model.BatchMetricFormula{
+			{Name: "metric_series", Expression: "m", Output: model.BatchMetricOutputSeries},
+			{Name: "log_total", Expression: "errs", Output: model.BatchMetricOutputScalar, Agg: "sum", Compare: dashboard.ComparePreviousWindow},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, time.Hour, res.Step, "logs-only compare=previous_window must not coarsen current metric step to 24h")
+	assert.Equal(t, time.Minute, res.Resolution)
+}

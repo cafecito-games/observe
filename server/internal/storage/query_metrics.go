@@ -169,9 +169,9 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 		}
 	}
 
-	explicitStep := query.Step > 0
+	explicitStep := query.Step > 0 && !query.ImplicitStep
 	requestedStep := query.Step
-	if !explicitStep {
+	if requestedStep <= 0 {
 		requestedStep = defaultStepForRange(to.Sub(from))
 	}
 
