@@ -469,6 +469,66 @@ projects:
 `,
 			wantError: "not found in type config.MetricContractConfig",
 		},
+		{
+			name: "reserved span.foo metric name",
+			yaml: `
+server:
+  query_auth: none
+projects:
+  - id: "game-server-1"
+    public_keys: ["k"]
+    metric_contract:
+      metrics:
+        - name: "span.foo"
+          kind: "counter"
+`,
+			wantError: `projects[0] (game-server-1).metric_contract.metrics[span.foo].name "span.foo" uses reserved server-derived metric prefix "span."`,
+		},
+		{
+			name: "reserved span.calls metric name",
+			yaml: `
+server:
+  query_auth: none
+projects:
+  - id: "1"
+    public_keys: ["k"]
+    metric_contract:
+      metrics:
+        - name: "span.calls"
+          kind: "counter"
+`,
+			wantError: `projects[0] (1).metric_contract.metrics[span.calls].name "span.calls" uses reserved server-derived metric prefix "span."`,
+		},
+		{
+			name: "reserved bare prefix span.",
+			yaml: `
+server:
+  query_auth: none
+projects:
+  - id: "1"
+    public_keys: ["k"]
+    metric_contract:
+      metrics:
+        - name: "span."
+          kind: "gauge"
+`,
+			wantError: `uses reserved server-derived metric prefix "span."`,
+		},
+		{
+			name: "whitespace-padded reserved metric name",
+			yaml: `
+server:
+  query_auth: none
+projects:
+  - id: "1"
+    public_keys: ["k"]
+    metric_contract:
+      metrics:
+        - name: " span.duration "
+          kind: "distribution"
+`,
+			wantError: `uses reserved server-derived metric prefix "span."`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -480,6 +540,31 @@ projects:
 			assert.Contains(t, err.Error(), tc.wantError)
 		})
 	}
+}
+
+func TestParse_MetricContractAllowsNonReservedSpanLikeNames(t *testing.T) {
+	t.Parallel()
+
+	yamlInput := `
+server:
+  query_auth: none
+projects:
+  - id: "1"
+    public_keys: ["key-1"]
+    metric_contract:
+      metrics:
+        - name: "spans.calls"
+          kind: "counter"
+        - name: "span_calls"
+          kind: "counter"
+`
+
+	cfg, err := Parse([]byte(yamlInput), func(string) string { return "" })
+	require.NoError(t, err)
+	project, ok := cfg.FindProject("1")
+	require.True(t, ok)
+	require.NotNil(t, project.MetricContract)
+	require.Len(t, project.MetricContract.Metrics, 2)
 }
 
 func TestValidateMetricContract_ProgrammaticNonFiniteBounds(t *testing.T) {

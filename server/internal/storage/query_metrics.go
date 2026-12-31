@@ -81,6 +81,7 @@ func (s *Store) ListMetricNames(ctx context.Context, project string) ([]model.Me
 					Name:      meta.name,
 					Type:      meta.metricType,
 					Unit:      meta.unit,
+					Origin:    config.MetricOriginForName(meta.name),
 				},
 				attrSet: make(map[string]map[string]struct{}),
 			}

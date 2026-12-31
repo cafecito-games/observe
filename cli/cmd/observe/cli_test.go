@@ -170,12 +170,13 @@ func TestLiveQueryAPICommands(t *testing.T) {
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/metrics/names":
 			writeJSONResp(w, map[string]any{
-				"metrics": []client.MetricNameInfo{
+				"metrics": []cliMetricNameInfo{
 					{
 						ProjectID: "1",
 						Name:      "game.tick.duration_ms",
 						Type:      client.MetricTypeDistribution,
 						Unit:      "ms",
+						Origin:    "ingested",
 						Series:    2,
 						Attributes: map[string][]string{
 							"server_id": {"node-1", "node-2"},
@@ -535,10 +536,11 @@ func TestLiveQueryAPICommands(t *testing.T) {
 		code, stdout, stderr := execCLI(t, append(baseArgs, "metrics", "names", "--project", "game-server", "--json")...)
 		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
 		assert.Empty(t, stderr)
-		var names []client.MetricNameInfo
+		var names []cliMetricNameInfo
 		require.NoError(t, json.Unmarshal([]byte(stdout), &names))
 		require.Len(t, names, 1)
 		assert.Equal(t, "game.tick.duration_ms", names[0].Name)
+		assert.Equal(t, "ingested", names[0].Origin)
 
 		code, stdout, stderr = execCLI(t, append(baseArgs,
 			"metrics", "query", "game.tick.duration_ms",
@@ -1375,4 +1377,72 @@ func containsBraille(s string) bool {
 		}
 	}
 	return false
+}
+
+func TestMetricsNamesCommand_OriginPassThrough(t *testing.T) {
+	t.Run("wrapped response exposes server origin in json and table", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/v1/metrics/names", r.URL.Path)
+			assert.Equal(t, "game-server", r.URL.Query().Get("project"))
+			assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"metrics":[` +
+				`{"project_id":"1","name":"game.tick.duration_ms","type":"distribution","unit":"millisecond","origin":"ingested","series":2,"attributes":{"server_id":["node-1"]}},` +
+				`{"project_id":"1","name":"span.duration","type":"distribution","unit":"millisecond","origin":"derived","series":3,"attributes":{"span.op":["http.server"]}}` +
+				`]}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		code, stdout, stderr := execCLI(t, "metrics", "names", "--project", "game-server", "--url", srv.URL, "--token", "test-token", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+
+		var rawEntries []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(stdout), &rawEntries))
+		require.Len(t, rawEntries, 2)
+		assert.Equal(t, "game.tick.duration_ms", rawEntries[0]["name"])
+		assert.Equal(t, "ingested", rawEntries[0]["origin"])
+		assert.Equal(t, "span.duration", rawEntries[1]["name"])
+		assert.Equal(t, "derived", rawEntries[1]["origin"])
+
+		code, stdout, stderr = execCLI(t, "metrics", "names", "--project", "game-server", "--url", srv.URL, "--token", "test-token")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "ORIGIN")
+		assert.Contains(t, stdout, "game.tick.duration_ms")
+		assert.Contains(t, stdout, "ingested")
+		assert.Contains(t, stdout, "span.duration")
+		assert.Contains(t, stdout, "derived")
+	})
+
+	t.Run("does not recompute origin locally from span prefix", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/v1/metrics/names", r.URL.Path)
+			w.Header().Set("Content-Type", "application/json")
+			// Raw JSON array shape with an omitted origin on a span.* name and
+			// an explicit server-provided origin on another entry.
+			_, _ = w.Write([]byte(`[` +
+				`{"project_id":"1","name":"span.legacy","type":"counter","series":1},` +
+				`{"project_id":"1","name":"custom.derived","type":"gauge","origin":"derived","series":1}` +
+				`]`))
+		}))
+		t.Cleanup(srv.Close)
+
+		code, stdout, stderr := execCLI(t, "metrics", "names", "--url", srv.URL, "--token", "test-token", "--json")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+
+		var rawEntries []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(stdout), &rawEntries))
+		require.Len(t, rawEntries, 2)
+		_, hasOrigin := rawEntries[0]["origin"]
+		assert.False(t, hasOrigin, "CLI must not synthesize origin locally when server omits it")
+		assert.Equal(t, "derived", rawEntries[1]["origin"])
+
+		code, stdout, stderr = execCLI(t, "metrics", "names", "--url", srv.URL, "--token", "test-token")
+		require.Equal(t, exitCodeOK, code, "stderr=%s", stderr)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "span.legacy")
+		assert.Contains(t, stdout, "custom.derived")
+	})
 }

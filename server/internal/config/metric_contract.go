@@ -175,12 +175,24 @@ func (c *MetricContractConfig) validate(projectLabel string, storageMaxSeriesPer
 			errs = append(errs, fmt.Errorf("%s.name is required", rulePrefix))
 		case trimmedName != rule.Name:
 			errs = append(errs, fmt.Errorf("%s.name %q must not have leading or trailing whitespace", rulePrefix, rule.Name))
+			if IsReservedSpanMetricName(trimmedName) {
+				errs = append(errs, fmt.Errorf(
+					"%s.name %q uses reserved server-derived metric prefix %q",
+					rulePrefix, trimmedName, SpanMetricReservedPrefix,
+				))
+			}
 		default:
 			if _, duplicate := seenNames[rule.Name]; duplicate {
 				errs = append(errs, fmt.Errorf("%s: duplicate metric name %q", rulePrefix, rule.Name))
 			}
 			seenNames[rule.Name] = struct{}{}
 			rulePrefix = fmt.Sprintf("%s.metrics[%s]", prefix, rule.Name)
+			if IsReservedSpanMetricName(rule.Name) {
+				errs = append(errs, fmt.Errorf(
+					"%s.name %q uses reserved server-derived metric prefix %q",
+					rulePrefix, rule.Name, SpanMetricReservedPrefix,
+				))
+			}
 		}
 
 		if !IsValidMetricKind(rule.Kind) {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -945,4 +946,383 @@ func TestMetricContract_ServerNewFailsClosedOnInvalidProgrammaticContract(t *tes
 	require.Error(t, err)
 	assert.Nil(t, srv)
 	assert.Contains(t, err.Error(), "cannot exceed max")
+}
+
+func TestMetricContract_ServerNewFailsClosedOnReservedSpanMetricInContract(t *testing.T) {
+	t.Parallel()
+
+	cfg := newTestConfig(t)
+	cfg.Projects[0].MetricContract = &config.MetricContractConfig{
+		Metrics: []config.MetricRuleConfig{
+			{
+				Name: "span.foo",
+				Kind: config.MetricKindCounter,
+			},
+		},
+	}
+
+	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := New(cfg, store)
+	require.Error(t, err)
+	assert.Nil(t, srv)
+	assert.Contains(t, err.Error(), "projects[0] (1)")
+	assert.Contains(t, err.Error(), config.SpanMetricReservedPrefix)
+}
+
+func buildMixedTransactionLogAndMetricEnvelope(t *testing.T, sentAt, traceID, eventID, logBody, itemsJSON string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	header, err := json.Marshal(map[string]any{"sent_at": sentAt, "event_id": eventID})
+	require.NoError(t, err)
+	buf.Write(header)
+	buf.WriteByte('\n')
+
+	txPayload, err := json.Marshal(map[string]any{
+		"event_id":        eventID,
+		"type":            "transaction",
+		"transaction":     "GET /v1/items",
+		"start_timestamp": sentAt,
+		"timestamp":       sentAt,
+		"contexts": map[string]any{
+			"trace": map[string]any{
+				"trace_id": traceID,
+				"span_id":  "1111111111111111",
+				"op":       "http.server",
+				"status":   "ok",
+			},
+		},
+	})
+	require.NoError(t, err)
+	txHeader, err := json.Marshal(map[string]any{"type": "transaction", "length": len(txPayload)})
+	require.NoError(t, err)
+	buf.Write(txHeader)
+	buf.WriteByte('\n')
+	buf.Write(txPayload)
+	buf.WriteByte('\n')
+
+	logPayload, err := json.Marshal(map[string]any{
+		"items": []map[string]any{
+			{
+				"timestamp": sentAt,
+				"level":     "info",
+				"body":      logBody,
+			},
+		},
+	})
+	require.NoError(t, err)
+	logHeader, err := json.Marshal(map[string]any{"type": "log", "length": len(logPayload)})
+	require.NoError(t, err)
+	buf.Write(logHeader)
+	buf.WriteByte('\n')
+	buf.Write(logPayload)
+	buf.WriteByte('\n')
+
+	metricHeader, err := json.Marshal(map[string]any{"type": "trace_metric", "length": len(itemsJSON)})
+	require.NoError(t, err)
+	buf.Write(metricHeader)
+	buf.WriteByte('\n')
+	buf.WriteString(itemsJSON)
+	buf.WriteByte('\n')
+	return buf.Bytes()
+}
+
+func buildRootTransactionEnvelope(t *testing.T, startAt, endAt, eventID, traceID, op, txName string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	header, err := json.Marshal(map[string]any{"sent_at": endAt, "event_id": eventID})
+	require.NoError(t, err)
+	buf.Write(header)
+	buf.WriteByte('\n')
+
+	txPayload, err := json.Marshal(map[string]any{
+		"event_id":        eventID,
+		"type":            "transaction",
+		"transaction":     txName,
+		"start_timestamp": startAt,
+		"timestamp":       endAt,
+		"tags":            map[string]string{"service": "api"},
+		"contexts": map[string]any{
+			"trace": map[string]any{
+				"trace_id": traceID,
+				"span_id":  "2222222222222222",
+				"op":       op,
+				"status":   "ok",
+			},
+		},
+	})
+	require.NoError(t, err)
+	txHeader, err := json.Marshal(map[string]any{"type": "transaction", "length": len(txPayload)})
+	require.NoError(t, err)
+	buf.Write(txHeader)
+	buf.WriteByte('\n')
+	buf.Write(txPayload)
+	buf.WriteByte('\n')
+	return buf.Bytes()
+}
+
+func TestReservedSpanMetricNamespace_IngestRejectionAndAcceptance(t *testing.T) {
+	t.Parallel()
+
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowStr := fixedNow.Format(time.RFC3339Nano)
+
+	modes := []struct {
+		name     string
+		contract *config.MetricContractConfig
+	}{
+		{
+			name:     "no_metric_contract",
+			contract: nil,
+		},
+		{
+			name: "non_strict_metric_contract",
+			contract: &config.MetricContractConfig{
+				Strict: new(false),
+				Metrics: []config.MetricRuleConfig{
+					{Name: "game.tick.duration_ms", Kind: config.MetricKindDistribution},
+				},
+			},
+		},
+		{
+			name: "strict_metric_contract",
+			contract: &config.MetricContractConfig{
+				Strict: new(true),
+				Metrics: []config.MetricRuleConfig{
+					{Name: "spans.calls", Kind: config.MetricKindCounter},
+					{Name: "span_calls", Kind: config.MetricKindCounter},
+				},
+			},
+		},
+	}
+
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, store := startMetricContractTestServer(t, mode.contract, func() time.Time { return fixedNow })
+			handler := srv.ingestHandler()
+
+			// Reserved names must be rejected with 400 JSON error naming both the
+			// offending metric and the reserved "span." prefix.
+			reservedCases := []struct {
+				name       string
+				metricName string
+				wantName   string
+			}{
+				{name: "span.calls", metricName: config.SpanCallsMetricName, wantName: "span.calls"},
+				{name: "span.duration", metricName: config.SpanDurationMetricName, wantName: "span.duration"},
+				{name: "span.future", metricName: "span.future", wantName: "span.future"},
+				{name: "bare_prefix", metricName: "span.", wantName: "span."},
+				{name: "whitespace_padded", metricName: " span.calls ", wantName: "span.calls"},
+			}
+
+			for _, tc := range reservedCases {
+				payload := fmt.Sprintf(`{"items":[{"name":%q,"type":"counter","value":1}]}`, tc.metricName)
+				rec := postEnvelope(t, handler, buildTraceMetricEnvelopeRaw(t, nowStr, payload))
+				assert.Equal(t, http.StatusBadRequest, rec.Code, "case=%s", tc.name)
+
+				var errResp struct {
+					Error string `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &errResp))
+				assert.Contains(t, errResp.Error, config.SpanMetricReservedPrefix)
+				assert.Contains(t, errResp.Error, tc.wantName)
+				assert.Zero(t, srv.budget.inflightBytes(), "rejected request must release byte reservation")
+			}
+
+			require.NoError(t, srv.Flush(context.Background()))
+			assert.Zero(t, store.SeriesCount(), "rejected span.* envelopes must not create any series")
+			assert.Zero(t, store.IngestItemCounts().Metrics, "rejected span.* envelopes must not ingest any metrics")
+
+			stats := fetchServerStats(t, srv)
+			assert.Equal(t, int64(len(reservedCases)), stats.EnvelopesRejected)
+			assert.Equal(t, int64(len(reservedCases)), stats.IngestRejections[rejectReasonMetricContractViolation])
+			require.Len(t, stats.IngestProjectRejections, 1)
+			assert.Equal(t, "1", stats.IngestProjectRejections[0].ProjectID)
+			assert.Equal(t, rejectReasonMetricContractViolation, stats.IngestProjectRejections[0].Reason)
+			assert.Equal(t, int64(len(reservedCases)), stats.IngestProjectRejections[0].Count)
+			assert.Positive(t, stats.IngestProjectRejections[0].Bytes)
+
+			// Non-reserved span-like names must be accepted.
+			for _, allowedName := range []string{"spans.calls", "span_calls"} {
+				payload := fmt.Sprintf(`{"items":[{"name":%q,"type":"counter","value":1}]}`, allowedName)
+				rec := postEnvelope(t, handler, buildTraceMetricEnvelopeRaw(t, nowStr, payload))
+				assert.Equal(t, http.StatusOK, rec.Code, "allowed metric %q must succeed", allowedName)
+			}
+			require.NoError(t, srv.Flush(context.Background()))
+			assert.Equal(t, int64(2), store.IngestItemCounts().Metrics)
+			assert.Equal(t, 2, store.SeriesCount())
+		})
+	}
+}
+
+func TestReservedSpanMetricNamespace_WholeEnvelopeAtomicAndNoSideEffects(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowStr := fixedNow.Format(time.RFC3339Nano)
+
+	cfg := newTestConfig(t)
+	cfg.Projects[0].RateLimits = config.RateLimitConfig{MetricsPerSec: 1}
+	srv, store := startTestServer(t, cfg, WithMetricContractClock(func() time.Time { return fixedNow }))
+	srv.limiter = newRateLimiter(cfg.Projects, func() time.Time { return fixedNow })
+	handler := srv.ingestHandler()
+
+	// Derive a real span.calls and span.duration series from an HTTP root transaction first.
+	startStr := fixedNow.Format(time.RFC3339Nano)
+	endStr := fixedNow.Add(25 * time.Millisecond).Format(time.RFC3339Nano)
+	txRec := postEnvelope(t, handler, buildRootTransactionEnvelope(
+		t, startStr, endStr, "tx-derived-1", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "http.server", "GET /v1/health",
+	))
+	require.Equal(t, http.StatusOK, txRec.Code)
+	require.NoError(t, srv.Flush(ctx))
+
+	seriesBefore := store.SeriesCount()
+	require.Equal(t, 2, seriesBefore, "root transaction must derive span.calls and span.duration")
+	require.NoError(t, store.WaitForProjectUsageWarmup(ctx))
+	usageBefore, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	countsBefore := store.IngestItemCounts()
+
+	// Post a mixed envelope containing a valid transaction, a valid log, a valid
+	// metric, AND a reserved span.calls metric. Re-submit twice to prove idempotency.
+	mixedBody := buildMixedTransactionLogAndMetricEnvelope(
+		t,
+		nowStr,
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		"tx-mixed-rejected-1",
+		"log-must-not-persist",
+		`{"items":[{"name":"game.valid.counter","type":"counter","value":1},{"name":"span.calls","type":"counter","value":99}]}`,
+	)
+	for attempt := range 2 {
+		rec := postEnvelope(t, handler, mixedBody)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, "attempt=%d", attempt)
+		assert.Contains(t, rec.Body.String(), config.SpanMetricReservedPrefix)
+		assert.Contains(t, rec.Body.String(), config.SpanCallsMetricName)
+		assert.Zero(t, srv.budget.inflightBytes())
+	}
+
+	require.NoError(t, srv.Flush(ctx))
+
+	// Series count, storage usage, and item counts must remain completely unchanged.
+	assert.Equal(t, seriesBefore, store.SeriesCount())
+	usageAfter, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, usageBefore, usageAfter)
+	assert.Equal(t, countsBefore, store.IngestItemCounts())
+
+	// The existing derived span.calls series must still have sum == 1 (not 100 or 199).
+	callsResult, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         config.SpanCallsMetricName,
+		From:         fixedNow.Add(-time.Minute),
+		To:           fixedNow.Add(time.Minute),
+		Step:         time.Minute,
+		Aggregations: []string{"sum"},
+	})
+	require.NoError(t, err)
+	require.Len(t, callsResult.Series, 1)
+	assert.InDelta(t, 1.0, callsResult.Series[0].Summary["sum"], 1e-9)
+
+	// Rejected envelopes must not have consumed the project's metric rate-limit tokens.
+	assert.Zero(t, srv.budget.rejectionCounts()[rejectReasonRateLimit])
+	metricsText := scrapeMetricsText(t, srv, cfg.Server.QueryToken)
+	assert.Contains(t, metricsText, `observe_ingest_rejections{reason="metric_contract_violation"} 2`+"\n")
+	assert.Contains(t, metricsText, `observe_ingest_project_rejections{project_id="1",reason="metric_contract_violation"} 2`+"\n")
+
+	// Overlong untrusted reserved metric names are truncated cleanly on UTF-8 boundaries.
+	longName := "span." + strings.Repeat("a", 300)
+	longRec := postEnvelope(t, handler, buildTraceMetricEnvelopeRaw(t, nowStr,
+		fmt.Sprintf(`{"items":[{"name":%q,"type":"counter","value":1}]}`, longName)))
+	assert.Equal(t, http.StatusBadRequest, longRec.Code)
+	assert.Contains(t, longRec.Body.String(), "...")
+	assert.Contains(t, longRec.Body.String(), config.SpanMetricReservedPrefix)
+}
+
+func TestReservedSpanMetricNamespace_QueryMetricNamesOriginAndSelfTelemetry(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	cfg, err := config.Parse([]byte(`
+server:
+  ingest_addr: "127.0.0.1:0"
+  query_addr: "127.0.0.1:0"
+  query_token: "test-query-token"
+storage:
+  flush_interval: 20ms
+projects:
+  - id: "1"
+    slug: game-server
+    public_keys: ["key-primary"]
+`), func(string) string { return "" })
+	require.NoError(t, err)
+	cfg.Storage.DataDir = t.TempDir()
+
+	srv, store := startTestServer(t, cfg)
+	ingest := srv.ingestHandler()
+	query := srv.queryHandler()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	startStr := now.Format(time.RFC3339Nano)
+	endStr := now.Add(15 * time.Millisecond).Format(time.RFC3339Nano)
+
+	// 1. Ingest a root transaction to derive span.calls and span.duration.
+	txRec := postEnvelope(t, ingest, buildRootTransactionEnvelope(
+		t, startStr, endStr, "tx-q-1", "cccccccccccccccccccccccccccccccc", "http.server", "GET /v1/users",
+	))
+	require.Equal(t, http.StatusOK, txRec.Code)
+
+	// 2. Ingest an ordinary SDK metric.
+	metricRec := postEnvelope(t, ingest, buildTraceMetricEnvelopeRaw(t, startStr,
+		`{"items":[{"name":"game.tick.duration_ms","type":"distribution","unit":"millisecond","value":14.2}]}`))
+	require.Equal(t, http.StatusOK, metricRec.Code)
+
+	// 3. Emit self-telemetry series (observe.*) under system project "0".
+	require.NoError(t, srv.Flush(ctx))
+	require.NoError(t, srv.TickSelfMetrics(ctx))
+	require.NoError(t, store.Flush(ctx))
+
+	fetchNames := func(projectQuery string) map[string]model.MetricNameInfo {
+		target := "/v1/metrics/names"
+		if projectQuery != "" {
+			target += "?project=" + projectQuery
+		}
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+cfg.Server.QueryToken)
+		rec := httptest.NewRecorder()
+		query.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
+
+		var payload struct {
+			Metrics []model.MetricNameInfo `json:"metrics"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+		byName := make(map[string]model.MetricNameInfo, len(payload.Metrics))
+		for _, item := range payload.Metrics {
+			byName[item.Name] = item
+		}
+		return byName
+	}
+
+	gameMetrics := fetchNames("game-server")
+	require.Contains(t, gameMetrics, config.SpanCallsMetricName)
+	assert.Equal(t, config.MetricOriginDerived, gameMetrics[config.SpanCallsMetricName].Origin)
+
+	require.Contains(t, gameMetrics, config.SpanDurationMetricName)
+	assert.Equal(t, config.MetricOriginDerived, gameMetrics[config.SpanDurationMetricName].Origin)
+
+	require.Contains(t, gameMetrics, "game.tick.duration_ms")
+	assert.Equal(t, config.MetricOriginIngested, gameMetrics["game.tick.duration_ms"].Origin)
+
+	// Self-telemetry series (observe.*) must be unaffected and report origin: ingested.
+	selfMetrics := fetchNames(config.SelfTelemetryProjectSlug)
+	require.NotEmpty(t, selfMetrics)
+	for name, info := range selfMetrics {
+		assert.True(t, strings.HasPrefix(name, "observe."), "unexpected self-telemetry metric %q", name)
+		assert.Equal(t, config.MetricOriginIngested, info.Origin, "self-telemetry metric %q must report origin=ingested", name)
+	}
 }

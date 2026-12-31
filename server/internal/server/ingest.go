@@ -230,6 +230,11 @@ func (s *Server) handleIngestEnvelope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if violation := validateReservedMetricNamespace(decoded.Metrics); violation != nil {
+		s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
+		return
+	}
+
 	if violation := s.metricContracts.validateSchema(project.ID, decoded.Metrics, ingestNow); violation != nil {
 		s.writeMetricContractRejection(w, project.ID, envelopeBytes, violation)
 		return

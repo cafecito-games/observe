@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
@@ -166,6 +167,42 @@ func (e *metricContractEnforcer) now() time.Time {
 		return time.Now().UTC()
 	}
 	return e.clock().UTC()
+}
+
+const maxReportedMetricNameRunes = 128
+
+// validateReservedMetricNamespace rejects any decoded trace_metric batch that
+// contains a sample under the server-owned span. metric prefix, independently
+// of whether the project configures a metric_contract.
+func validateReservedMetricNamespace(samples []model.MetricSample) *metricContractViolation {
+	for _, sample := range samples {
+		if config.IsReservedSpanMetricName(sample.Name) {
+			return &metricContractViolation{
+				statusCode: http.StatusBadRequest,
+				reason:     rejectReasonMetricContractViolation,
+				message: fmt.Sprintf(
+					"metric %q uses reserved server-derived metric prefix %q",
+					truncateMetricNameForError(strings.TrimSpace(sample.Name)),
+					config.SpanMetricReservedPrefix,
+				),
+			}
+		}
+	}
+	return nil
+}
+
+func truncateMetricNameForError(name string) string {
+	if utf8.RuneCountInString(name) <= maxReportedMetricNameRunes {
+		return name
+	}
+	count := 0
+	for index := range name {
+		if count == maxReportedMetricNameRunes {
+			return name[:index] + "..."
+		}
+		count++
+	}
+	return name
 }
 
 // validateSchema runs Phase 1 (stateless validation with zero side effects)
