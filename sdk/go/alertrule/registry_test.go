@@ -66,6 +66,12 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 	_, ok := alertrule.RuleTypeByName("nonexistent")
 	assert.False(t, ok)
 
+	// TypePercentChange is exported for Part 1 schema/validation preparation
+	// and is not registered in RuleTypes until evaluator wiring lands in Part 2.
+	assert.Equal(t, "percent_change", alertrule.TypePercentChange)
+	_, ok = alertrule.RuleTypeByName(alertrule.TypePercentChange)
+	assert.False(t, ok)
+
 	// Verify expected default windows on registered rule types.
 	mt, _ := alertrule.RuleTypeByName(alertrule.TypeMetricThreshold)
 	assert.Equal(t, time.Minute, mt.DefaultWindow)
@@ -96,6 +102,9 @@ func TestRegistryAccessorsReturnImmutableCopies(t *testing.T) {
 	ops := alertrule.ComparisonOperators()
 	ops[0] = "mutated"
 
+	baselines := alertrule.Baselines()
+	baselines[0] = "mutated"
+
 	// Subsequent reads must be completely unaffected.
 	freshSpecs := alertrule.RuleTypes()
 	assert.Equal(t, alertrule.TypeMetricThreshold, freshSpecs[0].Name)
@@ -110,6 +119,7 @@ func TestRegistryAccessorsReturnImmutableCopies(t *testing.T) {
 	assert.Equal(t, "severity", freshByName.OptionalFields[0])
 
 	assert.Equal(t, []string{">", ">=", "<", "<=", "=="}, alertrule.ComparisonOperators())
+	assert.Equal(t, []string{alertrule.BaselinePrevious, alertrule.BaselineLag}, alertrule.Baselines())
 }
 
 func TestNormalizeRuleTypeLabel(t *testing.T) {
@@ -132,6 +142,18 @@ func TestComparisonOperators(t *testing.T) {
 	}
 	for _, op := range []string{"", "=", "!=", "~=", "gt", "> ", " >"} {
 		assert.False(t, alertrule.IsValidComparisonOperator(op), "operator %q should be invalid", op)
+	}
+}
+
+func TestBaselines(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"previous", "lag"}, alertrule.Baselines())
+	for _, baseline := range []string{alertrule.BaselinePrevious, alertrule.BaselineLag} {
+		assert.True(t, alertrule.IsValidBaseline(baseline), "baseline %q should be valid", baseline)
+	}
+	for _, baseline := range []string{"", "PREVIOUS", "LAG", "previous ", " lag", "seasonal"} {
+		assert.False(t, alertrule.IsValidBaseline(baseline), "baseline %q should be invalid", baseline)
 	}
 }
 

@@ -6,6 +6,7 @@ package alertrule
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -176,4 +177,96 @@ func validateAbsence(rule AlertRuleEntry, label string) []error {
 		return []error{fmt.Errorf("%s: metric is required for absence rule", label)}
 	}
 	return nil
+}
+
+// ValidatePercentChangeRule checks type-specific invariants for a
+// percent_change alert rule, prefixing every returned error with label (for
+// example "alerts.rules[ruleset/id]"). When label is empty, errors are returned
+// without a prefix.
+func ValidatePercentChangeRule(rule AlertRuleEntry, label string) []error {
+	var errs []error
+
+	hasMetricForm := rule.Metric != "" || rule.Agg != ""
+	hasLogForm := len(rule.Levels) > 0 || rule.Service != "" || rule.ServerID != "" || rule.Search != ""
+	switch {
+	case hasMetricForm && hasLogForm:
+		errs = append(errs, formatRuleError(label, "cannot combine metric fields (metric, agg) with log fields (levels, service, server_id, q)"))
+	case !hasMetricForm && !hasLogForm:
+		errs = append(errs, formatRuleError(label, "must specify either metric and agg, or log selectors (levels, service, server_id, q)"))
+	case hasMetricForm:
+		if rule.Metric == "" {
+			errs = append(errs, formatRuleError(label, "metric is required when agg is set"))
+		}
+		if rule.Agg == "" {
+			errs = append(errs, formatRuleError(label, "agg is required when metric is set"))
+		}
+	}
+
+	if rule.Lag < 0 {
+		errs = append(errs, formatRuleError(label, "lag must not be negative"))
+	}
+
+	switch rule.Baseline {
+	case "":
+		errs = append(errs, formatRuleError(label, "baseline is required"))
+	case BaselinePrevious:
+		if rule.Lag != 0 {
+			errs = append(errs, formatRuleError(label, "lag must not be set when baseline is %q", BaselinePrevious))
+		}
+	case BaselineLag:
+		if rule.Lag == 0 {
+			errs = append(errs, formatRuleError(label, "lag is required when baseline is %q", BaselineLag))
+		} else if rule.Lag > 0 {
+			effectiveWindow := rule.Window
+			if effectiveWindow == 0 {
+				effectiveWindow = DefaultWindow
+			}
+			if effectiveWindow > 0 && rule.Lag < effectiveWindow {
+				errs = append(errs, formatRuleError(label, "lag (%s) must be at least window (%s) to avoid overlapping baseline", rule.Lag, effectiveWindow))
+			}
+		}
+	default:
+		errs = append(errs, formatRuleError(label, "invalid baseline %q (must be %q or %q)", rule.Baseline, BaselinePrevious, BaselineLag))
+	}
+
+	if !IsValidComparisonOperator(rule.Op) {
+		errs = append(errs, formatRuleError(label, "invalid op %q", rule.Op))
+	}
+
+	if rule.ChangePercent == nil {
+		errs = append(errs, formatRuleError(label, "change_percent is required"))
+	} else {
+		changePercent := *rule.ChangePercent
+		switch {
+		case math.IsNaN(changePercent) || math.IsInf(changePercent, 0):
+			errs = append(errs, formatRuleError(label, "change_percent must be a finite number"))
+		case changePercent == 0:
+			errs = append(errs, formatRuleError(label, "change_percent must not be zero"))
+		case (rule.Op == ">" || rule.Op == ">=") && changePercent < 0:
+			errs = append(errs, formatRuleError(label, "change_percent must be positive for op %q", rule.Op))
+		}
+	}
+
+	if rule.MinSamples != nil && *rule.MinSamples < 0 {
+		errs = append(errs, formatRuleError(label, "min_samples must not be negative"))
+	}
+	if rule.MinBaselineSamples != nil && *rule.MinBaselineSamples < 0 {
+		errs = append(errs, formatRuleError(label, "min_baseline_samples must not be negative"))
+	}
+
+	if math.IsNaN(rule.Floor) || math.IsInf(rule.Floor, 0) {
+		errs = append(errs, formatRuleError(label, "floor must be a finite number"))
+	} else if rule.Floor < 0 {
+		errs = append(errs, formatRuleError(label, "floor must not be negative"))
+	}
+
+	return errs
+}
+
+func formatRuleError(label, format string, args ...any) error {
+	message := fmt.Sprintf(format, args...)
+	if label == "" {
+		return errors.New(message)
+	}
+	return fmt.Errorf("%s: %s", label, message)
 }
