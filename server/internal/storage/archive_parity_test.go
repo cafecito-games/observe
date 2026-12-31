@@ -109,8 +109,9 @@ func TestSealedLiveVsRestoredArchiveQueryParity(t *testing.T) {
 	// Capture every supported query result against the sealed live partition.
 	sealed := captureArchiveParitySnapshot(t, ctx, liveStore, fixtureDay)
 
-	// Sanity-check that the fixture actually populated non-trivial ordered data.
-	require.Len(t, sealed.MetricNames, 3)
+	// Sanity-check that the fixture actually populated non-trivial ordered data:
+	// 3 explicit metrics plus the 2 writer-derived span metrics (span.calls and span.duration).
+	require.Len(t, sealed.MetricNames, 5)
 	require.NotEmpty(t, sealed.MetricsShort.Series)
 	require.NotEmpty(t, sealed.MetricsRollup1m.Series)
 	require.Len(t, sealed.MetricsGrouped.Series, 2)

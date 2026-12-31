@@ -249,10 +249,14 @@ type Store struct {
 	unknownItems       atomic.Int64
 	droppedOnBackpress atomic.Int64
 
-	sealDurationMs    *selfmetrics.Distribution
-	archiveSyncOK     atomic.Int64
-	archiveSyncFailed atomic.Int64
-	retentionPruned   *selfmetrics.LabeledCounter
+	sealDurationMs     *selfmetrics.Distribution
+	archiveSyncOK      atomic.Int64
+	archiveSyncFailed  atomic.Int64
+	retentionPruned    *selfmetrics.LabeledCounter
+	spanMetricsDerived *selfmetrics.LabeledCounter
+	spanMetricsDropped *selfmetrics.LabeledCounter
+
+	spanMetricDedupeCapacity int
 
 	projectUsage    *projectUsageTracker
 	usageWarmup     *projectUsageWarmupState
@@ -389,6 +393,8 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		sdkDiscards:         make(map[sdkDiscardKey]int64),
 		sealDurationMs:      selfmetrics.NewDistribution(nil),
 		retentionPruned:     selfmetrics.NewLabeledCounter(),
+		spanMetricsDerived:  selfmetrics.NewLabeledCounter(),
+		spanMetricsDropped:  selfmetrics.NewLabeledCounter(),
 		projectUsage:        newProjectUsageTracker(),
 		usageWarmup:         newProjectUsageWarmupState(),
 	}

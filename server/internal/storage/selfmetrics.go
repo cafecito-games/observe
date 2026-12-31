@@ -198,3 +198,35 @@ func (s *Store) recordRetentionPruned(kind string, count int64) {
 	}
 	s.retentionPruned.Add(map[string]string{"kind": kind}, count)
 }
+
+// SpanMetricsDerivedSamples returns the cumulative derived span metric sample
+// counts labeled by derived metric name.
+func (s *Store) SpanMetricsDerivedSamples() []selfmetrics.Sample {
+	if s == nil || s.spanMetricsDerived == nil {
+		return nil
+	}
+	return s.spanMetricsDerived.Samples(SpanMetricsDerivedMetricName, "")
+}
+
+// SpanMetricsDroppedSamples returns the cumulative dropped or normalized span
+// metric sample counts labeled by reason.
+func (s *Store) SpanMetricsDroppedSamples() []selfmetrics.Sample {
+	if s == nil || s.spanMetricsDropped == nil {
+		return nil
+	}
+	return s.spanMetricsDropped.Samples(SpanMetricsDroppedMetricName, "")
+}
+
+func (s *Store) recordSpanMetricDerived(metricName string) {
+	if s == nil || s.spanMetricsDerived == nil || metricName == "" {
+		return
+	}
+	s.spanMetricsDerived.Inc(map[string]string{"metric": metricName})
+}
+
+func (s *Store) recordSpanMetricDropped(reason string) {
+	if s == nil || s.spanMetricsDropped == nil || reason == "" {
+		return
+	}
+	s.spanMetricsDropped.Inc(map[string]string{"reason": reason})
+}
