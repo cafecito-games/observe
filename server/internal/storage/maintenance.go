@@ -82,7 +82,7 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 			continue
 		}
 		if dayTime.Before(cutoff) {
-			if s.cfg.Archive.RequireBeforeDelete && !status.partitionUploaded {
+			if s.cfg.Archive.RequireBeforeDelete && (!status.partitionUploaded || !status.attachmentsUploaded) {
 				continue
 			}
 			if pruneErr := s.pruneDay(day); pruneErr != nil {
@@ -220,7 +220,7 @@ func (s *Store) pruneForDiskPressureLocked(
 				errs = append(errs, sealErrs...)
 			}
 
-			if s.cfg.Archive.RequireBeforeDelete && !status.partitionUploaded {
+			if s.cfg.Archive.RequireBeforeDelete && (!status.partitionUploaded || !status.attachmentsUploaded) {
 				continue
 			}
 
@@ -997,6 +997,28 @@ func (s *Store) markArchiveUploaded(ctx context.Context, day string, partDone, a
 		return err
 	}
 	return nil
+}
+
+func (s *Store) resetArchiveManifestPartition(ctx context.Context, day string) error {
+	if s.metaWriteDB == nil {
+		return nil
+	}
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	_, err := metadb.New(s.metaWriteDB).ResetArchiveManifestPartition(ctx, day)
+	return err
+}
+
+func (s *Store) resetArchiveManifestDay(ctx context.Context, day string) error {
+	if s.metaWriteDB == nil {
+		return nil
+	}
+	s.metaWriteMu.Lock()
+	defer s.metaWriteMu.Unlock()
+
+	_, err := metadb.New(s.metaWriteDB).ResetArchiveManifestDay(ctx, day)
+	return err
 }
 
 func (s *Store) pruneDay(day string) error {

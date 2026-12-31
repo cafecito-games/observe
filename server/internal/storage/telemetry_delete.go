@@ -175,7 +175,10 @@ func (s *Store) deleteMetricsLocked(
 		return result, nil
 	}
 
-	sealedDays := s.sealedDaysSet(ctx)
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, day := range targetDays {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -203,10 +206,13 @@ func (s *Store) deleteMetricsLocked(
 		if preview10s == 0 && preview1mDeleted == 0 {
 			continue
 		}
+		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
+			return nil, err
+		}
 
 		var day10s, day1m int64
 		var dayTouched bool
-		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
+		partErr := s.withExistingWritePartition(ctx, day, manifest[day].sealed, func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
 				return txErr
@@ -281,7 +287,7 @@ func (s *Store) deleteMetricsLocked(
 		}
 	}
 	if len(toPrune) > 0 {
-		if err := s.pruneSeriesMetadata(ctx, toPrune, matchedByID, allDays, sealedDays); err != nil {
+		if err := s.pruneSeriesMetadata(ctx, toPrune, matchedByID, allDays, manifest); err != nil {
 			return nil, err
 		}
 		result.SeriesPruned = len(toPrune)
@@ -371,7 +377,14 @@ func (s *Store) deleteLogsLocked(
 		return result, nil
 	}
 
-	sealedDays := s.sealedDaysSet(ctx)
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
+	existsSQL, existsArgs, err := sq.Select("1").From("logs").Where(predicate).Limit(1).ToSql()
+	if err != nil {
+		return nil, err
+	}
 	deleteSQL, args, err := sq.Delete("logs").Where(predicate).ToSql()
 	if err != nil {
 		return nil, err
@@ -380,8 +393,19 @@ func (s *Store) deleteLogsLocked(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		hasMatches, previewErr := s.partitionHasMatch(ctx, day, existsSQL, existsArgs)
+		if previewErr != nil {
+			return nil, fmt.Errorf("inspect logs in partition %q: %w", day, previewErr)
+		}
+		if !hasMatches {
+			continue
+		}
+		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
+			return nil, err
+		}
+
 		var deleted int64
-		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
+		partErr := s.withExistingWritePartition(ctx, day, manifest[day].sealed, func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
 				return txErr
@@ -544,17 +568,75 @@ func (s *Store) deleteEventsLocked(
 		return result, nil
 	}
 
-	sealedDays := s.sealedDaysSet(ctx)
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
 	selectSQL, args, err := sq.Select("event_id, group_id").From("events").Where(predicate).ToSql()
 	if err != nil {
 		return nil, err
 	}
+	eventDaysToMutate := make([]string, 0, len(targetDays))
+	var previewEventIDs []string
 	for _, day := range targetDays {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var dayPreviewIDs []string
+		previewErr := s.withReadPartition(day, func(db *sql.DB) error {
+			rows, queryErr := db.QueryContext(ctx, selectSQL, args...)
+			if queryErr != nil {
+				return queryErr
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var eventID, groupID string
+				if scanErr := rows.Scan(&eventID, &groupID); scanErr != nil {
+					return scanErr
+				}
+				dayPreviewIDs = append(dayPreviewIDs, eventID)
+			}
+			return rows.Err()
+		})
+		if previewErr != nil {
+			return nil, fmt.Errorf("inspect events in partition %q: %w", day, previewErr)
+		}
+		if len(dayPreviewIDs) == 0 {
+			continue
+		}
+		eventDaysToMutate = append(eventDaysToMutate, day)
+		previewEventIDs = append(previewEventIDs, dayPreviewIDs...)
+	}
+
+	var attachmentDaysToMutate []string
+	if len(previewEventIDs) > 0 {
+		var attErr error
+		_, attachmentDaysToMutate, attErr = s.countAttachmentsAcrossPartitions(ctx, allDays, previewEventIDs)
+		if attErr != nil {
+			return nil, attErr
+		}
+	}
+	// Clear every required archive marker before committing any event or
+	// attachment deletion so a marker-clear failure leaves events intact and
+	// retrying the identical delete converges without orphaning attachments.
+	for _, day := range attachmentDaysToMutate {
+		if err := s.clearArchiveDayUploaded(ctx, day, manifest); err != nil {
+			return nil, err
+		}
+	}
+	for _, day := range eventDaysToMutate {
+		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
+			return nil, err
+		}
+	}
+
+	for _, day := range eventDaysToMutate {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
 		var dayEvents []string
-		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
+		partErr := s.withExistingWritePartition(ctx, day, manifest[day].sealed, func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
 				return txErr
@@ -603,8 +685,8 @@ func (s *Store) deleteEventsLocked(
 		}
 	}
 
-	if len(allEventIDs) > 0 {
-		attCount, attDays, attErr := s.deleteAttachmentsAcrossPartitions(ctx, allDays, sealedDays, allEventIDs)
+	if len(allEventIDs) > 0 && len(attachmentDaysToMutate) > 0 {
+		attCount, attDays, attErr := s.deleteAttachmentsAcrossPartitions(ctx, attachmentDaysToMutate, manifest, allEventIDs)
 		if attErr != nil {
 			return nil, attErr
 		}
@@ -705,7 +787,14 @@ func (s *Store) deleteTracesLocked(
 		return result, nil
 	}
 
-	sealedDays := s.sealedDaysSet(ctx)
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
+	existsSQL, existsArgs, err := sq.Select("1").From("transactions").Where(predicate).Limit(1).ToSql()
+	if err != nil {
+		return nil, err
+	}
 	deleteSQL, args, err := sq.Delete("transactions").Where(predicate).ToSql()
 	if err != nil {
 		return nil, err
@@ -714,8 +803,19 @@ func (s *Store) deleteTracesLocked(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		hasMatches, previewErr := s.partitionHasMatch(ctx, day, existsSQL, existsArgs)
+		if previewErr != nil {
+			return nil, fmt.Errorf("inspect transactions in partition %q: %w", day, previewErr)
+		}
+		if !hasMatches {
+			continue
+		}
+		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
+			return nil, err
+		}
+
 		var deleted int64
-		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
+		partErr := s.withExistingWritePartition(ctx, day, manifest[day].sealed, func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
 				return txErr
@@ -847,13 +947,61 @@ func (s *Store) deleteIssueLocked(
 		return result, nil
 	}
 
-	sealedDays := s.sealedDaysSet(ctx)
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
+	eventDaysToMutate := make([]string, 0, len(allDays))
+	var previewEventIDs []string
 	for _, day := range allDays {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var previewEvents []string
+		previewErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var queryErr error
+			previewEvents, queryErr = partitiondb.New(db).IssueEventIDs(ctx, partitiondb.IssueEventIDsParams{GroupID: groupID, ProjectID: issueProjectID})
+			return queryErr
+		})
+		if previewErr != nil {
+			return nil, fmt.Errorf("inspect issue events in partition %q: %w", day, previewErr)
+		}
+		if len(previewEvents) == 0 {
+			continue
+		}
+		eventDaysToMutate = append(eventDaysToMutate, day)
+		previewEventIDs = append(previewEventIDs, previewEvents...)
+	}
+
+	var attachmentDaysToMutate []string
+	if len(previewEventIDs) > 0 {
+		var attErr error
+		_, attachmentDaysToMutate, attErr = s.countAttachmentsAcrossPartitions(ctx, allDays, previewEventIDs)
+		if attErr != nil {
+			return nil, attErr
+		}
+	}
+	// Clear every required archive marker before committing any event or
+	// attachment deletion so a marker-clear failure leaves events intact and
+	// retrying the identical issue delete removes both events and attachments.
+	for _, day := range attachmentDaysToMutate {
+		if err := s.clearArchiveDayUploaded(ctx, day, manifest); err != nil {
+			return nil, err
+		}
+	}
+	for _, day := range eventDaysToMutate {
+		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
+			return nil, err
+		}
+	}
+
+	for _, day := range eventDaysToMutate {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
 		var dayEvents []string
-		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
+		partErr := s.withExistingWritePartition(ctx, day, manifest[day].sealed, func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
 				return txErr
@@ -887,8 +1035,8 @@ func (s *Store) deleteIssueLocked(
 		}
 	}
 
-	if len(allEventIDs) > 0 {
-		attCount, attDays, attErr := s.deleteAttachmentsAcrossPartitions(ctx, allDays, sealedDays, allEventIDs)
+	if len(allEventIDs) > 0 && len(attachmentDaysToMutate) > 0 {
+		attCount, attDays, attErr := s.deleteAttachmentsAcrossPartitions(ctx, attachmentDaysToMutate, manifest, allEventIDs)
 		if attErr != nil {
 			return nil, attErr
 		}
@@ -905,15 +1053,58 @@ func (s *Store) deleteIssueLocked(
 	return result, nil
 }
 
-func (s *Store) sealedDaysSet(ctx context.Context) map[string]bool {
-	manifest := s.loadArchiveManifest(ctx)
-	sealed := make(map[string]bool, len(manifest))
-	for day, status := range manifest {
-		if status.sealed {
-			sealed[day] = true
+func (s *Store) partitionHasMatch(ctx context.Context, day, existsSQL string, existsArgs []any) (bool, error) {
+	var hasMatches bool
+	err := s.withReadPartition(day, func(db *sql.DB) error {
+		var marker int
+		scanErr := db.QueryRowContext(ctx, existsSQL, existsArgs...).Scan(&marker)
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			return nil
 		}
+		if scanErr != nil {
+			return scanErr
+		}
+		hasMatches = true
+		return nil
+	})
+	return hasMatches, err
+}
+
+func (s *Store) clearArchivePartitionUploaded(
+	ctx context.Context,
+	day string,
+	manifest map[string]manifestStatus,
+) error {
+	status := manifest[day]
+	if !status.partitionUploaded {
+		return nil
 	}
-	return sealed
+	if err := s.resetArchiveManifestPartition(ctx, day); err != nil {
+		return fmt.Errorf("reset archive_manifest partition upload marker for %q: %w", day, err)
+	}
+	status.partitionUploaded = false
+	status.archived = false
+	manifest[day] = status
+	return nil
+}
+
+func (s *Store) clearArchiveDayUploaded(
+	ctx context.Context,
+	day string,
+	manifest map[string]manifestStatus,
+) error {
+	status := manifest[day]
+	if !status.partitionUploaded && !status.attachmentsUploaded {
+		return nil
+	}
+	if err := s.resetArchiveManifestDay(ctx, day); err != nil {
+		return fmt.Errorf("reset archive_manifest upload markers for %q: %w", day, err)
+	}
+	status.partitionUploaded = false
+	status.archived = false
+	status.attachmentsUploaded = false
+	manifest[day] = status
+	return nil
 }
 
 func (s *Store) withExistingWritePartition(ctx context.Context, day string, isSealed bool, fn func(db *sql.DB) error) error {
@@ -1434,7 +1625,7 @@ func (s *Store) pruneSeriesMetadata(
 	seriesIDs []int64,
 	matchedByID map[int64]*seriesMeta,
 	allDays []string,
-	sealedDays map[string]bool,
+	manifest map[string]manifestStatus,
 ) error {
 	// Prune coarse and sealed partition metric_series snapshots BEFORE
 	// committing the authoritative meta.db delete and evicting caches, so a
@@ -1445,12 +1636,53 @@ func (s *Store) pruneSeriesMetadata(
 	}
 
 	for _, day := range allDays {
-		if !sealedDays[day] {
+		if !manifest[day].sealed {
 			continue
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		var snapshotMatches int64
+		previewErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var present int
+			if probeErr := db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'metric_series'`,
+			).Scan(&present); probeErr != nil {
+				return probeErr
+			}
+			if present == 0 {
+				return nil
+			}
+			for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
+				chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
+				countSQL, countArgs, buildErr := sq.Select("COUNT(*)").
+					From("metric_series").
+					Where(sq.Eq{"series_id": chunk}).
+					ToSql()
+				if buildErr != nil {
+					return buildErr
+				}
+				var count int64
+				if scanErr := db.QueryRowContext(ctx, countSQL, countArgs...).Scan(&count); scanErr != nil {
+					return scanErr
+				}
+				snapshotMatches += count
+				if snapshotMatches > 0 {
+					return nil
+				}
+			}
+			return nil
+		})
+		if previewErr != nil {
+			return fmt.Errorf("inspect metric_series snapshot in partition %q: %w", day, previewErr)
+		}
+		if snapshotMatches == 0 {
+			continue
+		}
+		if err := s.clearArchivePartitionUploaded(ctx, day, manifest); err != nil {
+			return fmt.Errorf("prune metric_series snapshot in partition %q: %w", day, err)
+		}
+
 		partErr := s.withExistingWritePartition(ctx, day, true, func(db *sql.DB) error {
 			var present int
 			if probeErr := db.QueryRowContext(ctx,
@@ -1608,7 +1840,7 @@ func (s *Store) countAttachmentsAcrossPartitions(ctx context.Context, allDays, e
 func (s *Store) deleteAttachmentsAcrossPartitions(
 	ctx context.Context,
 	allDays []string,
-	sealedDays map[string]bool,
+	manifest map[string]manifestStatus,
 	eventIDs []string,
 ) (int64, []string, error) {
 	var total int64
@@ -1617,11 +1849,27 @@ func (s *Store) deleteAttachmentsAcrossPartitions(
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()
 		}
+		var previewCount int64
+		previewErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var countErr error
+			previewCount, countErr = countAttachmentsForEvents(ctx, db, eventIDs)
+			return countErr
+		})
+		if previewErr != nil {
+			return 0, nil, fmt.Errorf("inspect attachments in partition %q: %w", day, previewErr)
+		}
+		if previewCount == 0 {
+			continue
+		}
+		if err := s.clearArchiveDayUploaded(ctx, day, manifest); err != nil {
+			return 0, nil, err
+		}
+
 		var (
 			dayRelPaths []string
 			dayDeleted  int64
 		)
-		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
+		partErr := s.withExistingWritePartition(ctx, day, manifest[day].sealed, func(db *sql.DB) error {
 			tx, txErr := db.BeginTx(ctx, nil)
 			if txErr != nil {
 				return txErr
@@ -1713,7 +1961,7 @@ func (s *Store) removeAttachmentFiles(relPaths []string) {
 		}
 		_ = os.Remove(fullPath)
 		parentDir := filepath.Dir(fullPath)
-		if strings.HasPrefix(parentDir, prefix) {
+		if strings.HasPrefix(filepath.Dir(parentDir), prefix) {
 			_ = os.Remove(parentDir)
 		}
 	}

@@ -207,10 +207,30 @@ func TestS3ArchiverUploadDownloadAndSigV4(t *testing.T) {
 
 	mu.Lock()
 	_, hasPart := objects["/observe-archive/prod/partitions/2026-12-06.db.zst"]
-	_, hasAttach := objects["/observe-archive/prod/attachments/2026-12-06.tar.zst"]
+	initialAttachBytes, hasAttach := objects["/observe-archive/prod/attachments/2026-12-06.tar.zst"]
+	_, hasMissingAttach := objects["/observe-archive/prod/attachments/2026-12-05.tar.zst"]
 	mu.Unlock()
 	assert.True(t, hasPart)
 	assert.True(t, hasAttach)
+	assert.False(t, hasMissingAttach)
+
+	// Removing all files while leaving the day directory empty must overwrite
+	// the archived tar.zst with an empty tar archive rather than skipping upload.
+	require.NoError(t, os.RemoveAll(filepath.Join(attachDir, "evt-99")))
+	require.NoError(t, archiver.UploadAttachments(ctx, "2026-12-06", attachDir))
+	mu.Lock()
+	emptyAttachBytes := objects["/observe-archive/prod/attachments/2026-12-06.tar.zst"]
+	mu.Unlock()
+	assert.NotEqual(t, initialAttachBytes, emptyAttachBytes)
+	emptyZstPath := filepath.Join(dir, "empty-attach.tar.zst")
+	require.NoError(t, os.WriteFile(emptyZstPath, emptyAttachBytes, 0o600))
+	emptyTarPath := filepath.Join(dir, "empty-attach.tar")
+	require.NoError(t, DecompressFile(emptyZstPath, emptyTarPath))
+	emptyTarFile, err := os.Open(emptyTarPath)
+	require.NoError(t, err)
+	defer func() { _ = emptyTarFile.Close() }()
+	_, nextErr := tar.NewReader(emptyTarFile).Next()
+	require.ErrorIs(t, nextErr, io.EOF)
 
 	// Download decompressed .db.
 	restoredDB := filepath.Join(dir, "downloaded", "2026-12-06.db")

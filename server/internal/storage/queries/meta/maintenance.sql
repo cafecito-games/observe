@@ -36,3 +36,18 @@ ON CONFLICT(resolution_name, period_key) DO UPDATE SET uploaded_at = excluded.up
 DELETE FROM rollup_manifest
 WHERE resolution_name = sqlc.arg('resolution_name')
   AND period_key = sqlc.arg('period_key');
+
+-- name: ResetArchiveManifestPartition :execresult
+UPDATE archive_manifest
+SET partition_uploaded = 0,
+    uploaded_at = 0
+WHERE day = sqlc.arg('day')
+  AND (partition_uploaded != 0 OR uploaded_at != 0);
+
+-- name: ResetArchiveManifestDay :execresult
+UPDATE archive_manifest
+SET partition_uploaded = 0,
+    attachments_uploaded = 0,
+    uploaded_at = 0
+WHERE day = sqlc.arg('day')
+  AND (partition_uploaded != 0 OR attachments_uploaded != 0 OR uploaded_at != 0);

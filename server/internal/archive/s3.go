@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -174,20 +173,22 @@ func (a *S3Archiver) UploadPartition(ctx context.Context, day, dbPath string) er
 }
 
 // UploadAttachments archives a daily attachments directory as tar.zst and uploads it to S3.
-// If attachDir does not exist or contains no regular files, UploadAttachments returns nil.
+// If attachDir does not exist, UploadAttachments returns nil. An existing empty directory is
+// uploaded as an empty tar.zst so deleting the final attachment from an archived day replaces
+// the stale remote archive on re-upload.
 func (a *S3Archiver) UploadAttachments(ctx context.Context, day, attachDir string) error {
 	if strings.TrimSpace(day) == "" {
 		return errors.New("attachments day is required")
 	}
-	hasFiles, err := dirHasRegularFiles(attachDir)
+	info, err := os.Stat(attachDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
-	if !hasFiles {
-		return nil
+	if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory", attachDir)
 	}
 
 	tmpFile, err := os.CreateTemp("", "observe-attach-*.tar.zst")
@@ -641,26 +642,4 @@ func awsURIEncode(input string) string {
 		}
 	}
 	return builder.String()
-}
-
-func dirHasRegularFiles(dirPath string) (bool, error) {
-	info, err := os.Stat(dirPath)
-	if err != nil {
-		return false, err
-	}
-	if !info.IsDir() {
-		return false, fmt.Errorf("%q is not a directory", dirPath)
-	}
-	found := false
-	err = filepath.WalkDir(dirPath, func(_ string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if !entry.IsDir() && entry.Type().IsRegular() {
-			found = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found, err
 }
