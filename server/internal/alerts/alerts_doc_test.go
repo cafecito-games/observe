@@ -44,14 +44,6 @@ func extractMarkedYAML(t *testing.T, doc, startMarker, endMarker string) string 
 }
 
 func TestExampleAlertsYAMLParsesAndMatchesDoc(t *testing.T) {
-	if os.Getenv("GOWORK") == "off" {
-		for _, ruleType := range []string{alertrule.TypePercentChange, alertrule.TypeSeasonalBaseline} {
-			if _, registered := alertrule.RuleTypeByName(ruleType); !registered {
-				t.Skipf("%s rule type is not registered in the pinned sdk/go module during GOWORK=off", ruleType)
-			}
-		}
-	}
-
 	exampleBytes, err := os.ReadFile(filepath.Join("..", "..", "configs", "alerts.example.yaml"))
 	require.NoError(t, err)
 

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"math"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -1276,12 +1275,6 @@ func TestEvaluator_SeasonalBaselineRetentionWarningOnEvalAndReload(t *testing.T)
 
 func TestEvaluator_SeasonalBaselineSelfMetricsRuleTypeLabel(t *testing.T) {
 	t.Parallel()
-
-	if os.Getenv("GOWORK") == "off" {
-		if _, registered := alertrule.RuleTypeByName(alertrule.TypeSeasonalBaseline); !registered {
-			t.Skip("seasonal_baseline rule type is not registered in the pinned sdk/go module during GOWORK=off")
-		}
-	}
 
 	ctx := context.Background()
 	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
