@@ -950,11 +950,33 @@ func (s *Store) withExistingWritePartition(ctx context.Context, day string, isSe
 	if err := fn(db); err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
-		return fmt.Errorf("checkpoint sealed partition %q: %w", day, err)
+	// A concurrent reader (such as background project-usage warmup or a live
+	// query) can reopen and cache a read handle for day while fn ran in WAL
+	// mode. SQLite refuses to switch WAL -> DELETE while any other connection
+	// holds the database open, so close cached readers before checkpointing and
+	// retry briefly if another reader slips in during the transition.
+	const maxSealedJournalRestoreAttempts = 8
+	var restoreErr error
+	for attempt := range maxSealedJournalRestoreAttempts {
+		if closeErr := s.closeReadPartition(day); closeErr != nil {
+			return closeErr
+		}
+		if _, chkErr := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); chkErr != nil {
+			return fmt.Errorf("checkpoint sealed partition %q: %w", day, chkErr)
+		}
+		_, restoreErr = db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`)
+		if restoreErr == nil {
+			break
+		}
+		if ctx.Err() != nil || (!strings.Contains(restoreErr.Error(), "SQLITE_BUSY") && !strings.Contains(restoreErr.Error(), "database is locked")) {
+			return fmt.Errorf("restore journal_mode for sealed partition %q: %w", day, restoreErr)
+		}
+		if attempt+1 < maxSealedJournalRestoreAttempts {
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
-	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`); err != nil {
-		return fmt.Errorf("restore journal_mode for sealed partition %q: %w", day, err)
+	if restoreErr != nil {
+		return fmt.Errorf("restore journal_mode for sealed partition %q: %w", day, restoreErr)
 	}
 	if err := db.Close(); err != nil {
 		return err
