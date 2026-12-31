@@ -168,6 +168,32 @@ func (s *Store) pruneForDiskPressureLocked(
 		return 0, usedBytes, nil
 	}
 
+	flushed := alreadyFlushed
+	ensureFlushed := func() error {
+		if flushed {
+			return nil
+		}
+		if flushErr := s.Flush(ctx); flushErr != nil {
+			return fmt.Errorf("flush before disk pressure prune: %w", flushErr)
+		}
+		flushed = true
+		return nil
+	}
+
+	// Flush pending writes before enumerating daily partitions so any queued
+	// write for today creates its daily file before the daily-vs-coarse floor
+	// decision is made.
+	if flushErr := ensureFlushed(); flushErr != nil {
+		return 0, usedBytes, flushErr
+	}
+	usedBytes, err = s.DiskUsageBytes()
+	if err != nil {
+		return 0, 0, err
+	}
+	if usedBytes < targetBytes {
+		return 0, usedBytes, nil
+	}
+
 	days, err := s.listPartitionDays()
 	if err != nil {
 		return 0, usedBytes, err
@@ -179,19 +205,7 @@ func (s *Store) pruneForDiskPressureLocked(
 	manifest := s.loadArchiveManifest(ctx)
 	remainingDays := len(days)
 	pruned := 0
-	flushed := alreadyFlushed
 	var errs []error
-
-	ensureFlushed := func() error {
-		if flushed {
-			return nil
-		}
-		if flushErr := s.Flush(ctx); flushErr != nil {
-			return fmt.Errorf("flush before disk pressure prune: %w", flushErr)
-		}
-		flushed = true
-		return nil
-	}
 
 	if len(days) > minDiskPressureRetainedDays {
 		for _, day := range days {

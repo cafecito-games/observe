@@ -401,8 +401,90 @@ func TestRollupMetaFailClosedRefusalsAndSurviveMaintenance(t *testing.T) {
 	require.NoError(t, store.closeReadRollupPartition("1h", "2020-05"))
 	badEndTSPath := store.rollupPartitionPath("1h", "2020-05")
 
+	// 5b. Mismatched period_start_ts (valid 1h resolution/schema_version, wrong start).
+	require.NoError(t, store.withWriteRollupPartition(res1h, "2020-07", func(db *sql.DB) error {
+		_, execErr := db.Exec(`UPDATE rollup_meta SET period_start_ts = period_start_ts - 3600`)
+		return execErr
+	}))
+	require.NoError(t, store.closeWriteRollupPartition("1h", "2020-07"))
+	require.NoError(t, store.closeReadRollupPartition("1h", "2020-07"))
+	badStartTSPath := store.rollupPartitionPath("1h", "2020-07")
+
+	readErr = store.withReadRollupPartition(res1h, "2020-07", func(_ *sql.DB) error {
+		t.Fatal("reader callback must not run on mismatched period_start_ts")
+		return nil
+	})
+	require.ErrorIs(t, readErr, errRollupMetaMismatch)
+	writeErr = store.withWriteRollupPartition(res1h, "2020-07", func(_ *sql.DB) error {
+		t.Fatal("writer callback must not run on mismatched period_start_ts")
+		return nil
+	})
+	require.ErrorIs(t, writeErr, errRollupMetaMismatch)
+
+	// 5c. Mismatched period_end_ts (e.g., November 2024 bounds inside 2026-11.db).
+	require.NoError(t, store.withWriteRollupPartition(res1h, "2026-11", func(db *sql.DB) error {
+		nov2024Start := time.Date(2024, 11, 1, 0, 0, 0, 0, time.UTC).Unix()
+		nov2024End := time.Date(2024, 12, 1, 0, 0, 0, 0, time.UTC).Unix()
+		_, execErr := db.Exec(`UPDATE rollup_meta SET period_start_ts = ?, period_end_ts = ?`, nov2024Start, nov2024End)
+		return execErr
+	}))
+	require.NoError(t, store.closeWriteRollupPartition("1h", "2026-11"))
+	require.NoError(t, store.closeReadRollupPartition("1h", "2026-11"))
+	badBoundsPath := store.rollupPartitionPath("1h", "2026-11")
+
+	readErr = store.withReadRollupPartition(res1h, "2026-11", func(_ *sql.DB) error {
+		t.Fatal("reader callback must not run on mismatched period bounds")
+		return nil
+	})
+	require.ErrorIs(t, readErr, errRollupMetaMismatch)
+	writeErr = store.withWriteRollupPartition(res1h, "2026-11", func(_ *sql.DB) error {
+		t.Fatal("writer callback must not run on mismatched period bounds")
+		return nil
+	})
+	require.ErrorIs(t, writeErr, errRollupMetaMismatch)
+
+	// 5d. Mismatched period_end_ts alone.
+	require.NoError(t, store.withWriteRollupPartition(res1h, "2020-08", func(db *sql.DB) error {
+		_, execErr := db.Exec(`UPDATE rollup_meta SET period_end_ts = period_end_ts - 3600`)
+		return execErr
+	}))
+	require.NoError(t, store.closeWriteRollupPartition("1h", "2020-08"))
+	require.NoError(t, store.closeReadRollupPartition("1h", "2020-08"))
+	badEndOnlyPath := store.rollupPartitionPath("1h", "2020-08")
+
+	readErr = store.withReadRollupPartition(res1h, "2020-08", func(_ *sql.DB) error {
+		t.Fatal("reader callback must not run on mismatched period_end_ts")
+		return nil
+	})
+	require.ErrorIs(t, readErr, errRollupMetaMismatch)
+	writeErr = store.withWriteRollupPartition(res1h, "2020-08", func(_ *sql.DB) error {
+		t.Fatal("writer callback must not run on mismatched period_end_ts")
+		return nil
+	})
+	require.ErrorIs(t, writeErr, errRollupMetaMismatch)
+
+	// 5e. Mismatched resolution_seconds (1h directory with 60s metadata).
+	require.NoError(t, store.withWriteRollupPartition(res1h, "2020-09", func(db *sql.DB) error {
+		_, execErr := db.Exec(`UPDATE rollup_meta SET resolution_seconds = 60`)
+		return execErr
+	}))
+	require.NoError(t, store.closeWriteRollupPartition("1h", "2020-09"))
+	require.NoError(t, store.closeReadRollupPartition("1h", "2020-09"))
+	badSecondsPath := store.rollupPartitionPath("1h", "2020-09")
+
+	readErr = store.withReadRollupPartition(res1h, "2020-09", func(_ *sql.DB) error {
+		t.Fatal("reader callback must not run on mismatched resolution_seconds")
+		return nil
+	})
+	require.ErrorIs(t, readErr, errRollupMetaMismatch)
+	writeErr = store.withWriteRollupPartition(res1h, "2020-09", func(_ *sql.DB) error {
+		t.Fatal("writer callback must not run on mismatched resolution_seconds")
+		return nil
+	})
+	require.ErrorIs(t, writeErr, errRollupMetaMismatch)
+
 	// 6. Valid expired coarse file alongside the bad ones MUST still be pruned,
-	// while all five anomalous files survive RunMaintenance and PruneForDiskPressure!
+	// while all anomalous files survive RunMaintenance and PruneForDiskPressure!
 	require.NoError(t, store.withWriteRollupPartition(res1h, "2020-06", func(_ *sql.DB) error { return nil }))
 	validExpiredPath := store.rollupPartitionPath("1h", "2020-06")
 
@@ -423,11 +505,15 @@ func TestRollupMetaFailClosedRefusalsAndSurviveMaintenance(t *testing.T) {
 	require.Error(t, pressureErr)
 
 	for label, path := range map[string]string{
-		"mismatched resolution_name": mismatchedPath,
-		"future schema_version":      futureVersionPath,
-		"missing rollup_meta":        missingMetaPath,
-		"corrupt sqlite":             corruptPath,
-		"unparseable period_end_ts":  badEndTSPath,
+		"mismatched resolution_name":    mismatchedPath,
+		"future schema_version":         futureVersionPath,
+		"missing rollup_meta":           missingMetaPath,
+		"corrupt sqlite":                corruptPath,
+		"unparseable period_end_ts":     badEndTSPath,
+		"mismatched period_start_ts":    badStartTSPath,
+		"mismatched period bounds":      badBoundsPath,
+		"mismatched period_end_ts":      badEndOnlyPath,
+		"mismatched resolution_seconds": badSecondsPath,
 	} {
 		_, statErr := os.Stat(path)
 		require.NoErrorf(t, statErr, "%s file must survive RunMaintenance and PruneForDiskPressure", label)
@@ -614,4 +700,120 @@ func TestSharedReadHandlePoolConcurrentLRUWithDayAndCoarseKeys(t *testing.T) {
 	cached := len(store.readDBs)
 	store.partReadMu.Unlock()
 	assert.LessOrEqual(t, cached, tightLimit, "shared LRU must keep total open handles bounded")
+}
+
+func TestConcurrentWarmupAndReadersAgainstPruneRollupPeriod(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 30
+		cfg.FlushInterval = time.Hour
+	})
+
+	res1h := mustCoarseResolution(t, "1h")
+	periods := []string{"2024-01", "2024-02", "2024-03", "2024-04", "2024-05", "2024-06"}
+
+	for idx, period := range periods {
+		seriesID := int64(5000 + idx)
+		require.NoError(t, store.withWriteRollupPartitionUsage(res1h, period, func(db *sql.DB) (map[string]int64, error) {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO metric_series (
+					series_id, project_id, name, metric_type, unit, service, server_id,
+					environment, release, attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+				) VALUES (?, '1', 'race.metric', 'counter', '', '', '', '', '', '{}', ?, 1700000000, 1700000000)`,
+				seriesID, make([]byte, 16),
+			); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO metric_buckets (series_id, bucket_ts, count, sum, min, max, last, sketch)
+				VALUES (?, 1700000000, 1, 1.0, 1.0, 1.0, 1.0, NULL)`,
+				seriesID,
+			); err != nil {
+				return nil, err
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, err
+			}
+			return map[string]int64{"1": metricBucketRowFixedBytes}, nil
+		}))
+	}
+
+	stopCh := make(chan struct{})
+	errCh := make(chan error, 64)
+	var waitGroup sync.WaitGroup
+
+	// Readers constantly hitting all periods while pruner unlinks them.
+	for worker := range 4 {
+		waitGroup.Go(func() {
+			for iter := 0; ; iter++ {
+				select {
+				case <-stopCh:
+					return
+				default:
+				}
+				period := periods[(worker+iter)%len(periods)]
+				if readErr := store.withReadRollupPartition(res1h, period, func(db *sql.DB) error {
+					var cnt int
+					return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM metric_buckets`).Scan(&cnt)
+				}); readErr != nil {
+					errCh <- fmt.Errorf("read %s: %w", period, readErr)
+					return
+				}
+			}
+		})
+	}
+
+	// Warmup workers repeatedly scanning periods while pruner unlinks them.
+	for worker := range 2 {
+		waitGroup.Go(func() {
+			for iter := 0; ; iter++ {
+				select {
+				case <-stopCh:
+					return
+				default:
+				}
+				period := periods[(worker+iter)%len(periods)]
+				if warmErr := store.warmProjectUsageRollupPeriod(ctx, "1h", period); warmErr != nil {
+					errCh <- fmt.Errorf("warmup %s: %w", period, warmErr)
+					return
+				}
+			}
+		})
+	}
+
+	// Prune every period while readers and warmup goroutines are actively racing.
+	for _, period := range periods {
+		time.Sleep(10 * time.Millisecond)
+		require.NoError(t, store.pruneRollupPeriod("1h", period))
+	}
+
+	close(stopCh)
+	waitGroup.Wait()
+	close(errCh)
+
+	for runErr := range errCh {
+		require.NoError(t, runErr)
+	}
+
+	// No cached read or write handle may survive for any unlinked period.
+	store.partReadMu.Lock()
+	for _, period := range periods {
+		_, cachedRead := store.readDBs[rollupHandleKey("1h", period)]
+		assert.Falsef(t, cachedRead, "unlinked period %s must not remain in readDBs", period)
+	}
+	store.partReadMu.Unlock()
+
+	store.rollupWriteMu.Lock()
+	for _, period := range periods {
+		_, cachedWrite := store.rollupWriteDBs[rollupHandleKey("1h", period)]
+		assert.Falsef(t, cachedWrite, "unlinked period %s must not remain in rollupWriteDBs", period)
+	}
+	store.rollupWriteMu.Unlock()
 }

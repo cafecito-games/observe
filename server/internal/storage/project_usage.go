@@ -720,12 +720,30 @@ func (s *Store) warmProjectUsage(ctx context.Context) error {
 func (s *Store) warmProjectUsageRollupPeriod(ctx context.Context, resolutionName, periodKey string) error {
 	key := rollupHandleKey(resolutionName, periodKey)
 	for attempt := 1; attempt <= projectUsageRebuildAttempts; attempt++ {
-		generation := s.projectUsage.generationForDay(key)
-		periodUsage, err := s.computeRollupPeriodUsage(ctx, resolutionName, periodKey)
-		if err != nil {
-			return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", resolutionName, periodKey, err)
+		var (
+			observer ProjectUsageObserver
+			updates  []projectUsageUpdate
+			applied  bool
+		)
+		scanErr := func() error {
+			// Hold rollupWriteMu across generation sampling, SQLite scan, and
+			// replaceDayIfUnchanged so no rollup writer or pruner can commit a
+			// bucket write or unlink the file between reading SQLite and
+			// installing the baseline snapshot.
+			s.rollupWriteMu.Lock()
+			defer s.rollupWriteMu.Unlock()
+
+			generation := s.projectUsage.generationForDay(key)
+			periodUsage, err := s.computeRollupPeriodUsage(ctx, resolutionName, periodKey)
+			if err != nil {
+				return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", resolutionName, periodKey, err)
+			}
+			observer, updates, applied = s.projectUsage.replaceDayIfUnchanged(key, periodUsage, &generation)
+			return nil
+		}()
+		if scanErr != nil {
+			return scanErr
 		}
-		observer, updates, applied := s.projectUsage.replaceDayIfUnchanged(key, periodUsage, &generation)
 		if applied {
 			notifyProjectUsageObserver(observer, updates)
 			return nil
@@ -777,12 +795,7 @@ func (s *Store) rebuildProjectUsageDirect(ctx context.Context) error {
 		s.projectUsage.markUnavailable(err)
 		return err
 	}
-	coarsePeriods, err := s.listAllKnownRollupPeriods()
-	if err != nil {
-		s.projectUsage.markUnavailable(err)
-		return err
-	}
-	byDay := make(map[string]map[string]int64, len(days)+len(coarsePeriods))
+	byDay := make(map[string]map[string]int64, len(days))
 	for _, day := range days {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			s.projectUsage.markUnavailable(ctxErr)
@@ -797,21 +810,38 @@ func (s *Store) rebuildProjectUsageDirect(ctx context.Context) error {
 			byDay[day] = dayUsage
 		}
 	}
-	for _, ref := range coarsePeriods {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			s.projectUsage.markUnavailable(ctxErr)
-			return ctxErr
+
+	var (
+		observer ProjectUsageObserver
+		updates  []projectUsageUpdate
+	)
+	rollupErr := func() error {
+		s.rollupWriteMu.Lock()
+		defer s.rollupWriteMu.Unlock()
+
+		coarsePeriods, listErr := s.listAllKnownRollupPeriods()
+		if listErr != nil {
+			return listErr
 		}
-		periodUsage, partErr := s.computeRollupPeriodUsage(ctx, ref.resolution.Name, ref.periodKey)
-		if partErr != nil {
-			s.projectUsage.markUnavailable(partErr)
-			return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", ref.resolution.Name, ref.periodKey, partErr)
+		for _, ref := range coarsePeriods {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			periodUsage, partErr := s.computeRollupPeriodUsage(ctx, ref.resolution.Name, ref.periodKey)
+			if partErr != nil {
+				return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", ref.resolution.Name, ref.periodKey, partErr)
+			}
+			if len(periodUsage) > 0 {
+				byDay[rollupHandleKey(ref.resolution.Name, ref.periodKey)] = periodUsage
+			}
 		}
-		if len(periodUsage) > 0 {
-			byDay[rollupHandleKey(ref.resolution.Name, ref.periodKey)] = periodUsage
-		}
+		observer, updates = s.projectUsage.replaceAll(byDay)
+		return nil
+	}()
+	if rollupErr != nil {
+		s.projectUsage.markUnavailable(rollupErr)
+		return rollupErr
 	}
-	observer, updates := s.projectUsage.replaceAll(byDay)
 	notifyProjectUsageObserver(observer, updates)
 	return nil
 }
@@ -889,12 +919,25 @@ func (s *Store) reconcileRollupPeriodUsage(ctx context.Context, resolutionName, 
 	if s == nil || s.projectUsage == nil || resolutionName == "" || periodKey == "" {
 		return nil
 	}
-	periodUsage, err := s.computeRollupPeriodUsage(ctx, resolutionName, periodKey)
+	var (
+		observer ProjectUsageObserver
+		updates  []projectUsageUpdate
+	)
+	err := func() error {
+		s.rollupWriteMu.Lock()
+		defer s.rollupWriteMu.Unlock()
+
+		periodUsage, computeErr := s.computeRollupPeriodUsage(ctx, resolutionName, periodKey)
+		if computeErr != nil {
+			return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", resolutionName, periodKey, computeErr)
+		}
+		observer, updates = s.projectUsage.replaceDay(rollupHandleKey(resolutionName, periodKey), periodUsage)
+		return nil
+	}()
 	if err != nil {
 		s.projectUsage.markUnavailable(err)
-		return fmt.Errorf("reconcile project usage for rollup %q/%q: %w", resolutionName, periodKey, err)
+		return err
 	}
-	observer, updates := s.projectUsage.replaceDay(rollupHandleKey(resolutionName, periodKey), periodUsage)
 	notifyProjectUsageObserver(observer, updates)
 	return nil
 }

@@ -813,10 +813,10 @@ func TestProjectUsageCoarseRollupsAddPruneReconcileAndKeyIsolation(t *testing.T)
 		expectedProj2    = 3 * metricBucketRowFixedBytes
 	)
 
-	require.NoError(t, store.withWriteRollupPartition(res1h, "2026-01", func(db *sql.DB) error {
+	require.NoError(t, store.withWriteRollupPartitionUsage(res1h, "2026-01", func(db *sql.DB) (map[string]int64, error) {
 		tx, txErr := db.BeginTx(ctx, nil)
 		if txErr != nil {
-			return txErr
+			return nil, txErr
 		}
 		defer func() { _ = tx.Rollback() }()
 
@@ -828,7 +828,7 @@ func TestProjectUsageCoarseRollupsAddPruneReconcileAndKeyIsolation(t *testing.T)
 			snapshotSeriesID, "1", "web.coarse_latency", "distribution",
 			bytes.Repeat([]byte{1}, 16), int64(1767225600), int64(1767229200),
 		); execErr != nil {
-			return execErr
+			return nil, execErr
 		}
 		if _, execErr := tx.ExecContext(ctx, `
 			INSERT INTO metric_buckets (series_id, bucket_ts, count, sum, min, max, last, sketch)
@@ -844,9 +844,15 @@ func TestProjectUsageCoarseRollupsAddPruneReconcileAndKeyIsolation(t *testing.T)
 			proj2SeriesID,
 			proj2SeriesID,
 		); execErr != nil {
-			return execErr
+			return nil, execErr
 		}
-		return tx.Commit()
+		if commitErr := tx.Commit(); commitErr != nil {
+			return nil, commitErr
+		}
+		return map[string]int64{
+			"1": expectedProj1,
+			"2": expectedProj2,
+		}, nil
 	}))
 
 	computed, err := store.computeRollupPeriodUsage(ctx, "1h", "2026-01")
@@ -861,9 +867,7 @@ func TestProjectUsageCoarseRollupsAddPruneReconcileAndKeyIsolation(t *testing.T)
 	assert.Equal(t, "rollup:1h:2026-01", rollupKey)
 	assert.NotEqual(t, "2026-01-01", rollupKey)
 
-	// Apply live rollup usage delta and assert ReconcileProjectUsage reproduces it exactly.
-	store.applyPartitionUsageDelta(rollupKey, computed)
-
+	// Live serialized write+delta accounting must match ReconcileProjectUsage byte-for-byte.
 	withRollupProj1, err := store.ProjectRetainedBytes("1")
 	require.NoError(t, err)
 	withRollupProj2, err := store.ProjectRetainedBytes("2")
@@ -928,4 +932,104 @@ func TestProjectUsageCoarseRollupsAddPruneReconcileAndKeyIsolation(t *testing.T)
 	require.NoError(t, err)
 	assert.Zero(t, finalProj1)
 	assert.Zero(t, finalProj2)
+}
+
+func TestProjectUsageConcurrentWarmupAndRollupWritesNeverDoubleCount(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := openTestUsageStore(t, dataDir, 30)
+	defer func() { _ = store.Close() }()
+
+	res1h, ok := config.MetricResolutionByName("1h")
+	require.True(t, ok)
+
+	// Seed the series snapshot row once before concurrent bucket writes.
+	const seriesID = int64(8101)
+	require.NoError(t, store.withWriteRollupPartition(res1h, "2026-02", func(db *sql.DB) error {
+		_, err := db.ExecContext(ctx, `
+			INSERT INTO metric_series (
+				series_id, project_id, name, metric_type, unit, service, server_id,
+				environment, release, attrs_canonical, attrs_hash, first_seen_ts, last_seen_ts
+			) VALUES (?, '1', 'web.concurrent_rollup', 'distribution', '', '', '', '', '', '{}', ?, 1769904000, 1769904000)`,
+			seriesID, bytes.Repeat([]byte{2}, 16),
+		)
+		return err
+	}))
+
+	const (
+		numWriters    = 4
+		writesPerWork = 15
+		sketchLen     = 48
+		bytesPerRow   = metricBucketRowFixedBytes + sketchLen
+	)
+
+	stopWarmup := make(chan struct{})
+	errCh := make(chan error, 32)
+	var warmupWG sync.WaitGroup
+	for range 2 {
+		warmupWG.Go(func() {
+			for {
+				select {
+				case <-stopWarmup:
+					return
+				default:
+				}
+				if err := store.warmProjectUsageRollupPeriod(ctx, "1h", "2026-02"); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		})
+	}
+
+	var writerWG sync.WaitGroup
+	for worker := range numWriters {
+		writerWG.Go(func() {
+			for iter := range writesPerWork {
+				bucketTS := int64(1769904000 + (worker*writesPerWork+iter)*3600)
+				if err := store.withWriteRollupPartitionUsage(res1h, "2026-02", func(db *sql.DB) (map[string]int64, error) {
+					tx, txErr := db.BeginTx(ctx, nil)
+					if txErr != nil {
+						return nil, txErr
+					}
+					defer func() { _ = tx.Rollback() }()
+					if _, execErr := tx.ExecContext(ctx, `
+						INSERT INTO metric_buckets (series_id, bucket_ts, count, sum, min, max, last, sketch)
+						VALUES (?, ?, 1, 1.0, 1.0, 1.0, 1.0, ?)`,
+						seriesID, bucketTS, bytes.Repeat([]byte("K"), sketchLen),
+					); execErr != nil {
+						return nil, execErr
+					}
+					if commitErr := tx.Commit(); commitErr != nil {
+						return nil, commitErr
+					}
+					return map[string]int64{"1": bytesPerRow}, nil
+				}); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		})
+	}
+
+	writerWG.Wait()
+	close(stopWarmup)
+	warmupWG.Wait()
+	close(errCh)
+
+	for runErr := range errCh {
+		require.NoError(t, runErr)
+	}
+
+	expectedTotal := int64(numWriters * writesPerWork * bytesPerRow)
+	liveTotal, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, expectedTotal, liveTotal, "concurrent warmup + serialized rollup writes must never double-count")
+
+	require.NoError(t, store.ReconcileProjectUsage(ctx))
+	reconciledTotal, err := store.ProjectRetainedBytes("1")
+	require.NoError(t, err)
+	assert.Equal(t, expectedTotal, reconciledTotal)
 }

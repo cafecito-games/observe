@@ -186,8 +186,9 @@ type Store struct {
 	partWriteMu sync.Mutex
 	writeDBs    map[string]*sql.DB
 
-	rollupWriteMu  sync.Mutex
-	rollupWriteDBs map[string]*sql.DB
+	rollupWriteMu     sync.Mutex
+	rollupWriteDBs    map[string]*sql.DB
+	rollupLifecycleMu sync.RWMutex
 
 	warnedRollupPathsMu sync.Mutex
 	warnedRollupPaths   map[string]struct{}

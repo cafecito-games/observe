@@ -298,6 +298,31 @@ func (s *Store) validateRollupMeta(
 		)
 	}
 
+	expectedStart, expectedEnd, valid := parseRollupPeriodBounds(res.PartitionPeriod, periodKey)
+	if !valid {
+		return rollupdb.GetRollupMetaRow{}, fmt.Errorf(
+			"%w in %q: invalid rollup period %q for resolution %q",
+			errRollupMetaMismatch, path, periodKey, res.Name,
+		)
+	}
+	if meta.PeriodStartTs != expectedStart.Unix() || meta.PeriodEndTs != expectedEnd.Unix() {
+		s.logger().Warn("refusing coarse rollup partition with mismatched period bounds",
+			"path", path,
+			"resolution", res.Name,
+			"period", periodKey,
+			"expected_start_ts", expectedStart.Unix(),
+			"actual_start_ts", meta.PeriodStartTs,
+			"expected_end_ts", expectedEnd.Unix(),
+			"actual_end_ts", meta.PeriodEndTs,
+		)
+		return rollupdb.GetRollupMetaRow{}, fmt.Errorf(
+			"%w in %q: period %q expects [%d, %d), got [%d, %d)",
+			errRollupMetaMismatch, path, periodKey,
+			expectedStart.Unix(), expectedEnd.Unix(),
+			meta.PeriodStartTs, meta.PeriodEndTs,
+		)
+	}
+
 	return meta, nil
 }
 
@@ -404,6 +429,21 @@ func (s *Store) withWriteRollupPartition(
 	periodKey string,
 	fn func(db *sql.DB) error,
 ) error {
+	return s.withWriteRollupPartitionUsage(res, periodKey, func(db *sql.DB) (map[string]int64, error) {
+		return nil, fn(db)
+	})
+}
+
+// withWriteRollupPartitionUsage opens (creating lazily if absent) the coarse
+// rollup partition for (res, periodKey), invokes fn while holding
+// rollupWriteMu, and atomically applies any returned per-project usage deltas
+// before releasing rollupWriteMu so concurrent warmup/reconciliation scans
+// cannot observe committed SQLite rows without their live usage delta.
+func (s *Store) withWriteRollupPartitionUsage(
+	res config.MetricResolution,
+	periodKey string,
+	fn func(db *sql.DB) (map[string]int64, error),
+) error {
 	if s.readOnly {
 		return ErrReadOnly
 	}
@@ -416,71 +456,94 @@ func (s *Store) withWriteRollupPartition(
 		return fmt.Errorf("invalid rollup period %q for resolution %q", periodKey, canonicalRes.Name)
 	}
 
-	s.rollupWriteMu.Lock()
-	defer s.rollupWriteMu.Unlock()
+	var (
+		observer ProjectUsageObserver
+		updates  []projectUsageUpdate
+	)
 
-	if s.closed.Load() {
-		return ErrReadOnly
-	}
+	err := func() error {
+		s.rollupWriteMu.Lock()
+		defer s.rollupWriteMu.Unlock()
 
-	key := rollupHandleKey(canonicalRes.Name, periodKey)
-	if db, exists := s.rollupWriteDBs[key]; exists {
-		return fn(db)
-	}
-
-	if err := ensurePrivateDir(s.rollupTierDir(canonicalRes.Name)); err != nil {
-		return fmt.Errorf("create rollup tier directory %q: %w", canonicalRes.Name, err)
-	}
-
-	path := s.rollupPartitionPath(canonicalRes.Name, periodKey)
-	ctx := context.Background()
-	createdNew := false
-
-	_, statErr := os.Stat(path)
-	switch {
-	case errors.Is(statErr, os.ErrNotExist):
-		if err := s.createNewRollupPartitionFile(ctx, canonicalRes, periodStart, periodEnd, path); err != nil {
-			return err
+		if s.closed.Load() {
+			return ErrReadOnly
 		}
-		createdNew = true
-	case statErr != nil:
-		return fmt.Errorf("stat rollup partition %q: %w", path, statErr)
-	default:
-		// Probe read-only before opening for write so missing-meta,
-		// mismatched-resolution, or future-schema files are never mutated.
-		probeDB, probeErr := openReaderDB(path, false)
-		if probeErr != nil {
-			return fmt.Errorf("open rollup partition %q: %w", path, probeErr)
-		}
-		_, metaErr := s.validateRollupMeta(ctx, probeDB, path, canonicalRes, periodKey)
-		_ = probeDB.Close()
-		if metaErr != nil {
-			return metaErr
-		}
-	}
 
-	db, err := openWriterDB(path)
+		key := rollupHandleKey(canonicalRes.Name, periodKey)
+		db, exists := s.rollupWriteDBs[key]
+		if !exists {
+			if err := ensurePrivateDir(s.rollupTierDir(canonicalRes.Name)); err != nil {
+				return fmt.Errorf("create rollup tier directory %q: %w", canonicalRes.Name, err)
+			}
+
+			path := s.rollupPartitionPath(canonicalRes.Name, periodKey)
+			ctx := context.Background()
+			createdNew := false
+
+			_, statErr := os.Stat(path)
+			switch {
+			case errors.Is(statErr, os.ErrNotExist):
+				s.rollupLifecycleMu.Lock()
+				createErr := s.createNewRollupPartitionFile(ctx, canonicalRes, periodStart, periodEnd, path)
+				if createErr == nil {
+					_ = s.closeReadRollupPartition(canonicalRes.Name, periodKey)
+				}
+				s.rollupLifecycleMu.Unlock()
+				if createErr != nil {
+					return createErr
+				}
+				createdNew = true
+			case statErr != nil:
+				return fmt.Errorf("stat rollup partition %q: %w", path, statErr)
+			default:
+				// Probe read-only before opening for write so missing-meta,
+				// mismatched-resolution, or future-schema files are never mutated.
+				probeDB, probeErr := openReaderDB(path, false)
+				if probeErr != nil {
+					return fmt.Errorf("open rollup partition %q: %w", path, probeErr)
+				}
+				_, metaErr := s.validateRollupMeta(ctx, probeDB, path, canonicalRes, periodKey)
+				_ = probeDB.Close()
+				if metaErr != nil {
+					return metaErr
+				}
+			}
+
+			openedDB, openErr := openWriterDB(path)
+			if openErr != nil {
+				return openErr
+			}
+			if _, metaErr := s.validateRollupMeta(ctx, openedDB, path, canonicalRes, periodKey); metaErr != nil {
+				_ = openedDB.Close()
+				return metaErr
+			}
+			if !createdNew {
+				if _, execErr := openedDB.ExecContext(ctx, rollupSchemaSQL); execErr != nil {
+					_ = openedDB.Close()
+					return fmt.Errorf("ensure rollup schema for %q: %w", path, execErr)
+				}
+			}
+			if s.rollupWriteDBs == nil {
+				s.rollupWriteDBs = make(map[string]*sql.DB)
+			}
+			s.rollupWriteDBs[key] = openedDB
+			db = openedDB
+		}
+
+		deltas, fnErr := fn(db)
+		if fnErr != nil {
+			return fnErr
+		}
+		if len(deltas) > 0 && s.projectUsage != nil {
+			observer, updates = s.projectUsage.applyDayDelta(key, deltas)
+		}
+		return nil
+	}()
 	if err != nil {
 		return err
 	}
-	if _, err := s.validateRollupMeta(ctx, db, path, canonicalRes, periodKey); err != nil {
-		_ = db.Close()
-		return err
-	}
-	if !createdNew {
-		if _, err := db.ExecContext(ctx, rollupSchemaSQL); err != nil {
-			_ = db.Close()
-			return fmt.Errorf("ensure rollup schema for %q: %w", path, err)
-		}
-	}
-	if createdNew {
-		_ = s.closeReadRollupPartition(canonicalRes.Name, periodKey)
-	}
-	if s.rollupWriteDBs == nil {
-		s.rollupWriteDBs = make(map[string]*sql.DB)
-	}
-	s.rollupWriteDBs[key] = db
-	return fn(db)
+	notifyProjectUsageObserver(observer, updates)
+	return nil
 }
 
 func (s *Store) closeWriteRollupPartition(resolutionName, periodKey string) error {
@@ -501,10 +564,12 @@ func (s *Store) closeReadRollupPartition(resolutionName, periodKey string) error
 	return s.closeReadPartition(rollupHandleKey(resolutionName, periodKey))
 }
 
-// withReadRollupPartition acquires an RLock on the coarse rollup partition's
-// shared read handle and invokes fn. Missing tier directories or absent period
-// files are not errors and skip fn; corrupt files, permission errors, and
-// invalid rollup_meta surface their error to the caller.
+// withReadRollupPartition acquires an RLock on rollupLifecycleMu and the coarse
+// rollup partition's shared read handle, then invokes fn. Holding
+// rollupLifecycleMu.RLock() prevents pruneRollupPeriod from unlinking a file
+// between existence check, handle open, and fn execution. Missing tier
+// directories or absent period files are not errors and skip fn; corrupt files,
+// permission errors, and invalid rollup_meta surface their error to the caller.
 func (s *Store) withReadRollupPartition(
 	res config.MetricResolution,
 	periodKey string,
@@ -517,6 +582,9 @@ func (s *Store) withReadRollupPartition(
 	if _, _, valid := parseRollupPeriodBounds(canonicalRes.PartitionPeriod, periodKey); !valid {
 		return fmt.Errorf("invalid rollup period %q for resolution %q", periodKey, canonicalRes.Name)
 	}
+
+	s.rollupLifecycleMu.RLock()
+	defer s.rollupLifecycleMu.RUnlock()
 
 	for range maxReadHandleAcquireAttempts {
 		handle, err := s.getOrOpenReadRollupPartition(canonicalRes, periodKey)
@@ -705,24 +773,51 @@ func (s *Store) inspectRollupMeta(
 	return meta, found, nil
 }
 
-// pruneRollupPeriod closes any cached read and write handles for the coarse
+// pruneRollupPeriod closes any cached write and read handles for the coarse
 // partition, removes its SQLite file and sidecars, and drops its per-project
-// retained byte contribution. Missing files are tolerated so pruning is
-// idempotent; if unlinking fails, the usage contribution is left intact.
+// retained byte contribution while holding rollupWriteMu and rollupLifecycleMu
+// so no concurrent reader or writer can reopen or unlink-race the file. Missing
+// files are tolerated so pruning is idempotent; if unlinking fails, the usage
+// contribution is left intact.
 func (s *Store) pruneRollupPeriod(resolutionName, periodKey string) error {
-	if err := s.closeWriteRollupPartition(resolutionName, periodKey); err != nil {
-		return err
-	}
-	if err := s.closeReadRollupPartition(resolutionName, periodKey); err != nil {
-		return err
-	}
+	key := rollupHandleKey(resolutionName, periodKey)
 
-	dbPath := s.rollupPartitionPath(resolutionName, periodKey)
-	for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal"} {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	var (
+		observer ProjectUsageObserver
+		updates  []projectUsageUpdate
+	)
+
+	err := func() error {
+		s.rollupWriteMu.Lock()
+		defer s.rollupWriteMu.Unlock()
+
+		s.rollupLifecycleMu.Lock()
+		defer s.rollupLifecycleMu.Unlock()
+
+		if db, ok := s.rollupWriteDBs[key]; ok {
+			delete(s.rollupWriteDBs, key)
+			if err := db.Close(); err != nil {
+				return err
+			}
+		}
+		if err := s.closeReadRollupPartition(resolutionName, periodKey); err != nil {
 			return err
 		}
+
+		dbPath := s.rollupPartitionPath(resolutionName, periodKey)
+		for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal"} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		if s.projectUsage != nil {
+			observer, updates = s.projectUsage.replaceDay(key, nil)
+		}
+		return nil
+	}()
+	if err != nil {
+		return err
 	}
-	s.removePartitionUsage(rollupHandleKey(resolutionName, periodKey))
+	notifyProjectUsageObserver(observer, updates)
 	return nil
 }

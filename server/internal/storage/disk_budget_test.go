@@ -378,3 +378,53 @@ func TestPruneForDiskPressurePrunesAllDailyPartitionsBeforeCoarseRollups(t *test
 	_, err = os.Stat(store.partitionPath("2026-12-10"))
 	require.NoError(t, err, "today's partition must never be pruned")
 }
+
+func TestPruneForDiskPressureFlushesQueuedTodayBeforeTouchingCoarseRollups(t *testing.T) {
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 30
+		cfg.FlushInterval = time.Hour
+	})
+	ctx := context.Background()
+
+	res1h, ok := config.MetricResolutionByName("1h")
+	require.True(t, ok)
+
+	yesterday := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	// Only yesterday exists on disk initially; a completed coarse period also exists.
+	ingestDayData(t, store, yesterday, 256<<10)
+	seedRollupFileWithPayload(t, store, res1h, "2025-01", 128<<10)
+
+	// Queue an envelope for today WITHOUT flushing so 2026-12-10.db is not on disk yet.
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Logs: []model.LogRecord{{
+			Timestamp: today,
+			ProjectID: "1",
+			Level:     "info",
+			Service:   "gameserver",
+			Body:      "queued today log before disk pressure",
+		}},
+	}))
+	_, err := os.Stat(store.partitionPath("2026-12-10"))
+	require.True(t, os.IsNotExist(err), "today's partition should still be unflushed before PruneForDiskPressure")
+
+	beforeUsage, err := store.DiskUsageBytes()
+	require.NoError(t, err)
+
+	// Target below current usage by less than yesterday's attachment size so
+	// pruning yesterday alone meets the target once today is flushed.
+	targetBytes := beforeUsage - (128 << 10)
+	pruned, updated, err := store.PruneForDiskPressure(ctx, today, nil, targetBytes)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pruned)
+	assert.Less(t, updated, targetBytes)
+
+	_, err = os.Stat(store.partitionPath("2026-12-10"))
+	require.NoError(t, err, "queued write for today must be flushed to disk")
+	_, err = os.Stat(store.partitionPath("2026-12-09"))
+	assert.True(t, os.IsNotExist(err), "yesterday's daily partition must be pruned first once today exists")
+	_, err = os.Stat(store.rollupPartitionPath("1h", "2025-01"))
+	require.NoError(t, err, "coarse rollup partition must survive because pruning yesterday met the target")
+}
