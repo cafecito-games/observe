@@ -21,6 +21,10 @@ const (
 	// TypeAbsence fires when a metric produces zero samples over a lookback window.
 	TypeAbsence = "absence"
 
+	// TypePercentChange evaluates the relative percent change of a metric
+	// aggregate or matching log count against a previous or lagged baseline window.
+	TypePercentChange = "percent_change"
+
 	// UnknownRuleTypeLabel is the fallback metric label used for unrecognized
 	// rule types so self-telemetry attribute cardinality stays bounded.
 	UnknownRuleTypeLabel = "other"
@@ -50,6 +54,7 @@ type RuleTypeSpec struct {
 
 var (
 	comparisonOperators = []string{">", ">=", "<", "<=", "=="}
+	baselines           = []string{BaselinePrevious, BaselineLag}
 
 	ruleTypeRegistry = []RuleTypeSpec{
 		{
@@ -196,4 +201,16 @@ func ComparisonOperators() []string {
 // comparison operator.
 func IsValidComparisonOperator(op string) bool {
 	return slices.Contains(comparisonOperators, op)
+}
+
+// Baselines returns a fresh slice containing the allowed percent_change
+// baseline modes.
+func Baselines() []string {
+	return slices.Clone(baselines)
+}
+
+// IsValidBaseline reports whether baseline is an allowed percent_change
+// baseline mode.
+func IsValidBaseline(baseline string) bool {
+	return slices.Contains(baselines, baseline)
 }

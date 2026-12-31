@@ -4,6 +4,8 @@
 package alertrule_test
 
 import (
+	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -403,6 +405,863 @@ func TestRuleSetFileValidate(t *testing.T) {
 			`invalid ruleset name "BadName" (must match ^[a-z0-9][a-z0-9_-]{0,63}$)`,
 			`alerts.rules[BadName/bad-absence]: metric is required for absence rule`,
 		}, "\n")
+		assert.Equal(t, want, err.Error())
+	})
+}
+
+func TestValidatePercentChangeRule(t *testing.T) {
+	t.Parallel()
+
+	const label = "alerts.rules[oakhaven-server/latency-spike]"
+
+	tests := []struct {
+		name     string
+		rule     alertrule.AlertRuleEntry
+		label    string
+		wantErrs []string
+	}{
+		{
+			name: "valid metric form with previous baseline",
+			rule: alertrule.AlertRuleEntry{
+				ID:                 "latency-spike",
+				Type:               alertrule.TypePercentChange,
+				Metric:             "game.tick.duration_ms",
+				Agg:                "p99",
+				Window:             5 * time.Minute,
+				Baseline:           alertrule.BaselinePrevious,
+				Op:                 ">",
+				ChangePercent:      new(float64(100)),
+				MinSamples:         new(int64(10)),
+				MinBaselineSamples: new(int64(10)),
+				Floor:              new(float64(1.0)),
+			},
+			label: label,
+		},
+		{
+			name: "valid metric form with lag baseline",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "weekly-regression",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "http.duration_ms",
+				Agg:           "p95",
+				Window:        time.Hour,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(168 * time.Hour),
+				Op:            ">=",
+				ChangePercent: new(float64(50)),
+			},
+			label: label,
+		},
+		{
+			name: "valid lag equal to explicit window",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "adjacent-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "http.duration_ms",
+				Agg:           "avg",
+				Window:        5 * time.Minute,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(5 * time.Minute),
+				Op:            ">",
+				ChangePercent: new(float64(25)),
+			},
+			label: label,
+		},
+		{
+			name: "valid lag equal to default window when window omitted",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "adjacent-default-window",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "http.duration_ms",
+				Agg:           "avg",
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(alertrule.DefaultWindow),
+				Op:            ">",
+				ChangePercent: new(float64(25)),
+			},
+			label: label,
+		},
+		{
+			name: "valid negative change_percent with less-than operator for collapse detection",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "traffic-collapse",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "http.requests",
+				Agg:           "sum",
+				Window:        5 * time.Minute,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(24 * time.Hour),
+				Op:            "<",
+				ChangePercent: new(float64(-50)),
+			},
+			label: label,
+		},
+		{
+			name: "valid negative change_percent with less-than-or-equal operator",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "traffic-drop",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "http.requests",
+				Agg:           "sum",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            "<=",
+				ChangePercent: new(float64(-25)),
+			},
+			label: label,
+		},
+		{
+			name: "valid positive change_percent with less-than operator",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "slow-growth",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "http.requests",
+				Agg:           "sum",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            "<",
+				ChangePercent: new(float64(10)),
+			},
+			label: label,
+		},
+		{
+			name: "valid equal operator with non-zero positive and negative change_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "exact-change",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "http.requests",
+				Agg:           "sum",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            "==",
+				ChangePercent: new(float64(-50)),
+			},
+			label: label,
+		},
+		{
+			name: "valid explicit zero sample guards and zero floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:                 "zero-optout",
+				Type:               alertrule.TypePercentChange,
+				Metric:             "game.tick.duration_ms",
+				Agg:                "p99",
+				Baseline:           alertrule.BaselinePrevious,
+				Op:                 ">",
+				ChangePercent:      new(float64(100)),
+				MinSamples:         new(int64(0)),
+				MinBaselineSamples: new(int64(0)),
+				Floor:              new(float64(0)),
+			},
+			label: label,
+		},
+		{
+			name: "valid log form with levels",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "log-levels",
+				Type:          alertrule.TypePercentChange,
+				Levels:        []string{"error", "fatal"},
+				Where:         map[string]string{"env": "prod"},
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label: label,
+		},
+		{
+			name: "valid log form with service only",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "log-service",
+				Type:          alertrule.TypePercentChange,
+				Service:       "gameserver",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label: label,
+		},
+		{
+			name: "valid log form with server_id only",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "log-server-id",
+				Type:          alertrule.TypePercentChange,
+				ServerID:      "node-1",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label: label,
+		},
+		{
+			name: "valid log form with search query q only",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "log-search",
+				Type:          alertrule.TypePercentChange,
+				Search:        "timeout",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label: label,
+		},
+		{
+			name: "rejects missing baseline",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "missing-baseline",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: baseline is required`},
+		},
+		{
+			name: "rejects invalid baseline value",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "invalid-baseline",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      "seasonal",
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: invalid baseline "seasonal" (must be "previous" or "lag")`},
+		},
+		{
+			name: "rejects baseline lag with unset lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "missing-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselineLag,
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag is required when baseline is "lag"`},
+		},
+		{
+			name: "rejects baseline lag with explicit zero lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "zero-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(time.Duration(0)),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag must be positive when baseline is "lag"`},
+		},
+		{
+			name: "rejects baseline lag with negative lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(-time.Hour),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag must not be negative`},
+		},
+		{
+			name: "rejects baseline previous with explicit zero lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "previous-with-zero-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Lag:           new(time.Duration(0)),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag must not be set when baseline is "previous"`},
+		},
+		{
+			name: "rejects baseline previous with positive lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "previous-with-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Lag:           new(time.Hour),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag must not be set when baseline is "previous"`},
+		},
+		{
+			name: "rejects baseline previous with negative lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "previous-with-neg-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Lag:           new(-time.Minute),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label: label,
+			wantErrs: []string{
+				label + `: lag must not be negative`,
+				label + `: lag must not be set when baseline is "previous"`,
+			},
+		},
+		{
+			name: "rejects overlapping baseline when lag is less than explicit window",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "overlap-explicit",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Window:        5 * time.Minute,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(4*time.Minute + 59*time.Second),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag (4m59s) must be at least window (5m0s) to avoid overlapping baseline`},
+		},
+		{
+			name: "rejects overlapping baseline when lag is less than default window",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "overlap-default",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(30 * time.Second),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag (30s) must be at least window (1m0s) to avoid overlapping baseline`},
+		},
+		{
+			name: "does not emit spurious overlap error when window is negative",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-window",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Window:        -time.Minute,
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(30 * time.Second),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label: label,
+		},
+		{
+			name: "rejects nil change_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:       "nil-change",
+				Type:     alertrule.TypePercentChange,
+				Metric:   "m",
+				Agg:      "p99",
+				Baseline: alertrule.BaselinePrevious,
+				Op:       ">",
+			},
+			label:    label,
+			wantErrs: []string{label + `: change_percent is required`},
+		},
+		{
+			name: "rejects NaN change_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "nan-change",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(math.NaN()),
+			},
+			label:    label,
+			wantErrs: []string{label + `: change_percent must be a finite number`},
+		},
+		{
+			name: "rejects positive Inf change_percent",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "pos-inf-change",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(math.Inf(1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: change_percent must be a finite number`},
+		},
+		{
+			name: "rejects negative Inf change_percent with less-than",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-inf-change",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            "<",
+				ChangePercent: new(math.Inf(-1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: change_percent must be a finite number`},
+		},
+		{
+			name: "rejects negative change_percent with > operator",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-change-gt",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(-10)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: change_percent must be positive for op ">"`},
+		},
+		{
+			name: "rejects negative change_percent with >= operator",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-change-gte",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">=",
+				ChangePercent: new(float64(-10)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: change_percent must be positive for op ">="`},
+		},
+		{
+			name: "rejects invalid op",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "bad-op",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            "!=",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: invalid op "!="`},
+		},
+		{
+			name: "rejects empty op",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "empty-op",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: invalid op ""`},
+		},
+		{
+			name: "rejects both metric and log forms with levels",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "both-levels",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Levels:        []string{"error"},
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: cannot combine metric fields (metric, agg) with log fields (levels, service, server_id, q)`},
+		},
+		{
+			name: "rejects both metric and log forms with service",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "both-service",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Service:       "api",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: cannot combine metric fields (metric, agg) with log fields (levels, service, server_id, q)`},
+		},
+		{
+			name: "rejects both metric and log forms with server_id",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "both-server-id",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				ServerID:      "node-1",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: cannot combine metric fields (metric, agg) with log fields (levels, service, server_id, q)`},
+		},
+		{
+			name: "rejects both metric and log forms with search q",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "both-search",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Search:        "timeout",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: cannot combine metric fields (metric, agg) with log fields (levels, service, server_id, q)`},
+		},
+		{
+			name: "rejects neither metric nor log form even when where is set",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neither-form",
+				Type:          alertrule.TypePercentChange,
+				Where:         map[string]string{"env": "prod"},
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: must specify either metric and agg, or log selectors (levels, service, server_id, q)`},
+		},
+		{
+			name: "rejects metric without agg",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "metric-no-agg",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "game.tick.duration_ms",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: agg is required when metric is set`},
+		},
+		{
+			name: "rejects agg without metric",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "agg-no-metric",
+				Type:          alertrule.TypePercentChange,
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: metric is required when agg is set`},
+		},
+		{
+			name: "rejects negative min_samples",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-min-samples",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+				MinSamples:    new(int64(-1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: min_samples must not be negative`},
+		},
+		{
+			name: "rejects negative min_baseline_samples",
+			rule: alertrule.AlertRuleEntry{
+				ID:                 "neg-min-baseline-samples",
+				Type:               alertrule.TypePercentChange,
+				Metric:             "m",
+				Agg:                "p99",
+				Baseline:           alertrule.BaselinePrevious,
+				Op:                 ">",
+				ChangePercent:      new(float64(50)),
+				MinBaselineSamples: new(int64(-1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: min_baseline_samples must not be negative`},
+		},
+		{
+			name: "rejects negative floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-floor",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+				Floor:         new(float64(-0.01)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: floor must not be negative`},
+		},
+		{
+			name: "rejects NaN floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "nan-floor",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+				Floor:         new(math.NaN()),
+			},
+			label:    label,
+			wantErrs: []string{label + `: floor must be a finite number`},
+		},
+		{
+			name: "rejects positive Inf floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "pos-inf-floor",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+				Floor:         new(math.Inf(1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: floor must be a finite number`},
+		},
+		{
+			name: "rejects negative Inf floor",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "neg-inf-floor",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+				Floor:         new(math.Inf(-1)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: floor must be a finite number`},
+		},
+		{
+			name: "empty label omits prefix cleanly",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "unlabeled",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Op:            ">",
+				ChangePercent: new(float64(50)),
+			},
+			label:    "",
+			wantErrs: []string{`baseline is required`},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			errs := alertrule.ValidatePercentChangeRule(tc.rule, tc.label)
+			if len(tc.wantErrs) == 0 {
+				assert.Empty(t, errs)
+				return
+			}
+			require.Len(t, errs, len(tc.wantErrs))
+			for index, want := range tc.wantErrs {
+				assert.Equal(t, want, errs[index].Error())
+			}
+		})
+	}
+
+	t.Run("rejects zero and negative zero change_percent for every comparison operator", func(t *testing.T) {
+		t.Parallel()
+
+		negZero := math.Copysign(0, -1)
+		for _, op := range alertrule.ComparisonOperators() {
+			for _, value := range []float64{0, negZero} {
+				errs := alertrule.ValidatePercentChangeRule(alertrule.AlertRuleEntry{
+					ID:            "zero-change",
+					Type:          alertrule.TypePercentChange,
+					Metric:        "m",
+					Agg:           "p99",
+					Baseline:      alertrule.BaselinePrevious,
+					Op:            op,
+					ChangePercent: new(value),
+				}, label)
+				require.Len(t, errs, 1, "op=%q value=%v", op, value)
+				assert.Equal(t, label+`: change_percent must not be zero`, errs[0].Error())
+			}
+		}
+	})
+
+	t.Run("deterministic multi-error ordering", func(t *testing.T) {
+		t.Parallel()
+
+		broken := alertrule.AlertRuleEntry{
+			ID:                 "broken",
+			Type:               alertrule.TypePercentChange,
+			Lag:                new(-time.Minute),
+			Op:                 "!=",
+			MinSamples:         new(int64(-1)),
+			MinBaselineSamples: new(int64(-2)),
+			Floor:              new(float64(-5)),
+		}
+
+		want := strings.Join([]string{
+			label + `: must specify either metric and agg, or log selectors (levels, service, server_id, q)`,
+			label + `: lag must not be negative`,
+			label + `: baseline is required`,
+			label + `: invalid op "!="`,
+			label + `: change_percent is required`,
+			label + `: min_samples must not be negative`,
+			label + `: min_baseline_samples must not be negative`,
+			label + `: floor must not be negative`,
+		}, "\n")
+
+		first := errors.Join(alertrule.ValidatePercentChangeRule(broken, label)...)
+		second := errors.Join(alertrule.ValidatePercentChangeRule(broken, label)...)
+		require.Error(t, first)
+		require.Error(t, second)
+		assert.Equal(t, want, first.Error())
+		assert.Equal(t, first.Error(), second.Error())
+	})
+}
+
+func TestValidateRules_RejectsPercentChangeFieldsOnExistingRuleTypes(t *testing.T) {
+	t.Parallel()
+
+	baseRules := []alertrule.AlertRuleEntry{
+		{ID: "metric-rule", Type: alertrule.TypeMetricThreshold, Metric: "m", Agg: "p99", Op: ">"},
+		{ID: "log-rule", Type: alertrule.TypeLogRate, Op: ">"},
+		{ID: "issue-rule", Type: alertrule.TypeNewIssue},
+		{ID: "absence-rule", Type: alertrule.TypeAbsence, Metric: "heartbeat"},
+	}
+
+	fieldCases := []struct {
+		name      string
+		fieldName string
+		apply     func(*alertrule.AlertRuleEntry)
+	}{
+		{
+			name:      "baseline",
+			fieldName: "baseline",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Baseline = alertrule.BaselinePrevious },
+		},
+		{
+			name:      "lag_zero",
+			fieldName: "lag",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Lag = new(time.Duration(0)) },
+		},
+		{
+			name:      "lag_positive",
+			fieldName: "lag",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Lag = new(time.Hour) },
+		},
+		{
+			name:      "change_percent_zero",
+			fieldName: "change_percent",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.ChangePercent = new(float64(0)) },
+		},
+		{
+			name:      "change_percent_positive",
+			fieldName: "change_percent",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.ChangePercent = new(float64(50)) },
+		},
+		{
+			name:      "min_samples_zero",
+			fieldName: "min_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinSamples = new(int64(0)) },
+		},
+		{
+			name:      "min_samples_positive",
+			fieldName: "min_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinSamples = new(int64(10)) },
+		},
+		{
+			name:      "min_baseline_samples_zero",
+			fieldName: "min_baseline_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinBaselineSamples = new(int64(0)) },
+		},
+		{
+			name:      "min_baseline_samples_positive",
+			fieldName: "min_baseline_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinBaselineSamples = new(int64(10)) },
+		},
+		{
+			name:      "floor_zero",
+			fieldName: "floor",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Floor = new(float64(0)) },
+		},
+		{
+			name:      "floor_positive",
+			fieldName: "floor",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Floor = new(float64(1.5)) },
+		},
+	}
+
+	for _, base := range baseRules {
+		for _, fc := range fieldCases {
+			t.Run(base.Type+"/"+fc.name, func(t *testing.T) {
+				t.Parallel()
+
+				rule := base
+				fc.apply(&rule)
+				err := alertrule.ValidateRules([]alertrule.AlertRuleEntry{rule}, nil, "oakhaven-server", true)
+				require.Error(t, err)
+				want := "alerts.rules[oakhaven-server/" + base.ID + "]: " + fc.fieldName + " is not supported for " + base.Type + " rules"
+				assert.Equal(t, want, err.Error())
+			})
+		}
+	}
+
+	t.Run("all six percent_change fields rejected in deterministic order", func(t *testing.T) {
+		t.Parallel()
+
+		rule := alertrule.AlertRuleEntry{
+			ID:                 "polluted-log-rule",
+			Type:               alertrule.TypeLogRate,
+			Op:                 ">",
+			Baseline:           alertrule.BaselineLag,
+			Lag:                new(time.Duration(0)),
+			ChangePercent:      new(float64(0)),
+			MinSamples:         new(int64(0)),
+			MinBaselineSamples: new(int64(0)),
+			Floor:              new(float64(0)),
+		}
+
+		want := strings.Join([]string{
+			`alerts.rules[oakhaven-server/polluted-log-rule]: baseline is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: lag is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: change_percent is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: min_samples is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: min_baseline_samples is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: floor is not supported for log_rate rules`,
+		}, "\n")
+
+		err := alertrule.ValidateRules([]alertrule.AlertRuleEntry{rule}, nil, "oakhaven-server", true)
+		require.Error(t, err)
 		assert.Equal(t, want, err.Error())
 	})
 }
