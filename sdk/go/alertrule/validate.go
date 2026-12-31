@@ -322,8 +322,8 @@ func ValidateSeasonalBaselineRule(rule AlertRuleEntry, label string) []error {
 		}
 	}
 
-	if rule.BaselineAgg != "" && !IsValidBaselineAgg(rule.BaselineAgg) {
-		errs = append(errs, formatRuleError(label, "invalid baseline_agg %q (must be %q or %q)", rule.BaselineAgg, BaselineAggMedian, BaselineAggAvg))
+	if rule.BaselineAgg != nil && !IsValidBaselineAgg(*rule.BaselineAgg) {
+		errs = append(errs, formatRuleError(label, "invalid baseline_agg %q (must be %q or %q)", *rule.BaselineAgg, BaselineAggMedian, BaselineAggAvg))
 	}
 
 	switch {
@@ -414,7 +414,7 @@ func rejectSeasonalBaselineFields(rule AlertRuleEntry, label string) []error {
 	if rule.Periods != nil {
 		errs = append(errs, formatRuleError(label, "periods is not supported for %s rules", rule.Type))
 	}
-	if rule.BaselineAgg != "" {
+	if rule.BaselineAgg != nil {
 		errs = append(errs, formatRuleError(label, "baseline_agg is not supported for %s rules", rule.Type))
 	}
 	if rule.BandPercent != nil {

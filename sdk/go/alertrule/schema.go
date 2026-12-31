@@ -86,7 +86,7 @@ type AlertRuleEntry struct { //nolint:revive // type name preserved for OpenAPI 
 	Floor              *float64          `yaml:"floor" json:",omitempty"`
 	Period             *time.Duration    `yaml:"period" json:",omitempty"`
 	Periods            *int              `yaml:"periods" json:",omitempty"`
-	BaselineAgg        string            `yaml:"baseline_agg" json:",omitempty"`
+	BaselineAgg        *string           `yaml:"baseline_agg" json:",omitempty"`
 	BandPercent        *float64          `yaml:"band_percent" json:",omitempty"`
 	BandAbsolute       *float64          `yaml:"band_absolute" json:",omitempty"`
 	MinPeriods         *int              `yaml:"min_periods" json:",omitempty"`
@@ -133,8 +133,9 @@ func ApplyRuleDefaults(rule *AlertRuleEntry) {
 			rule.MinBaselineSamples = &minBaselineSamples
 		}
 	}
-	if rule.Type == TypeSeasonalBaseline && rule.BaselineAgg == "" {
-		rule.BaselineAgg = DefaultBaselineAgg
+	if rule.Type == TypeSeasonalBaseline && rule.BaselineAgg == nil {
+		baselineAgg := DefaultBaselineAgg
+		rule.BaselineAgg = &baselineAgg
 	}
 }
 
