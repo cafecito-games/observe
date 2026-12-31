@@ -117,13 +117,18 @@ func selectMetricResolution(
 	// recent raw data.
 	anyCoarseTierHasOnDisk := false
 	anyCoarseOverlapsPreDaily := false
+	preDailyEnd := earliestDaily
+	entirelyBeforeDaily := hasDaily && toUTC.Before(earliestDaily)
+	if entirelyBeforeDaily {
+		preDailyEnd = toUTC.Add(time.Nanosecond)
+	}
 	for _, tier := range tiers {
 		onDisk := coverage.coarsePeriods[tier.Resolution.Name]
 		earliest := earliestValidPeriodStart(tier.Resolution.PartitionPeriod, onDisk)
 		if !earliest.IsZero() {
 			anyCoarseTierHasOnDisk = true
-			if hasDaily && fromUTC.Before(earliestDaily) && !fromUTC.Before(earliest) &&
-				coarseHasOnDiskPeriodOverlapping(tier.Resolution.PartitionPeriod, onDisk, fromUTC, earliestDaily) {
+			if hasDaily && fromUTC.Before(earliestDaily) && (!fromUTC.Before(earliest) || entirelyBeforeDaily) &&
+				coarseHasOnDiskPeriodOverlapping(tier.Resolution.PartitionPeriod, onDisk, fromUTC, preDailyEnd) {
 				anyCoarseOverlapsPreDaily = true
 			}
 		}

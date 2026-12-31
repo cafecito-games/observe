@@ -1140,4 +1140,25 @@ func TestLaterRollupStartingAfterFromDoesNotDisplaceRetainedRawData(t *testing.T
 	require.Len(t, res.Series[0].Points, 2, "must include both sealed Jan 2 and live unsealed Jan 3 samples")
 	assert.InDelta(t, 10.0, res.Series[0].Points[0].Values["avg"], 1e-9)
 	assert.InDelta(t, 99.0, res.Series[0].Points[1].Values["avg"], 1e-9)
+
+	// Now prune Jan 2 under disk pressure so Jan 3 is the earliest remaining
+	// daily partition. Querying Dec 31..Jan 2 23:59 (step=24h) has ZERO raw
+	// days in [from, to], so routing must serve the retained Jan 2 coarse
+	// rollup with covered_from = 2026-01-01T00:00:00Z rather than empty raw.
+	require.NoError(t, store.pruneDay("2026-01-02"))
+
+	prunedRes, err := store.QueryMetrics(ctx, model.MetricQuery{
+		Project:      "1",
+		Name:         "newyear.metric",
+		From:         time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		To:           time.Date(2026, 1, 2, 23, 59, 0, 0, time.UTC),
+		Step:         24 * time.Hour,
+		Aggregations: []string{"avg", "count"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, prunedRes.Resolution)
+	assert.Equal(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), prunedRes.CoveredFrom)
+	require.Len(t, prunedRes.Series, 1)
+	require.Len(t, prunedRes.Series[0].Points, 1)
+	assert.InDelta(t, 10.0, prunedRes.Series[0].Points[0].Values["avg"], 1e-9)
 }
