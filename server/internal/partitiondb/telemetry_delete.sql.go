@@ -230,3 +230,59 @@ func (q *Queries) SurvivingBuckets(ctx context.Context, arg SurvivingBucketsPara
 	}
 	return items, nil
 }
+
+const SurvivingMinuteBuckets = `-- name: SurvivingMinuteBuckets :many
+SELECT bucket_ts, count, sum, min, max, last, sketch
+FROM metric_buckets_1m
+WHERE series_id = ?1
+  AND bucket_ts >= ?2
+  AND bucket_ts < ?3
+ORDER BY bucket_ts ASC
+`
+
+type SurvivingMinuteBucketsParams struct {
+	SeriesID int64
+	StartTs  int64
+	EndTs    int64
+}
+
+type SurvivingMinuteBucketsRow struct {
+	BucketTs int64
+	Count    int64
+	Sum      float64
+	Min      float64
+	Max      float64
+	Last     float64
+	Sketch   []byte
+}
+
+func (q *Queries) SurvivingMinuteBuckets(ctx context.Context, arg SurvivingMinuteBucketsParams) ([]SurvivingMinuteBucketsRow, error) {
+	rows, err := q.db.QueryContext(ctx, SurvivingMinuteBuckets, arg.SeriesID, arg.StartTs, arg.EndTs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurvivingMinuteBucketsRow
+	for rows.Next() {
+		var i SurvivingMinuteBucketsRow
+		if err := rows.Scan(
+			&i.BucketTs,
+			&i.Count,
+			&i.Sum,
+			&i.Min,
+			&i.Max,
+			&i.Last,
+			&i.Sketch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -27,13 +27,17 @@ type MetricDeleteFilter struct {
 
 // MetricDeleteResult reports the impact of a metric deletion or dry-run preview.
 type MetricDeleteResult struct {
-	DryRun             bool   `json:"dry_run"`
-	ProjectID          string `json:"project_id"`
-	SeriesMatched      int    `json:"series_matched"`
-	SeriesPruned       int    `json:"series_pruned"`
-	Buckets10sDeleted  int64  `json:"buckets_10s_deleted"`
-	Buckets1mDeleted   int64  `json:"buckets_1m_deleted"`
-	PartitionsAffected int    `json:"partitions_affected"`
+	DryRun                              bool             `json:"dry_run"`
+	ProjectID                           string           `json:"project_id"`
+	SeriesMatched                       int              `json:"series_matched"`
+	SeriesPruned                        int              `json:"series_pruned"`
+	Buckets10sDeleted                   int64            `json:"buckets_10s_deleted"`
+	Buckets1mDeleted                    int64            `json:"buckets_1m_deleted"`
+	PartitionsAffected                  int              `json:"partitions_affected"`
+	CoarseBucketsDeleted                map[string]int64 `json:"coarse_buckets_deleted,omitempty"`
+	CoarseBucketsRebuilt                map[string]int64 `json:"coarse_buckets_rebuilt,omitempty"`
+	CoarseBucketsDestroyedUnrebuildable map[string]int64 `json:"coarse_buckets_destroyed_unrebuildable,omitempty"`
+	RollupPeriodsAffected               int              `json:"rollup_periods_affected"`
 }
 
 // LogDeleteFilter selects ingested log records to delete within a project.

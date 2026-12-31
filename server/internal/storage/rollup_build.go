@@ -494,6 +494,21 @@ func rollupMinutesToCoarseTierWithDetails(
 		}
 		slices.Sort(seriesIDs)
 
+		// Load existing metric_series snapshots inside the build transaction so
+		// we never silently overwrite another project's or series's identity if
+		// a series_id was reused in meta.db while rollups were disabled.
+		existingSnapshots := make(map[int64]rollupdb.ListCoarseSeriesSnapshotsRow)
+		for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
+			chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
+			snaps, snapErr := rollupQ.ListCoarseSeriesSnapshots(ctx, chunk)
+			if snapErr != nil {
+				return coarseRollupBuildResult{}, fmt.Errorf("read existing coarse metric_series snapshots for %s/%s: %w", resolution.Name, day, snapErr)
+			}
+			for _, snap := range snaps {
+				existingSnapshots[snap.SeriesID] = snap
+			}
+		}
+
 		writeSeriesStmt, prepErr := tx.PrepareContext(ctx, rollupdb.WriteSeriesSnapshot)
 		if prepErr != nil {
 			return coarseRollupBuildResult{}, fmt.Errorf("prepare coarse series snapshot insert for %s/%s: %w", resolution.Name, day, prepErr)
@@ -575,6 +590,25 @@ func rollupMinutesToCoarseTierWithDetails(
 			}
 			if !found {
 				continue
+			}
+			if existing, hasExisting := existingSnapshots[seriesID]; hasExisting {
+				if existing.ProjectID != details.projectID ||
+					existing.Name != details.name ||
+					existing.MetricType != details.metricType ||
+					existing.Unit != details.unit ||
+					existing.Service != details.service ||
+					existing.ServerID != details.serverID ||
+					existing.Environment != details.environment ||
+					existing.Release != details.release ||
+					existing.AttrsCanonical != details.attrsCanonical {
+					return coarseRollupBuildResult{}, fmt.Errorf(
+						"%w in %s/%s for series_id=%d: incoming project=%q name=%q conflicts with existing coarse snapshot project=%q name=%q",
+						errCoarseSeriesIdentityConflict,
+						resolution.Name, day, seriesID,
+						details.projectID, details.name,
+						existing.ProjectID, existing.Name,
+					)
+				}
 			}
 			if _, execErr := writeSeriesStmt.ExecContext(
 				ctx,

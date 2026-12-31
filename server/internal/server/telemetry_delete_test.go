@@ -162,3 +162,41 @@ func TestTelemetryDeleteEndToEndHTTP(t *testing.T) {
 	rec = doJSONRequest(t, handler, http.MethodDelete, "/v1/issues/grp-2", adminToken, nil)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
+
+func TestTelemetryDeleteMetricsHTTPReportsCoarseRollupCounts(t *testing.T) {
+	t.Parallel()
+
+	srv, store, handler := newEnrollTestServer(t, nil)
+	adminToken := srv.cfg.Server.AdminToken
+	ctx := context.Background()
+	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		SentAt:    day1,
+		Metrics: []model.MetricSample{
+			{Timestamp: day1, ProjectID: "1", Name: "http.coarse.metric", Type: model.MetricTypeCounter, Value: 10, Environment: "prod"},
+			{Timestamp: day1.Add(30 * time.Second), ProjectID: "1", Name: "http.coarse.metric", Type: model.MetricTypeCounter, Value: 90, Environment: "prod"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	require.NoError(t, store.RunMaintenance(ctx, day2, nil))
+
+	path := "/v1/metrics?project=1&name=http.coarse.metric&from=2026-12-08T12:00:20Z&to=2026-12-08T12:00:50Z"
+	dryRec := doJSONRequest(t, handler, http.MethodDelete, path+"&dry_run=true", adminToken, nil)
+	require.Equal(t, http.StatusOK, dryRec.Code, dryRec.Body.String())
+	var dryRes model.MetricDeleteResult
+	require.NoError(t, json.Unmarshal(dryRec.Body.Bytes(), &dryRes))
+	assert.True(t, dryRes.DryRun)
+	assert.Equal(t, map[string]int64{"1h": 1, "1d": 1}, dryRes.CoarseBucketsRebuilt)
+	assert.Equal(t, 2, dryRes.RollupPeriodsAffected)
+
+	liveRec := doJSONRequest(t, handler, http.MethodDelete, path, adminToken, nil)
+	require.Equal(t, http.StatusOK, liveRec.Code, liveRec.Body.String())
+	var liveRes model.MetricDeleteResult
+	require.NoError(t, json.Unmarshal(liveRec.Body.Bytes(), &liveRes))
+	assert.False(t, liveRes.DryRun)
+	assert.Equal(t, map[string]int64{"1h": 1, "1d": 1}, liveRes.CoarseBucketsRebuilt)
+	assert.Equal(t, 2, liveRes.RollupPeriodsAffected)
+}

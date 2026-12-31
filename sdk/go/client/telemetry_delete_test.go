@@ -38,7 +38,17 @@ func TestClientTelemetryDeleteMethods(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/metrics":
-			_ = json.NewEncoder(w).Encode(MetricDeleteResult{DryRun: true, ProjectID: "1", SeriesMatched: 2, SeriesPruned: 1, Buckets10sDeleted: 10})
+			_ = json.NewEncoder(w).Encode(MetricDeleteResult{
+				DryRun:                              true,
+				ProjectID:                           "1",
+				SeriesMatched:                       2,
+				SeriesPruned:                        1,
+				Buckets10sDeleted:                   10,
+				CoarseBucketsDeleted:                map[string]int64{"1h": 3},
+				CoarseBucketsRebuilt:                map[string]int64{"1h": 1, "1d": 1},
+				CoarseBucketsDestroyedUnrebuildable: map[string]int64{"1d": 2},
+				RollupPeriodsAffected:               2,
+			})
 		case "/v1/logs":
 			_ = json.NewEncoder(w).Encode(LogDeleteResult{ProjectID: "1", LogsDeleted: 5, PartitionsAffected: 1})
 		case "/v1/events":
@@ -85,6 +95,10 @@ func TestClientTelemetryDeleteMethods(t *testing.T) {
 	assert.Equal(t, "f1-probe", seenQuery["environment"])
 	assert.Equal(t, "true", seenQuery["dry_run"])
 	assert.Equal(t, 1, metricRes.SeriesPruned)
+	assert.Equal(t, map[string]int64{"1h": 3}, metricRes.CoarseBucketsDeleted)
+	assert.Equal(t, map[string]int64{"1h": 1, "1d": 1}, metricRes.CoarseBucketsRebuilt)
+	assert.Equal(t, map[string]int64{"1d": 2}, metricRes.CoarseBucketsDestroyedUnrebuildable)
+	assert.Equal(t, 2, metricRes.RollupPeriodsAffected)
 
 	logRes, err := adminClient.DeleteLogs(context.Background(), LogDeleteFilter{Project: "1", Environment: "f1-probe"})
 	require.NoError(t, err)

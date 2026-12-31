@@ -2621,6 +2621,24 @@ components:
           description: Number of 1-minute metric buckets removed (or that would be removed).
           format: int64
           type: integer
+        coarse_buckets_deleted:
+          additionalProperties:
+            format: int64
+            type: integer
+          description: Number of coarse metric buckets removed per resolution name (or that would be removed).
+          type: object
+        coarse_buckets_destroyed_unrebuildable:
+          additionalProperties:
+            format: int64
+            type: integer
+          description: Number of partially affected coarse metric buckets deleted outright per resolution name because one or more covered daily partitions were missing or not rolled up.
+          type: object
+        coarse_buckets_rebuilt:
+          additionalProperties:
+            format: int64
+            type: integer
+          description: Number of partially affected coarse metric buckets rebuilt from surviving 1-minute buckets per resolution name (or that would be rebuilt).
+          type: object
         dry_run:
           description: Whether this request was evaluated without deleting data.
           type: boolean
@@ -2631,6 +2649,10 @@ components:
         project_id:
           description: Resolved project identifier scoped by the delete.
           type: string
+        rollup_periods_affected:
+          description: Number of coarse rollup period files containing matching data.
+          format: int64
+          type: integer
         series_matched:
           description: Number of metric series matching the filter.
           format: int64
@@ -2647,6 +2669,7 @@ components:
         - buckets_10s_deleted
         - buckets_1m_deleted
         - partitions_affected
+        - rollup_periods_affected
       type: object
     MetricDistributionBucket:
       properties:

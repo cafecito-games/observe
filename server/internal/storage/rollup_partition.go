@@ -444,6 +444,30 @@ func (s *Store) withWriteRollupPartitionUsage(
 	periodKey string,
 	fn func(db *sql.DB) (map[string]int64, error),
 ) error {
+	return s.withWriteRollupPartitionInternal(res, periodKey, true, fn)
+}
+
+// withExistingWriteRollupPartition opens an existing coarse rollup partition
+// for (res, periodKey) and invokes fn while holding rollupWriteMu. Missing
+// files return nil without creating directories or files; existing files whose
+// rollup_meta is missing, mismatched, or from a newer schema version are
+// refused without modification.
+func (s *Store) withExistingWriteRollupPartition(
+	res config.MetricResolution,
+	periodKey string,
+	fn func(db *sql.DB) error,
+) error {
+	return s.withWriteRollupPartitionInternal(res, periodKey, false, func(db *sql.DB) (map[string]int64, error) {
+		return nil, fn(db)
+	})
+}
+
+func (s *Store) withWriteRollupPartitionInternal(
+	res config.MetricResolution,
+	periodKey string,
+	createIfMissing bool,
+	fn func(db *sql.DB) (map[string]int64, error),
+) error {
 	if s.readOnly {
 		return ErrReadOnly
 	}
@@ -472,10 +496,6 @@ func (s *Store) withWriteRollupPartitionUsage(
 		key := rollupHandleKey(canonicalRes.Name, periodKey)
 		db, exists := s.rollupWriteDBs[key]
 		if !exists {
-			if err := ensurePrivateDir(s.rollupTierDir(canonicalRes.Name)); err != nil {
-				return fmt.Errorf("create rollup tier directory %q: %w", canonicalRes.Name, err)
-			}
-
 			path := s.rollupPartitionPath(canonicalRes.Name, periodKey)
 			ctx := context.Background()
 			createdNew := false
@@ -483,6 +503,12 @@ func (s *Store) withWriteRollupPartitionUsage(
 			_, statErr := os.Stat(path)
 			switch {
 			case errors.Is(statErr, os.ErrNotExist):
+				if !createIfMissing {
+					return nil
+				}
+				if err := ensurePrivateDir(s.rollupTierDir(canonicalRes.Name)); err != nil {
+					return fmt.Errorf("create rollup tier directory %q: %w", canonicalRes.Name, err)
+				}
 				s.rollupLifecycleMu.Lock()
 				createErr := s.createNewRollupPartitionFile(ctx, canonicalRes, periodStart, periodEnd, path)
 				if createErr == nil {
@@ -523,16 +549,21 @@ func (s *Store) withWriteRollupPartitionUsage(
 					return fmt.Errorf("ensure rollup schema for %q: %w", path, execErr)
 				}
 			}
-			if s.rollupWriteDBs == nil {
-				s.rollupWriteDBs = make(map[string]*sql.DB)
-			}
-			s.rollupWriteDBs[key] = openedDB
 			db = openedDB
 		}
 
 		deltas, fnErr := fn(db)
 		if fnErr != nil {
+			if !exists {
+				_ = db.Close()
+			}
 			return fnErr
+		}
+		if !exists {
+			if s.rollupWriteDBs == nil {
+				s.rollupWriteDBs = make(map[string]*sql.DB)
+			}
+			s.rollupWriteDBs[key] = db
 		}
 		if len(deltas) > 0 && s.projectUsage != nil {
 			observer, updates = s.projectUsage.applyDayDelta(key, deltas)
@@ -562,6 +593,95 @@ func (s *Store) closeWriteRollupPartition(resolutionName, periodKey string) erro
 
 func (s *Store) closeReadRollupPartition(resolutionName, periodKey string) error {
 	return s.closeReadPartition(rollupHandleKey(resolutionName, periodKey))
+}
+
+// withDryRunReadRollupPartition reads a coarse rollup partition for dry-run
+// previews without creating WAL/SHM sidecars on cold checkpointed WAL files.
+// When no cached write/read handle is open for (res, periodKey) and no
+// non-empty -wal sidecar exists on disk, it opens a short-lived immutable
+// reader under rollupLifecycleMu.RLock(); otherwise it falls back to the
+// standard WAL-aware withReadRollupPartition path.
+func (s *Store) withDryRunReadRollupPartition(
+	res config.MetricResolution,
+	periodKey string,
+	fn func(db *sql.DB) error,
+) error {
+	canonicalRes, ok := lookupCoarseResolutionExact(res.Name)
+	if !ok || !res.Coarse || canonicalRes.Seconds != res.Seconds || canonicalRes.PartitionPeriod != res.PartitionPeriod {
+		return fmt.Errorf("unsupported coarse rollup resolution %q", res.Name)
+	}
+	if _, _, valid := parseRollupPeriodBounds(canonicalRes.PartitionPeriod, periodKey); !valid {
+		return fmt.Errorf("invalid rollup period %q for resolution %q", periodKey, canonicalRes.Name)
+	}
+	if s.archiveMode {
+		return fmt.Errorf("archive store does not support live rollup partition %q/%q", canonicalRes.Name, periodKey)
+	}
+
+	key := rollupHandleKey(canonicalRes.Name, periodKey)
+
+	// Check open write handles before acquiring rollupLifecycleMu to preserve
+	// the global lock order (rollupWriteMu -> rollupLifecycleMu -> partReadMu).
+	s.rollupWriteMu.Lock()
+	if s.closed.Load() {
+		s.rollupWriteMu.Unlock()
+		return ErrReadOnly
+	}
+	_, hasWriter := s.rollupWriteDBs[key]
+	s.rollupWriteMu.Unlock()
+
+	if hasWriter {
+		return s.withReadRollupPartition(canonicalRes, periodKey, fn)
+	}
+
+	useFallback := false
+	err := func() error {
+		s.rollupLifecycleMu.RLock()
+		defer s.rollupLifecycleMu.RUnlock()
+
+		s.partReadMu.Lock()
+		_, hasReader := s.readDBs[key]
+		_, inflight := s.readOpenInflight[key]
+		s.partReadMu.Unlock()
+		if hasReader || inflight {
+			useFallback = true
+			return nil
+		}
+
+		path := s.rollupPartitionPath(canonicalRes.Name, periodKey)
+		if _, statErr := os.Stat(path); statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return nil
+			}
+			return statErr
+		}
+
+		walInfo, walErr := os.Stat(path + "-wal")
+		if walErr == nil && walInfo.Size() > 0 {
+			useFallback = true
+			return nil
+		}
+		if walErr != nil && !errors.Is(walErr, os.ErrNotExist) {
+			return walErr
+		}
+
+		db, openErr := openReaderDB(path, true)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { _ = db.Close() }()
+
+		if _, metaErr := s.validateRollupMeta(context.Background(), db, path, canonicalRes, periodKey); metaErr != nil {
+			return metaErr
+		}
+		return fn(db)
+	}()
+	if err != nil {
+		return err
+	}
+	if useFallback {
+		return s.withReadRollupPartition(canonicalRes, periodKey, fn)
+	}
+	return nil
 }
 
 // withReadRollupPartition acquires an RLock on rollupLifecycleMu and the coarse

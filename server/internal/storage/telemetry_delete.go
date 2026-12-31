@@ -26,8 +26,11 @@ const deleteSQLChunkSize = 500
 
 // DeleteMetrics deletes metric buckets matching filter within a single project,
 // rebuilds any partially-affected 1-minute rollups from surviving 10-second
-// buckets, and prunes matched series from metric_series (and in-memory caches)
-// when they have zero remaining points across all partitions.
+// buckets, reconciles configured coarse rollup tiers (rebuilding from surviving
+// 1-minute buckets when possible and destroying unrebuildable buckets
+// fail-closed), and prunes matched series from metric_series (and in-memory
+// caches) when they have zero remaining points across all daily and coarse
+// partitions.
 func (s *Store) DeleteMetrics(ctx context.Context, filter model.MetricDeleteFilter) (*model.MetricDeleteResult, error) {
 	if s.readOnly {
 		return nil, ErrReadOnly
@@ -92,8 +95,10 @@ func (s *Store) deleteMetricsLocked(
 	}
 
 	matchedIDs := make([]int64, 0, len(matchedMeta))
+	matchedByID := make(map[int64]*seriesMeta, len(matchedMeta))
 	for _, meta := range matchedMeta {
 		matchedIDs = append(matchedIDs, meta.id)
+		matchedByID[meta.id] = meta
 	}
 
 	targetDays, err := s.partitionDaysInRange(filter.From, filter.To)
@@ -121,6 +126,7 @@ func (s *Store) deleteMetricsLocked(
 	}
 
 	if filter.DryRun {
+		reconciledDays := make(map[string]bool, len(targetDays))
 		for _, day := range targetDays {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -138,22 +144,26 @@ func (s *Store) deleteMetricsLocked(
 					dayTouched = day10s > 0 || day1m > 0
 					return countErr
 				}
-				var affected1m int64
-				day1m, affected1m, countErr = countDeleted1mRollupsInRange(ctx, db, matchedIDs, hasFrom, fromSec, hasTo, toSec)
-				dayTouched = day10s > 0 || affected1m > 0
+				day1m, _, countErr = countDeleted1mRollupsInRange(ctx, db, matchedIDs, hasFrom, fromSec, hasTo, toSec)
+				dayTouched = day10s > 0 || day1m > 0
 				return countErr
 			})
 			if partErr != nil {
 				return nil, fmt.Errorf("count metrics in partition %q: %w", day, partErr)
 			}
 			if dayTouched {
+				reconciledDays[day] = true
 				result.PartitionsAffected++
 				result.Buckets10sDeleted += day10s
 				result.Buckets1mDeleted += day1m
 			}
 		}
 
-		surviving, err := s.findSeriesWithSurvivingPoints(ctx, allDays, matchedIDs, hasFrom, fromSec, hasTo, toSec, true)
+		if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, matchedByID, allDays, reconciledDays, hasFrom, fromSec, hasTo, toSec, true, nil, nil, result); err != nil {
+			return nil, err
+		}
+
+		surviving, err := s.findSeriesWithSurvivingPoints(ctx, allDays, matchedIDs, matchedByID, hasFrom, fromSec, hasTo, toSec, true)
 		if err != nil {
 			return nil, err
 		}
@@ -170,6 +180,30 @@ func (s *Store) deleteMetricsLocked(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var (
+			preview10s       int64
+			preview1mDeleted int64
+		)
+		previewErr := s.withReadPartition(day, func(db *sql.DB) error {
+			var countErr error
+			preview10s, countErr = countMetricBucketsInRange(ctx, db, "metric_buckets_10s", matchedIDs, hasFrom, fromSec, hasTo, toSec)
+			if countErr != nil {
+				return countErr
+			}
+			if !hasFrom && !hasTo {
+				preview1mDeleted, countErr = countMetricBucketsInRange(ctx, db, "metric_buckets_1m", matchedIDs, false, 0, false, 0)
+				return countErr
+			}
+			preview1mDeleted, _, countErr = countDeleted1mRollupsInRange(ctx, db, matchedIDs, hasFrom, fromSec, hasTo, toSec)
+			return countErr
+		})
+		if previewErr != nil {
+			return nil, fmt.Errorf("inspect metrics in partition %q: %w", day, previewErr)
+		}
+		if preview10s == 0 && preview1mDeleted == 0 {
+			continue
+		}
+
 		var day10s, day1m int64
 		var dayTouched bool
 		partErr := s.withExistingWritePartition(ctx, day, sealedDays[day], func(db *sql.DB) error {
@@ -213,8 +247,31 @@ func (s *Store) deleteMetricsLocked(
 		}
 	}
 
-	surviving, err := s.findSeriesWithSurvivingPoints(ctx, allDays, matchedIDs, false, 0, false, 0, false)
+	// Determine which matched series still have surviving daily points before
+	// committing any coarse plan, so non-overlapping coarse periods needed for
+	// series pruning are pre-validated fail-closed before any coarse mutation.
+	surviving, err := s.findSeriesWithSurvivingDailyPoints(ctx, allDays, matchedIDs, false, 0, false, 0, false)
 	if err != nil {
+		return nil, err
+	}
+	remainingAfterDaily := make([]int64, 0, len(matchedIDs))
+	for _, id := range matchedIDs {
+		if !surviving[id] {
+			remainingAfterDaily = append(remainingAfterDaily, id)
+		}
+	}
+
+	if err := s.deleteMetricsCoarsePass(ctx, matchedIDs, matchedByID, allDays, nil, hasFrom, fromSec, hasTo, toSec, false, remainingAfterDaily, surviving, result); err != nil {
+		return nil, err
+	}
+
+	remainingAfterNonOverlapping := make([]int64, 0, len(remainingAfterDaily))
+	for _, id := range remainingAfterDaily {
+		if !surviving[id] {
+			remainingAfterNonOverlapping = append(remainingAfterNonOverlapping, id)
+		}
+	}
+	if err := s.findSeriesWithSurvivingCoarsePoints(ctx, remainingAfterNonOverlapping, matchedByID, surviving, hasFrom, fromSec, hasTo, toSec, false); err != nil {
 		return nil, err
 	}
 	toPrune := make([]int64, 0, len(matchedIDs))
@@ -224,7 +281,7 @@ func (s *Store) deleteMetricsLocked(
 		}
 	}
 	if len(toPrune) > 0 {
-		if err := s.pruneSeriesMetadata(ctx, toPrune, allDays, sealedDays); err != nil {
+		if err := s.pruneSeriesMetadata(ctx, toPrune, matchedByID, allDays, sealedDays); err != nil {
 			return nil, err
 		}
 		result.SeriesPruned = len(toPrune)
@@ -893,11 +950,33 @@ func (s *Store) withExistingWritePartition(ctx context.Context, day string, isSe
 	if err := fn(db); err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
-		return fmt.Errorf("checkpoint sealed partition %q: %w", day, err)
+	// A concurrent reader (such as background project-usage warmup or a live
+	// query) can reopen and cache a read handle for day while fn ran in WAL
+	// mode. SQLite refuses to switch WAL -> DELETE while any other connection
+	// holds the database open, so close cached readers before checkpointing and
+	// retry briefly if another reader slips in during the transition.
+	const maxSealedJournalRestoreAttempts = 8
+	var restoreErr error
+	for attempt := range maxSealedJournalRestoreAttempts {
+		if closeErr := s.closeReadPartition(day); closeErr != nil {
+			return closeErr
+		}
+		if _, chkErr := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`); chkErr != nil {
+			return fmt.Errorf("checkpoint sealed partition %q: %w", day, chkErr)
+		}
+		_, restoreErr = db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`)
+		if restoreErr == nil {
+			break
+		}
+		if ctx.Err() != nil || (!strings.Contains(restoreErr.Error(), "SQLITE_BUSY") && !strings.Contains(restoreErr.Error(), "database is locked")) {
+			return fmt.Errorf("restore journal_mode for sealed partition %q: %w", day, restoreErr)
+		}
+		if attempt+1 < maxSealedJournalRestoreAttempts {
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
-	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`); err != nil {
-		return fmt.Errorf("restore journal_mode for sealed partition %q: %w", day, err)
+	if restoreErr != nil {
+		return fmt.Errorf("restore journal_mode for sealed partition %q: %w", day, restoreErr)
 	}
 	if err := db.Close(); err != nil {
 		return err
@@ -944,10 +1023,7 @@ func buildTelemetryDeleteWhere(projectID, environment, release, service string, 
 }
 
 func floorMinuteSec(ts int64) int64 {
-	if ts >= 0 {
-		return (ts / 60) * 60
-	}
-	return ((ts - 59) / 60) * 60
+	return floorToResolution(ts, 60)
 }
 
 func outsideBucketRange(hasFrom bool, fromSec int64, hasTo bool, toSec int64) sq.Or {
@@ -1247,12 +1323,39 @@ func reconcile1mRollupsInRange(
 	return deletedCount, int64(len(targets)), nil
 }
 
-// findSeriesWithSurvivingPoints scans all partitions and returns the subset of
-// candidateIDs that still have at least one bucket row. When excludeRange is true
-// (used for dry-run), rows falling inside [fromSec, toSec] (and 1m rollups
-// inside the overlapping minute span, which survive iff their 10s rows survive)
+// findSeriesWithSurvivingPoints scans all daily and coarse partitions and
+// returns the subset of candidateIDs that still have at least one bucket row.
+// When excludeRange is true (used for dry-run), rows falling inside
+// [fromSec, toSec] (and 1m/coarse rollups inside the overlapping bucket span)
 // are ignored so the result predicts which series will survive after deletion.
 func (s *Store) findSeriesWithSurvivingPoints(
+	ctx context.Context,
+	allDays []string,
+	candidateIDs []int64,
+	matchedByID map[int64]*seriesMeta,
+	hasFrom bool,
+	fromSec int64,
+	hasTo bool,
+	toSec int64,
+	excludeRange bool,
+) (map[int64]bool, error) {
+	surviving, err := s.findSeriesWithSurvivingDailyPoints(ctx, allDays, candidateIDs, hasFrom, fromSec, hasTo, toSec, excludeRange)
+	if err != nil {
+		return nil, err
+	}
+	remaining := make([]int64, 0, len(candidateIDs))
+	for _, id := range candidateIDs {
+		if !surviving[id] {
+			remaining = append(remaining, id)
+		}
+	}
+	if err := s.findSeriesWithSurvivingCoarsePoints(ctx, remaining, matchedByID, surviving, hasFrom, fromSec, hasTo, toSec, excludeRange); err != nil {
+		return nil, err
+	}
+	return surviving, nil
+}
+
+func (s *Store) findSeriesWithSurvivingDailyPoints(
 	ctx context.Context,
 	allDays []string,
 	candidateIDs []int64,
@@ -1326,39 +1429,21 @@ func (s *Store) findSeriesWithSurvivingPoints(
 	return surviving, nil
 }
 
-func (s *Store) pruneSeriesMetadata(ctx context.Context, seriesIDs []int64, allDays []string, sealedDays map[string]bool) error {
-	idSet := make(map[int64]struct{}, len(seriesIDs))
-	for _, id := range seriesIDs {
-		idSet[id] = struct{}{}
+func (s *Store) pruneSeriesMetadata(
+	ctx context.Context,
+	seriesIDs []int64,
+	matchedByID map[int64]*seriesMeta,
+	allDays []string,
+	sealedDays map[string]bool,
+) error {
+	// Prune coarse and sealed partition metric_series snapshots BEFORE
+	// committing the authoritative meta.db delete and evicting caches, so a
+	// cancellation or write error during snapshot cleanup leaves meta.db
+	// intact and repeating the identical delete retries and converges cleanly.
+	if err := s.pruneCoarseSeriesMetadata(ctx, seriesIDs, matchedByID); err != nil {
+		return err
 	}
 
-	// Preserve lock order: maintenanceMu (held) -> seriesMu -> metaWriteMu.
-	s.seriesMu.Lock()
-	s.metaWriteMu.Lock()
-	err := func() error {
-		tx, txErr := s.metaWriteDB.BeginTx(ctx, nil)
-		if txErr != nil {
-			return txErr
-		}
-		defer func() { _ = tx.Rollback() }()
-
-		for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
-			chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
-			if execErr := metadb.New(tx).DeleteMetricSeries(ctx, chunk); execErr != nil {
-				return execErr
-			}
-		}
-		return tx.Commit()
-	}()
-	s.metaWriteMu.Unlock()
-	if err != nil {
-		s.seriesMu.Unlock()
-		return fmt.Errorf("prune metric_series from meta.db: %w", err)
-	}
-	s.evictSeriesCacheLocked(idSet)
-	s.seriesMu.Unlock()
-
-	// Remove pruned series from any sealed partition's metric_series snapshot table.
 	for _, day := range allDays {
 		if !sealedDays[day] {
 			continue
@@ -1393,6 +1478,37 @@ func (s *Store) pruneSeriesMetadata(ctx context.Context, seriesIDs []int64, allD
 			return fmt.Errorf("prune metric_series snapshot in partition %q: %w", day, partErr)
 		}
 	}
+
+	idSet := make(map[int64]struct{}, len(seriesIDs))
+	for _, id := range seriesIDs {
+		idSet[id] = struct{}{}
+	}
+
+	// Preserve lock order: maintenanceMu (held) -> seriesMu -> metaWriteMu.
+	s.seriesMu.Lock()
+	s.metaWriteMu.Lock()
+	err := func() error {
+		tx, txErr := s.metaWriteDB.BeginTx(ctx, nil)
+		if txErr != nil {
+			return txErr
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
+			chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
+			if execErr := metadb.New(tx).DeleteMetricSeries(ctx, chunk); execErr != nil {
+				return execErr
+			}
+		}
+		return tx.Commit()
+	}()
+	s.metaWriteMu.Unlock()
+	if err != nil {
+		s.seriesMu.Unlock()
+		return fmt.Errorf("prune metric_series from meta.db: %w", err)
+	}
+	s.evictSeriesCacheLocked(idSet)
+	s.seriesMu.Unlock()
 	return nil
 }
 

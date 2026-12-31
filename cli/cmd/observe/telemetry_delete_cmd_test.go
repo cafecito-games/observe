@@ -133,3 +133,56 @@ func TestCLITelemetryDeleteCommands(t *testing.T) {
 	assert.Equal(t, exitCodeUsage, code)
 	assert.Contains(t, stderr.String(), "admin token is required")
 }
+
+func TestCLIMetricsDeleteCoarseSummary(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(cliMetricDeleteResult{
+			DryRun:                              r.URL.Query().Get("dry_run") == "true",
+			ProjectID:                           "1",
+			SeriesMatched:                       1,
+			SeriesPruned:                        0,
+			Buckets10sDeleted:                   1,
+			Buckets1mDeleted:                    0,
+			PartitionsAffected:                  1,
+			CoarseBucketsDeleted:                map[string]int64{"1h": 2},
+			CoarseBucketsRebuilt:                map[string]int64{"1h": 1, "1d": 1},
+			CoarseBucketsDestroyedUnrebuildable: map[string]int64{"1d": 1},
+			RollupPeriodsAffected:               2,
+		})
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI(
+		context.Background(),
+		[]string{"--url", srv.URL, "--admin-token", "tok", "--json", "metrics", "delete", "--project", "1", "--name", "m", "--dry-run"},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+	)
+	require.Equal(t, exitCodeOK, code, stderr.String())
+	var decoded cliMetricDeleteResult
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &decoded))
+	assert.Equal(t, map[string]int64{"1h": 2}, decoded.CoarseBucketsDeleted)
+	assert.Equal(t, map[string]int64{"1h": 1, "1d": 1}, decoded.CoarseBucketsRebuilt)
+	assert.Equal(t, map[string]int64{"1d": 1}, decoded.CoarseBucketsDestroyedUnrebuildable)
+	assert.Equal(t, 2, decoded.RollupPeriodsAffected)
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI(
+		context.Background(),
+		[]string{"--url", srv.URL, "--admin-token", "tok", "metrics", "delete", "--project", "1", "--name", "m"},
+		strings.NewReader("n\n"),
+		&stdout,
+		&stderr,
+	)
+	assert.Equal(t, exitCodeFailure, code)
+	assert.Contains(t, stderr.String(), "coarse deleted: 1h=2")
+	assert.Contains(t, stderr.String(), "coarse rebuilt: 1d=1 1h=1")
+	assert.Contains(t, stderr.String(), "coarse destroyed unrebuildable: 1d=1")
+	assert.Contains(t, stderr.String(), "across 2 rollup period(s)")
+}

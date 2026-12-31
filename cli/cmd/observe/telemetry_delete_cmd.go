@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -141,10 +142,11 @@ func (app *cliApp) newMetricsDeleteCommand() *cobra.Command {
 				if previewErr != nil {
 					return runtimeError(previewErr)
 				}
+				coarseSuffix := formatCLICoarseMetricDeleteSummary(preview)
 				prompt := fmt.Sprintf(
-					"Delete %d 10s bucket(s), %d 1m bucket(s) across %d partition(s) and prune %d of %d matched series for project %s? [y/N]: ",
+					"Delete %d 10s bucket(s), %d 1m bucket(s) across %d partition(s)%s and prune %d of %d matched series for project %s? [y/N]: ",
 					preview.Buckets10sDeleted, preview.Buckets1mDeleted, preview.PartitionsAffected,
-					preview.SeriesPruned, preview.SeriesMatched, preview.ProjectID,
+					coarseSuffix, preview.SeriesPruned, preview.SeriesMatched, preview.ProjectID,
 				)
 				if confirmErr := confirmDeletion(cmd, prompt); confirmErr != nil {
 					return confirmErr
@@ -163,11 +165,12 @@ func (app *cliApp) newMetricsDeleteCommand() *cobra.Command {
 			if result.DryRun {
 				verb = "Would delete"
 			}
+			coarseSuffix := formatCLICoarseMetricDeleteSummary(result)
 			_, writeErr := fmt.Fprintf(
 				cmd.OutOrStdout(),
-				"%s metrics (project %s): %d 10s bucket(s), %d 1m bucket(s) across %d partition(s); %d/%d series pruned\n",
+				"%s metrics (project %s): %d 10s bucket(s), %d 1m bucket(s) across %d partition(s)%s; %d/%d series pruned\n",
 				verb, result.ProjectID, result.Buckets10sDeleted, result.Buckets1mDeleted,
-				result.PartitionsAffected, result.SeriesPruned, result.SeriesMatched,
+				result.PartitionsAffected, coarseSuffix, result.SeriesPruned, result.SeriesMatched,
 			)
 			return runtimeError(writeErr)
 		},
@@ -492,6 +495,50 @@ func (app *cliApp) newTracesDeleteCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview what would be deleted without modifying storage")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip interactive confirmation prompt")
 	return cmd
+}
+
+func formatCLICoarseMetricDeleteSummary(result *cliMetricDeleteResult) string {
+	if result == nil || (result.RollupPeriodsAffected == 0 &&
+		len(result.CoarseBucketsDeleted) == 0 &&
+		len(result.CoarseBucketsRebuilt) == 0 &&
+		len(result.CoarseBucketsDestroyedUnrebuildable) == 0) {
+		return ""
+	}
+	var parts []string
+	if formatted := formatCLICoarseCounts("deleted", result.CoarseBucketsDeleted); formatted != "" {
+		parts = append(parts, formatted)
+	}
+	if formatted := formatCLICoarseCounts("rebuilt", result.CoarseBucketsRebuilt); formatted != "" {
+		parts = append(parts, formatted)
+	}
+	if formatted := formatCLICoarseCounts("destroyed unrebuildable", result.CoarseBucketsDestroyedUnrebuildable); formatted != "" {
+		parts = append(parts, formatted)
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf(" across %d rollup period(s)", result.RollupPeriodsAffected)
+	}
+	return fmt.Sprintf(" (%s across %d rollup period(s))", strings.Join(parts, ", "), result.RollupPeriodsAffected)
+}
+
+func formatCLICoarseCounts(label string, counts map[string]int64) string {
+	if len(counts) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(counts))
+	for k, v := range counts {
+		if v > 0 {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	slices.Sort(keys)
+	items := make([]string, 0, len(keys))
+	for _, k := range keys {
+		items = append(items, fmt.Sprintf("%s=%d", k, counts[k]))
+	}
+	return fmt.Sprintf("coarse %s: %s", label, strings.Join(items, " "))
 }
 
 func resolveDeleteEnvFlag(rawEnv, rawEnvironment string) (string, error) {

@@ -19,13 +19,17 @@ type MetricDeleteFilter struct {
 
 // MetricDeleteResult reports the impact of a metric deletion (or dry-run preview).
 type MetricDeleteResult struct {
-	DryRun             bool   `json:"dry_run" doc:"Whether this request was evaluated without deleting data."`
-	ProjectID          string `json:"project_id" doc:"Resolved project identifier scoped by the delete."`
-	SeriesMatched      int    `json:"series_matched" doc:"Number of metric series matching the filter."`
-	SeriesPruned       int    `json:"series_pruned" doc:"Number of matched metric series with no remaining points that were (or would be) removed from metric_series."`
-	Buckets10sDeleted  int64  `json:"buckets_10s_deleted" doc:"Number of 10-second metric buckets removed (or that would be removed)."`
-	Buckets1mDeleted   int64  `json:"buckets_1m_deleted" doc:"Number of 1-minute metric buckets removed (or that would be removed)."`
-	PartitionsAffected int    `json:"partitions_affected" doc:"Number of daily partitions containing matching data."`
+	DryRun                              bool             `json:"dry_run" doc:"Whether this request was evaluated without deleting data."`
+	ProjectID                           string           `json:"project_id" doc:"Resolved project identifier scoped by the delete."`
+	SeriesMatched                       int              `json:"series_matched" doc:"Number of metric series matching the filter."`
+	SeriesPruned                        int              `json:"series_pruned" doc:"Number of matched metric series with no remaining points that were (or would be) removed from metric_series."`
+	Buckets10sDeleted                   int64            `json:"buckets_10s_deleted" doc:"Number of 10-second metric buckets removed (or that would be removed)."`
+	Buckets1mDeleted                    int64            `json:"buckets_1m_deleted" doc:"Number of 1-minute metric buckets removed (or that would be removed)."`
+	PartitionsAffected                  int              `json:"partitions_affected" doc:"Number of daily partitions containing matching data."`
+	CoarseBucketsDeleted                map[string]int64 `json:"coarse_buckets_deleted,omitempty" doc:"Number of coarse metric buckets removed per resolution name (or that would be removed)."`
+	CoarseBucketsRebuilt                map[string]int64 `json:"coarse_buckets_rebuilt,omitempty" doc:"Number of partially affected coarse metric buckets rebuilt from surviving 1-minute buckets per resolution name (or that would be rebuilt)."`
+	CoarseBucketsDestroyedUnrebuildable map[string]int64 `json:"coarse_buckets_destroyed_unrebuildable,omitempty" doc:"Number of partially affected coarse metric buckets deleted outright per resolution name because one or more covered daily partitions were missing or not rolled up."`
+	RollupPeriodsAffected               int              `json:"rollup_periods_affected" doc:"Number of coarse rollup period files containing matching data."`
 }
 
 // LogDeleteFilter identifies ingested log records to delete within a single project.
