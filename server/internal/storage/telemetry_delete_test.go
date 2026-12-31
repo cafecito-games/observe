@@ -18,7 +18,7 @@ import (
 )
 
 func TestDeleteMetricsByEnvironmentAndName(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
@@ -154,7 +154,7 @@ func TestDeleteMetricsByEnvironmentAndName(t *testing.T) {
 }
 
 func TestDeleteLogsUpdatesFTSAndFacets(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
@@ -221,7 +221,7 @@ func TestDeleteLogsUpdatesFTSAndFacets(t *testing.T) {
 }
 
 func TestDeleteEventsReconcilesIssueGroupsAndAttachments(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
@@ -294,7 +294,7 @@ func TestDeleteEventsReconcilesIssueGroupsAndAttachments(t *testing.T) {
 }
 
 func TestDeleteTracesByEnvironment(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
@@ -339,7 +339,7 @@ func TestDeleteTracesByEnvironment(t *testing.T) {
 }
 
 func TestDeleteIssueGroup(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
@@ -391,7 +391,7 @@ func TestDeleteIssueGroup(t *testing.T) {
 }
 
 func TestDeleteMetricsSubMinuteRebuilds1mRollup(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	// Two 10s buckets in the same sealed minute (12:00:00 and 12:00:30).
@@ -481,7 +481,7 @@ func TestDeleteMetricsSubMinuteRebuilds1mRollup(t *testing.T) {
 }
 
 func TestDeleteEventsAndIssueCrossPartitionAttachments(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	day1 := time.Date(2026, 12, 8, 23, 59, 55, 0, time.UTC)
@@ -556,7 +556,7 @@ func TestDeleteEventsAndIssueCrossPartitionAttachments(t *testing.T) {
 }
 
 func TestDeleteEventsReconcilesLatestIssueDisplayMetadata(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
@@ -588,7 +588,7 @@ func TestDeleteEventsReconcilesLatestIssueDisplayMetadata(t *testing.T) {
 }
 
 func TestDeleteMetricsConcurrentIngestNeverOrphansBuckets(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 

@@ -19,7 +19,7 @@ import (
 func TestQueryLogsPaginationTiedTimestamps(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	tiedTS := time.Date(2026, 12, 7, 15, 30, 0, 123456789, time.UTC)
 
@@ -79,7 +79,7 @@ func TestQueryLogsPaginationTiedTimestamps(t *testing.T) {
 func TestQueryLogsPaginationUTCDayTransitionsWithTies(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 
 	day2Midnight := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	day1End := day2Midnight.Add(-time.Nanosecond) // 2026-12-07T23:59:59.999999999Z
@@ -120,7 +120,7 @@ func TestQueryLogsPaginationUTCDayTransitionsWithTies(t *testing.T) {
 func TestQueryLogsLegacyNumericAndMalformedCursors(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 

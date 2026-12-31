@@ -130,6 +130,7 @@ func TestBatchMetricsOmittedStepPromotesTo1dWhenHourlyDisabled(t *testing.T) {
 	now := time.Now().UTC().Truncate(24 * time.Hour)
 	day20Ago := now.AddDate(0, 0, -20).Add(10 * time.Hour)
 
+	clockNow := day20Ago
 	store, err := storage.Open(config.StorageConfig{
 		DataDir:             t.TempDir(),
 		RetentionDays:       14,
@@ -141,7 +142,7 @@ func TestBatchMetricsOmittedStepPromotesTo1dWhenHourlyDisabled(t *testing.T) {
 				{Resolution: 24 * time.Hour, RetentionDays: 365},
 			},
 		},
-	}, []config.ProjectConfig{{ID: "1", Slug: "game-server"}})
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server"}}, storage.WithClock(func() time.Time { return clockNow }))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -153,6 +154,7 @@ func TestBatchMetricsOmittedStepPromotesTo1dWhenHourlyDisabled(t *testing.T) {
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
+	clockNow = now
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	svc := NewServiceFromStore(store)
@@ -207,12 +209,13 @@ func TestBatchMetrics13MonthOmittedStepSelects1dResolution(t *testing.T) {
 	now := time.Now().UTC().Truncate(24 * time.Hour)
 	from13m := now.AddDate(0, -13, 0)
 
+	clockNow := from13m
 	store, err := storage.Open(config.StorageConfig{
 		DataDir:             t.TempDir(),
 		RetentionDays:       14,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       50 * time.Millisecond,
-	}, []config.ProjectConfig{{ID: "1", Slug: "game-server"}})
+	}, []config.ProjectConfig{{ID: "1", Slug: "game-server"}}, storage.WithClock(func() time.Time { return clockNow }))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -230,6 +233,7 @@ func TestBatchMetrics13MonthOmittedStepSelects1dResolution(t *testing.T) {
 		if sampleTS.After(yesterday) {
 			sampleTS = yesterday
 		}
+		clockNow = sampleTS
 		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 			ProjectID: "1",
 			SentAt:    sampleTS,
@@ -237,8 +241,9 @@ func TestBatchMetrics13MonthOmittedStepSelects1dResolution(t *testing.T) {
 				{Timestamp: sampleTS, ProjectID: "1", Name: "yearly.batch.metric", Type: model.MetricTypeCounter, Value: 5},
 			},
 		}))
+		require.NoError(t, store.Flush(ctx))
 	}
-	require.NoError(t, store.Flush(ctx))
+	clockNow = now
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	svc := NewServiceFromStore(store)

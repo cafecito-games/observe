@@ -57,7 +57,9 @@ func TestBatchQueryMetricsSeriesScalarGapsBroadcastAndComparison(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -314,7 +316,9 @@ func TestBatchQueryMetricsEmptyAndOmittedQueries(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -380,7 +384,9 @@ func TestBatchQueryMetricsRejectsInvalidRequestsBeforeEngine(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -584,7 +590,9 @@ func TestBatchQueryMetricsEngineValidationAndBudgetErrors(t *testing.T) {
 	cfg.Storage.MaxQueryWindow = 2 * time.Hour
 	cfg.Storage.MaxQueryMatchedSeries = 2
 	cfg.Storage.MaxQueryPoints = 4
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -720,7 +728,9 @@ func TestBatchQueryMetricsAuthAndBackendFailures(t *testing.T) {
 
 		cfg := newTestConfig(t)
 		cfg.Server.AdminToken = "batch-admin-token"
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -752,7 +762,9 @@ func TestBatchQueryMetricsAuthAndBackendFailures(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 
@@ -856,7 +868,9 @@ func TestBatchQueryMetricsAuthAndBackendFailures(t *testing.T) {
 				t.Parallel()
 
 				cfg := newTestConfig(t)
-				store, err := storage.Open(cfg.Storage, cfg.Projects)
+				store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+					return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+				}))
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = store.Close() })
 
@@ -878,7 +892,9 @@ func TestBatchQueryMetricsAuthAndBackendFailures(t *testing.T) {
 		t.Parallel()
 
 		cfg := newTestConfig(t)
-		store, err := storage.Open(cfg.Storage, cfg.Projects)
+		store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+		}))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = store.Close() })
 

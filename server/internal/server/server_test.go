@@ -83,7 +83,17 @@ func newTestConfig(t *testing.T, projects ...config.ProjectConfig) *config.Confi
 
 func startTestServer(t *testing.T, cfg *config.Config, opts ...Option) (*Server, *storage.Store) {
 	t.Helper()
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	return startTestServerWithStoreOpts(t, cfg, nil, opts...)
+}
+
+func startTestServerWithStoreOpts(
+	t *testing.T,
+	cfg *config.Config,
+	storeOpts []storage.Option,
+	opts ...Option,
+) (*Server, *storage.Store) {
+	t.Helper()
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storeOpts...)
 	require.NoError(t, err)
 
 	srv, err := New(cfg, store, opts...)

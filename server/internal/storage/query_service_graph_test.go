@@ -16,7 +16,7 @@ import (
 )
 
 func TestServiceGraphDirectedCalls(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	midnight := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
 	query := model.ServiceGraphQuery{Project: "game-server", From: midnight, To: midnight.Add(10 * time.Second)}
 	tx := func(id, span, parent, service, project string, start time.Time, duration time.Duration, status string) model.TransactionRecord {
@@ -88,7 +88,7 @@ func TestServiceGraphDirectedCalls(t *testing.T) {
 func TestServiceGraphBudgets(t *testing.T) {
 	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	query := model.ServiceGraphQuery{Project: "1", From: base, To: base.Add(time.Hour)}
-	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.MaxTraceScanRows = 5 })
+	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.MaxTraceScanRows = 5 }, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	for i := range 6 {
 		id := fmt.Sprintf("tx%d", i)
 		child := map[string]any{"span_id": "child", "parent_span_id": "span-" + id, "start_timestamp": base, "timestamp": base.Add(time.Second), "service": "B"}
@@ -109,7 +109,7 @@ func TestServiceGraphBudgets(t *testing.T) {
 }
 
 func TestServiceGraphMissingRootTimes(t *testing.T) {
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	root := makeTraceTransaction("parent", "shared", "1", "t", "http", "ok", base, base, "A", "", "", "", nil, nil)
 	noStart := makeTraceTransaction("no-start", "shared", "1", "t", "http", "ok", base, base, "B", "", "", "", nil, nil)

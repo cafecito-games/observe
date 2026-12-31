@@ -21,7 +21,7 @@ import (
 func TestQueryLogsCanonicalPredicatesSQLAndGoParity(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
@@ -244,7 +244,7 @@ func TestQueryLogsCanonicalPredicatesSQLAndGoParity(t *testing.T) {
 func TestQueryLogsCrossPartitionPaginationUnderPostFiltering(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	days := []time.Time{
@@ -386,7 +386,7 @@ func TestQueryLogsAndCountsMalformedAttrsJSONFailClosed(t *testing.T) {
 		t.Run(corruptCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := openTestStore(t, nil)
+			store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 			ctx := context.Background()
 			base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
@@ -456,7 +456,7 @@ func TestQueryLogsAndCountsMalformedAttrsJSONFailClosed(t *testing.T) {
 func TestQueryLogsAndCountsInvalidPredicatesFailBeforeOpeningPartition(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
@@ -491,7 +491,7 @@ func TestQueryLogsAndCountsInvalidPredicatesFailBeforeOpeningPartition(t *testin
 func TestQueryLogsContextCanceled(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	ingestLogsAndFlush(t, store, "1", []model.LogRecord{
 		{

@@ -33,7 +33,7 @@ func TestListMetricNames_OriginLiveAndArchiveParity(t *testing.T) {
 		RetentionDays:       14,
 		MaxSeriesPerProject: 50000,
 		FlushInterval:       100 * time.Millisecond,
-	}, projects)
+	}, projects, fixedClock(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		require.NoError(t, store.Close())

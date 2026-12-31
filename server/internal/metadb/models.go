@@ -142,6 +142,11 @@ type ProjectQuotaState struct {
 	Shedding  int64
 }
 
+type PrunedPartitionDay struct {
+	Day      string
+	PrunedAt int64
+}
+
 type QuarantineSample struct {
 	ID            int64
 	ProjectID     string

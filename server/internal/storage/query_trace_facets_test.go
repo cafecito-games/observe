@@ -101,7 +101,7 @@ func TestQueryTraceFacetsPerTraceDeduplicationOrderingAndExclusions(t *testing.T
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	// Trace A has 2 transactions repeating service/op/env/release/server/tags
@@ -243,7 +243,7 @@ func TestQueryTraceFacetsContextualNarrowingMatchesSummaries(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
 
 	tx1 := makeTraceTransaction(
@@ -411,7 +411,7 @@ func TestQueryTraceFacetsCrossPartitionMerge(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 
 	day1Start := time.Date(2026, 12, 8, 23, 59, 59, 0, time.UTC)
 	day1End := time.Date(2026, 12, 8, 23, 59, 59, 400_000_000, time.UTC)
@@ -477,7 +477,7 @@ func TestQueryTraceFacetsTruncationAndUnicodeOrdering(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 10, 16, 0, 0, 0, time.UTC)
 
 	// Unicode scalar order: "Beta" (U+0042) < "alpha" (U+0061) < "élan" (U+00E9).
@@ -534,7 +534,7 @@ func TestQueryTraceFacetsEmptyAndDefaultWindow(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
 	store.nowFunc = func() time.Time { return now }
 
@@ -590,7 +590,7 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 	base := time.Date(2026, 12, 10, 19, 0, 0, 0, time.UTC)
 
 	t.Run("invalid query parameters fail closed before scanning", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		neg := -1.0
 		nanVal := math.NaN()
 		infVal := math.Inf(1)
@@ -639,7 +639,7 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 			cfg.MaxTraceScanRows = 4
 			cfg.MaxTraceMaterializedTraces = 2
 			cfg.MaxTraceFacetDistinctValues = 100
-		})
+		}, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 
 		for index := range 3 {
 			ingestTransactions(t, store, makeTraceTransaction(
@@ -691,7 +691,7 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 	})
 
 	t.Run("corrupt tags_json fails closed when needed for match or count", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		txGood := makeTraceTransaction(
 			"ev-good", "trace-good", "proj-1",
 			"GET /good", "http.server", "ok",
@@ -748,7 +748,7 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 	})
 
 	t.Run("context cancellation returns no success body", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		canceledCtx, cancel := context.WithCancel(ctx)
 		cancel()
 
@@ -762,7 +762,7 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 	})
 
 	t.Run("trace_id remains non-discoverable even when constrained as a tag filter", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		ingestTransactions(t, store, makeTraceTransaction(
 			"ev-tid", "trace-tid", "proj-1",
 			"GET /tid", "http.server", "ok",
@@ -784,7 +784,7 @@ func TestQueryTraceFacetsValidationBudgetsCorruptEvidenceAndCancellation(t *test
 	})
 
 	t.Run("legacy summary_version=0 rows derive child-span errors and services for facets", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		txRec := makeTraceTransaction(
 			"ev-legacy-facet", "trace-legacy-facet", "proj-1",
 			"POST /legacy", "http.server", "ok",
@@ -843,7 +843,7 @@ func TestQueryTraceFacetsPartialCoverage(t *testing.T) {
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 2
 			cfg.MaxTraceFacetDistinctValues = 100
-		})
+		}, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		t1 := base.Add(1 * time.Second)
 		t2 := base.Add(2 * time.Second)
 		t3 := base.Add(3 * time.Second)
@@ -936,7 +936,7 @@ func TestQueryTraceFacetsPartialCoverage(t *testing.T) {
 	t.Run("complete opt-in returns coverage with partial false and independent facet truncation", func(t *testing.T) {
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxTraceMaterializedTraces = 5
-		})
+		}, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		winFrom := base.Add(-time.Minute)
 		winTo := base.Add(time.Minute)
 
@@ -984,7 +984,7 @@ func TestQueryTraceFacetsPartialCoverage(t *testing.T) {
 			cfg.MaxTraceMaterializedTraces = 2
 			cfg.MaxTraceScanRows = 100
 			cfg.MaxTraceFacetDistinctValues = 4
-		})
+		}, fixedClock(time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)))
 		tieTS := base.Add(5 * time.Second)
 		ingestTransactions(t, store,
 			makeTraceTransaction("ft1", "trace-1", "proj-1", "op", "http", "ok", tieTS.Add(-10*time.Millisecond), tieTS, "s1", "n1", "prod", "1.0", map[string]string{"a": "1"}, nil),

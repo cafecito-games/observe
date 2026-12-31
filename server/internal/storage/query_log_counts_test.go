@@ -113,7 +113,7 @@ func (c *cancelAfterErrChecksContext) Err() error {
 func TestQueryLogCountsOverFiveThousandMatchesNoPaginationCap(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
 
@@ -208,7 +208,7 @@ func TestQueryLogCountsOverFiveThousandMatchesNoPaginationCap(t *testing.T) {
 func TestQueryLogCountsAlignmentAndMinimumStep(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
 
@@ -340,11 +340,10 @@ func TestQueryLogCountsAlignmentAndMinimumStep(t *testing.T) {
 func TestQueryLogCountsFractionalSecondStepPreservesExactAlignment(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
-	ctx := context.Background()
-
 	// 1800000090s is an exact multiple of 10.5s (171428580 * 10.5s).
 	base := time.Unix(1800000090, 0).UTC()
+	store := openTestStore(t, nil, fixedClock(base.Add(time.Hour)))
+	ctx := context.Background()
 	step := 10*time.Second + 500*time.Millisecond
 
 	ingestLogsAndFlush(t, store, "1", []model.LogRecord{
@@ -394,7 +393,7 @@ func TestQueryLogCountsFractionalSecondStepPreservesExactAlignment(t *testing.T)
 func TestQueryLogCountsCrossDayPartitions(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	// Dec 5 and Dec 7 have logs; Dec 6 has no partition on disk (missing day in the middle).
@@ -488,7 +487,7 @@ func TestQueryLogCountsCrossDayPartitions(t *testing.T) {
 func TestQueryLogCountsArchiveMode(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	archiveDay := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 
@@ -584,7 +583,7 @@ func TestQueryLogCountsArchiveMode(t *testing.T) {
 func TestQueryLogCountsFilterParityWithQueryLogs(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
 
@@ -911,7 +910,7 @@ func TestQueryLogCountsFilterParityWithQueryLogs(t *testing.T) {
 func TestQueryLogCountsFTSFailureReturnsError(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
 
@@ -945,7 +944,7 @@ func TestQueryLogCountsFTSFailureReturnsError(t *testing.T) {
 func TestQueryLogCountsValidationFailClosed(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
@@ -1101,7 +1100,7 @@ func TestQueryLogCountsMalformedAttrsJSONFailClosed(t *testing.T) {
 		t.Run(corruptCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := openTestStore(t, nil)
+			store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 			ctx := context.Background()
 			day1 := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 			day2 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -1173,7 +1172,7 @@ func TestQueryLogCountsMalformedAttrsJSONFailClosed(t *testing.T) {
 func TestQueryLogCountsEmptyResults(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 
@@ -1231,7 +1230,7 @@ func TestQueryLogCountsBudgets(t *testing.T) {
 
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryWindow = 2 * time.Hour
-		})
+		}, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 		base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 		corruptPath := store.partitionPath("2026-12-07")
 		require.NoError(t, os.MkdirAll(filepath.Dir(corruptPath), 0o700))
@@ -1252,7 +1251,7 @@ func TestQueryLogCountsBudgets(t *testing.T) {
 
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryPoints = 5
-		})
+		}, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 		base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 		corruptPath := store.partitionPath("2026-12-07")
 		require.NoError(t, os.MkdirAll(filepath.Dir(corruptPath), 0o700))
@@ -1273,7 +1272,7 @@ func TestQueryLogCountsBudgets(t *testing.T) {
 	t.Run("corrupt partition error discards partial counts from earlier partition", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 		day1 := time.Date(2026, 12, 6, 23, 59, 0, 0, time.UTC)
 		day2 := time.Date(2026, 12, 7, 0, 1, 0, 0, time.UTC)
 
@@ -1308,7 +1307,7 @@ func TestQueryLogCountsCancellation(t *testing.T) {
 	t.Run("pre-cancelled context stops before opening partition", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 		base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 		corruptPath := store.partitionPath("2026-12-07")
 		require.NoError(t, os.MkdirAll(filepath.Dir(corruptPath), 0o700))
@@ -1329,7 +1328,7 @@ func TestQueryLogCountsCancellation(t *testing.T) {
 	t.Run("expired deadline returns DeadlineExceeded", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 		base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
@@ -1347,7 +1346,7 @@ func TestQueryLogCountsCancellation(t *testing.T) {
 	t.Run("mid-scan cancellation stops column-only and attribute scans before next partition", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 		day1 := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 		day2 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 
@@ -1397,7 +1396,7 @@ func TestQueryLogCountsCancellation(t *testing.T) {
 func TestQueryLogsOrderingAndPaginationRegression(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 func TestTelemetryDeleteAuthAndDisabledState(t *testing.T) {
@@ -97,10 +98,10 @@ func TestTelemetryDeleteValidation(t *testing.T) {
 func TestTelemetryDeleteEndToEndHTTP(t *testing.T) {
 	t.Parallel()
 
-	srv, store, handler := newEnrollTestServer(t, nil)
+	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	srv, store, handler := newEnrollTestServerWithStoreOpts(t, nil, []storage.Option{storage.WithClock(func() time.Time { return base.Add(time.Hour) })})
 	adminToken := srv.cfg.Server.AdminToken
 	ctx := context.Background()
-	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
@@ -166,11 +167,11 @@ func TestTelemetryDeleteEndToEndHTTP(t *testing.T) {
 func TestTelemetryDeleteMetricsHTTPReportsCoarseRollupCounts(t *testing.T) {
 	t.Parallel()
 
-	srv, store, handler := newEnrollTestServer(t, nil)
-	adminToken := srv.cfg.Server.AdminToken
-	ctx := context.Background()
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	srv, store, handler := newEnrollTestServerWithStoreOpts(t, nil, []storage.Option{storage.WithClock(func() time.Time { return day2 })})
+	adminToken := srv.cfg.Server.AdminToken
+	ctx := context.Background()
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",

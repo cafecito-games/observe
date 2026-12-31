@@ -44,15 +44,17 @@ func TestPromQueryRangePromotesStepWithWarningsAndValidMatrix(t *testing.T) {
 	}
 	projects := []config.ProjectConfig{{ID: "1", Slug: "game-server"}}
 
-	store, err := storage.Open(cfg, projects)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-
 	// Ingest a metric sample 200 days ago (only retained in 1d after 90d 1h prune)
 	// and a sample 30 days ago (retained in 1h and 1d, pruned from 14d raw).
 	sampleDay := now.AddDate(0, 0, -200).Add(12 * time.Hour)
 	sample30d := now.AddDate(0, 0, -30).Add(12 * time.Hour)
+	clockNow := sampleDay
+	store, err := storage.Open(cfg, projects, storage.WithClock(func() time.Time { return clockNow }))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
 	for _, ts := range []time.Time{sampleDay, sample30d} {
+		clockNow = ts
 		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 			ProjectID: "1",
 			SentAt:    ts,
@@ -68,8 +70,9 @@ func TestPromQueryRangePromotesStepWithWarningsAndValidMatrix(t *testing.T) {
 				},
 			},
 		}))
+		require.NoError(t, store.Flush(ctx))
 	}
-	require.NoError(t, store.Flush(ctx))
+	clockNow = now
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	srv := httptest.NewServer(NewHandler(store, nil, nil))

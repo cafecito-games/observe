@@ -88,7 +88,7 @@ func (s *Server) registerSelfMetrics() {
 	reg.RegisterSpec(selfmetrics.Spec{
 		Name: "observe.ingest.envelopes_accepted",
 		Kind: selfmetrics.KindCounter,
-		Help: "Total external Sentry envelopes accepted for storage.",
+		Help: "Total external Sentry envelopes admitted for storage persistence.",
 	}, func() []selfmetrics.Sample {
 		return []selfmetrics.Sample{{Value: float64(s.store.EnvelopesAccepted())}}
 	})
@@ -347,6 +347,24 @@ func (s *Server) registerSelfMetrics() {
 			})
 		}
 		return samples
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.StorageEnvelopesRejectedMetricName,
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Total decoded envelopes rejected by storage partition admission control by project and reason.",
+		AllowedAttributes: []string{"project_id", "reason"},
+	}, func() []selfmetrics.Sample {
+		return s.store.StorageEnvelopesRejectedSamples()
+	})
+
+	reg.RegisterSpec(selfmetrics.Spec{
+		Name:              storage.StorageItemsRejectedMetricName,
+		Kind:              selfmetrics.KindCounter,
+		Help:              "Total telemetry items dropped with envelopes rejected by storage partition admission control by project, reason, and kind.",
+		AllowedAttributes: []string{"project_id", "reason", "kind"},
+	}, func() []selfmetrics.Sample {
+		return s.store.StorageItemsRejectedSamples()
 	})
 
 	reg.RegisterSpec(selfmetrics.Spec{

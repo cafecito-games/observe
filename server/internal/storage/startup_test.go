@@ -39,7 +39,7 @@ func TestOpenRebuildsProjectUsageInBackgroundAndFailsClosedUntilReady(t *testing
 	t.Parallel()
 
 	dataDir := t.TempDir()
-	seed := openTestUsageStore(t, dataDir, 14)
+	seed := openTestUsageStore(t, dataDir, 14, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	seedUsageDays(t, seed, "1",
 		time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
 		time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
@@ -87,7 +87,7 @@ func TestBackgroundProjectUsageRebuildStaysExactUnderConcurrentIngest(t *testing
 
 	dataDir := t.TempDir()
 	today := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
-	seed := openTestUsageStore(t, dataDir, 14)
+	seed := openTestUsageStore(t, dataDir, 14, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	seedUsageDays(t, seed, "1",
 		today.AddDate(0, 0, -2),
 		today.AddDate(0, 0, -1),
@@ -133,7 +133,7 @@ func TestCloseDuringProjectUsageRebuildDoesNotHang(t *testing.T) {
 	t.Parallel()
 
 	dataDir := t.TempDir()
-	seed := openTestUsageStore(t, dataDir, 14)
+	seed := openTestUsageStore(t, dataDir, 14, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	seedUsageDays(t, seed, "1",
 		time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
 		time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
@@ -157,7 +157,7 @@ func TestOpenWithoutProjectUsageWarmupSkipsRebuild(t *testing.T) {
 	t.Parallel()
 
 	dataDir := t.TempDir()
-	seed := openTestUsageStore(t, dataDir, 14)
+	seed := openTestUsageStore(t, dataDir, 14, fixedClock(time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)))
 	seedUsageDays(t, seed, "1", time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
 	require.NoError(t, seed.Close())
 

@@ -37,7 +37,32 @@ func testProjects() []config.ProjectConfig {
 	}
 }
 
-func openTestStore(t *testing.T, overrides func(*config.StorageConfig)) *Store {
+func fixedClock(ts time.Time) Option {
+	return WithClock(func() time.Time { return ts })
+}
+
+type mutableTestClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newMutableTestClock(initial time.Time) *mutableTestClock {
+	return &mutableTestClock{now: initial}
+}
+
+func (c *mutableTestClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *mutableTestClock) Set(ts time.Time) {
+	c.mu.Lock()
+	c.now = ts
+	c.mu.Unlock()
+}
+
+func openTestStore(t *testing.T, overrides func(*config.StorageConfig), opts ...Option) *Store {
 	t.Helper()
 	cfg := config.StorageConfig{
 		DataDir:             t.TempDir(),
@@ -48,7 +73,7 @@ func openTestStore(t *testing.T, overrides func(*config.StorageConfig)) *Store {
 	if overrides != nil {
 		overrides(&cfg)
 	}
-	store, err := Open(cfg, testProjects())
+	store, err := Open(cfg, testProjects(), opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		require.NoError(t, store.Close())
@@ -57,11 +82,11 @@ func openTestStore(t *testing.T, overrides func(*config.StorageConfig)) *Store {
 }
 
 func TestMetricsAggregationQuantilesCardinalityAndTop(t *testing.T) {
+	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.MaxSeriesPerProject = 4
-	})
+	}, fixedClock(base.Add(time.Hour)))
 	ctx := context.Background()
-	base := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 	// Ingest tick durations for three ECS systems across two 10s buckets.
 	// Volatile attributes (sentry.sdk.name, trace_id, span_id) MUST NOT multiply series.
@@ -231,7 +256,8 @@ func TestMetricsAggregationQuantilesCardinalityAndTop(t *testing.T) {
 }
 
 func TestLogsFTS5PaginationAttributesAndPubSub(t *testing.T) {
-	store := openTestStore(t, nil)
+	base := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
+	store := openTestStore(t, nil, fixedClock(base.Add(time.Hour)))
 	ctx := context.Background()
 
 	subCh, unsubscribe := store.SubscribeLogs()
@@ -241,7 +267,6 @@ func TestLogsFTS5PaginationAttributesAndPubSub(t *testing.T) {
 	_, unsubSlow := store.SubscribeLogs()
 	defer unsubSlow()
 
-	base := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
 	logs := []model.LogRecord{
 		{
 			Timestamp:   base.Add(1 * time.Second),
@@ -345,9 +370,9 @@ func TestLogsFTS5PaginationAttributesAndPubSub(t *testing.T) {
 }
 
 func TestIssuesEventsReopenAndAttachments(t *testing.T) {
-	store := openTestStore(t, nil)
-	ctx := context.Background()
 	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	store := openTestStore(t, nil, fixedClock(base.Add(time.Hour)))
+	ctx := context.Background()
 
 	bugPayload := []byte(`{"summary":"crash opening inventory","fps":59}`)
 	rawEvent := json.RawMessage(`{"event_id":"evt-1","message":"nil pointer dereference"}`)
@@ -455,11 +480,10 @@ func TestIssuesEventsReopenAndAttachments(t *testing.T) {
 }
 
 func TestFeedbackTransactionsTracesSessionsAndMultiDay(t *testing.T) {
-	store := openTestStore(t, nil)
-	ctx := context.Background()
-
 	day1 := time.Date(2026, 12, 5, 23, 30, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 6, 0, 15, 0, 0, time.UTC)
+	store := openTestStore(t, nil, fixedClock(day2.Add(time.Hour)))
+	ctx := context.Background()
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
@@ -651,17 +675,18 @@ func TestMaintenanceSealArchiveRetentionAndOfflineOpenArchive(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 7
-		cfg.Archive.RequireBeforeDelete = true
-	})
-	ctx := context.Background()
-
 	oldDay := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)    // Older than 7 days -> pruned after archive.
 	recentPast := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC) // Sealed + archived, kept locally.
 	today := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)      // Active day -> not sealed.
+	clock := newMutableTestClock(oldDay.Add(time.Hour))
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 7
+		cfg.Archive.RequireBeforeDelete = true
+	}, WithClock(clock.Now))
+	ctx := context.Background()
 
 	for _, ts := range []time.Time{oldDay, recentPast, today} {
+		clock.Set(ts.Add(time.Hour))
 		var metrics []model.MetricSample
 		for sec := range 120 {
 			metrics = append(metrics, model.MetricSample{
@@ -695,8 +720,9 @@ func TestMaintenanceSealArchiveRetentionAndOfflineOpenArchive(t *testing.T) {
 				Data:      []byte(`{"day":"` + ts.Format(dayLayout) + `"}`),
 			}},
 		}))
+		require.NoError(t, store.Flush(ctx))
 	}
-	require.NoError(t, store.Flush(ctx))
+	clock.Set(today)
 
 	// First run maintenance WITHOUT archiver: RequireBeforeDelete=true must preserve oldDay on disk,
 	// while still sealing oldDay and recentPast!
@@ -794,9 +820,9 @@ func TestMaintenanceSealArchiveRetentionAndOfflineOpenArchive(t *testing.T) {
 }
 
 func TestAlertStorePersistence(t *testing.T) {
-	store := openTestStore(t, nil)
-	ctx := context.Background()
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	store := openTestStore(t, nil, fixedClock(now.Add(time.Hour)))
+	ctx := context.Background()
 
 	val1 := 52.4
 	val2 := 18.2
@@ -862,11 +888,11 @@ func TestAlertStorePersistence(t *testing.T) {
 }
 
 func TestConcurrentIngestAndQueriesRace(t *testing.T) {
+	base := time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.FlushInterval = 20 * time.Millisecond
-	})
+	}, fixedClock(base.Add(time.Hour)))
 	ctx := context.Background()
-	base := time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
 
 	subCh, unsub := store.SubscribeLogs()
 	defer unsub()
@@ -962,10 +988,9 @@ func TestGracefulCloseFlushesPendingMetricsAndLogs(t *testing.T) {
 		DataDir:       dataDir,
 		FlushInterval: 10 * time.Second, // Long interval so only Close() triggers flush!
 	}
-	store, err := Open(cfg, testProjects())
-	require.NoError(t, err)
-
 	base := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	store, err := Open(cfg, testProjects(), fixedClock(base.Add(time.Hour)))
+	require.NoError(t, err)
 	require.NoError(t, store.Ingest(context.Background(), &model.DecodedEnvelope{
 		ProjectID: "1",
 		Metrics: []model.MetricSample{{

@@ -119,7 +119,7 @@ func TestSealProduces1hAnd1dRollupTiersWithExactAggregatesAndQuantiles(t *testin
 		RetentionDays:       30,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
@@ -396,7 +396,7 @@ func TestRunMaintenanceCoarseRollupsIdempotentZeroWritesAndByteIdentical(t *test
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
 	}
-	store, err := Open(cfg, testProjects())
+	store, err := Open(cfg, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 
 	dayStart := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
@@ -507,7 +507,7 @@ func TestSealEmptyMetricDayRecordedInSourceDaysAndNotRetried(t *testing.T) {
 		RetentionDays:       30,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
@@ -565,7 +565,7 @@ func TestSealContinuesWhenCoarseDirectoryReadOnlyAndRecoversOnRetry(t *testing.T
 			RetentionDays:       30,
 			MaxSeriesPerProject: 1000,
 			FlushInterval:       20 * time.Millisecond,
-		}, testProjects())
+		}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		defer func() { _ = store.Close() }()
 
@@ -626,7 +626,7 @@ func TestSealContinuesWhenCoarseDirectoryReadOnlyAndRecoversOnRetry(t *testing.T
 			RetentionDays:       30,
 			MaxSeriesPerProject: 1000,
 			FlushInterval:       20 * time.Millisecond,
-		}, testProjects())
+		}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 		require.NoError(t, err)
 		defer func() { _ = store.Close() }()
 
@@ -681,7 +681,7 @@ func TestCorruptedMinuteSketchStillContributesAndIncrementsDecodeFailedCounter(t
 		RetentionDays:       30,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
@@ -774,7 +774,7 @@ func TestCatchUpPassRollsUpTenAlreadySealedDaysWhenRollupsEnabledLater(t *testin
 		},
 	}
 
-	store, err := Open(disabledCfg, testProjects())
+	store, err := Open(disabledCfg, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 
 	// Ingest 10 past days spanning a month boundary (2026-10-27 .. 2026-11-05).
@@ -875,7 +875,7 @@ func TestRollupMinutesToCoarseTierFailClosedContracts(t *testing.T) {
 		RetentionDays:       30,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
@@ -940,7 +940,7 @@ func TestRunMaintenanceCoarseRollupsConcurrentWithTodayIngest(t *testing.T) {
 		RetentionDays:       30,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       15 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
@@ -1047,7 +1047,7 @@ func TestInterruptedSealDoesNotRecordCoarseRollupsAndRetryIncludesLateSamples(t 
 		RetentionDays:       30,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 
@@ -1151,6 +1151,11 @@ func TestPersistentCoarseRollupFailureDoesNotBlockDailyRetentionPruning(t *testi
 	dataDir := t.TempDir()
 	disabled := false
 
+	daySealed := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	dayUnsealed := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	dayActive := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(daySealed.Add(time.Hour))
+
 	// Seed two expired days: one already sealed (catch-up path) and one unsealed (fresh seal path).
 	store, err := Open(config.StorageConfig{
 		DataDir:             dataDir,
@@ -1160,12 +1165,8 @@ func TestPersistentCoarseRollupFailureDoesNotBlockDailyRetentionPruning(t *testi
 		MetricRollups: config.MetricRollupsConfig{
 			Enabled: &disabled,
 		},
-	}, testProjects())
+	}, testProjects(), WithClock(clock.Now))
 	require.NoError(t, err)
-
-	daySealed := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	dayUnsealed := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
-	dayActive := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
@@ -1185,6 +1186,7 @@ func TestPersistentCoarseRollupFailureDoesNotBlockDailyRetentionPruning(t *testi
 
 	// Ingest dayUnsealed (will expire unsealed) and dayActive (today).
 	for _, ts := range []time.Time{dayUnsealed, dayActive} {
+		clock.Set(ts.Add(time.Hour))
 		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 			ProjectID: "1",
 			SentAt:    ts,
@@ -1196,6 +1198,7 @@ func TestPersistentCoarseRollupFailureDoesNotBlockDailyRetentionPruning(t *testi
 				Value:     20,
 			}},
 		}))
+		require.NoError(t, store.Flush(ctx))
 	}
 	require.NoError(t, store.Flush(ctx))
 	require.NoError(t, store.Close())
@@ -1206,7 +1209,7 @@ func TestPersistentCoarseRollupFailureDoesNotBlockDailyRetentionPruning(t *testi
 		RetentionDays:       7,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = reopened.Close() }()
 	require.NoError(t, reopened.WaitForProjectUsageWarmup(ctx))
@@ -1238,7 +1241,7 @@ func TestDailyRollupMatchesHierarchical1m1h1dAcrossMaxBinsCollapseAndLowBinReapp
 		RetentionDays:       30,
 		MaxSeriesPerProject: 1000,
 		FlushInterval:       20 * time.Millisecond,
-	}, testProjects())
+	}, testProjects(), fixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)))
 	require.NoError(t, err)
 	defer func() { _ = store.Close() }()
 

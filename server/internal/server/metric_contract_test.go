@@ -99,7 +99,7 @@ func startMetricContractTestServer(
 
 	cfg := newTestConfig(t)
 	cfg.Projects[0].MetricContract = contract
-	return startTestServer(t, cfg, WithMetricContractClock(clock))
+	return startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(clock)}, WithMetricContractClock(clock))
 }
 
 func TestMetricContractValidKindsMatchModelMetricTypes(t *testing.T) {
@@ -1168,7 +1168,7 @@ func TestReservedSpanMetricNamespace_WholeEnvelopeAtomicAndNoSideEffects(t *test
 
 	cfg := newTestConfig(t)
 	cfg.Projects[0].RateLimits = config.RateLimitConfig{MetricsPerSec: 1}
-	srv, store := startTestServer(t, cfg, WithMetricContractClock(func() time.Time { return fixedNow }))
+	srv, store := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time { return fixedNow })}, WithMetricContractClock(func() time.Time { return fixedNow }))
 	srv.limiter = newRateLimiter(cfg.Projects, func() time.Time { return fixedNow })
 	handler := srv.ingestHandler()
 

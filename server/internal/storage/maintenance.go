@@ -54,8 +54,15 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 	slices.Reverse(days)
 
 	today := now.Format(dayLayout)
-	cutoff := now.Truncate(24*time.Hour).AddDate(0, 0, -s.cfg.RetentionDays)
-	manifest := s.loadArchiveManifest(ctx)
+	cutoff := s.retentionCutoff(now)
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return fmt.Errorf("load archive manifest: %w", err)
+	}
+	prunedDays, err := s.loadPrunedPartitionDaysStrict(ctx)
+	if err != nil {
+		return fmt.Errorf("load pruned partition days: %w", err)
+	}
 
 	var errs []error
 	for _, day := range days {
@@ -63,6 +70,14 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 			return ctx.Err()
 		}
 		if day >= today {
+			continue
+		}
+		if prunedDays[day] {
+			if pruneErr := s.pruneDayAt(ctx, day, now); pruneErr != nil {
+				errs = append(errs, fmt.Errorf("retry prune cleanup for day %q: %w", day, pruneErr))
+			} else {
+				s.recordRetentionPruned("partition", 1)
+			}
 			continue
 		}
 
@@ -85,7 +100,7 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, archiver arch
 			if s.cfg.Archive.RequireBeforeDelete && (!status.partitionUploaded || !status.attachmentsUploaded) {
 				continue
 			}
-			if pruneErr := s.pruneDay(day); pruneErr != nil {
+			if pruneErr := s.pruneDayAt(ctx, day, now); pruneErr != nil {
 				errs = append(errs, fmt.Errorf("prune day %q: %w", day, pruneErr))
 			} else {
 				s.recordRetentionPruned("partition", 1)
@@ -197,7 +212,14 @@ func (s *Store) pruneForDiskPressureLocked(
 	slices.Reverse(days)
 
 	today := now.Format(dayLayout)
-	manifest := s.loadArchiveManifest(ctx)
+	manifest, err := s.loadArchiveManifestStrict(ctx)
+	if err != nil {
+		return 0, usedBytes, fmt.Errorf("load archive manifest before disk pressure prune: %w", err)
+	}
+	prunedDays, err := s.loadPrunedPartitionDaysStrict(ctx)
+	if err != nil {
+		return 0, usedBytes, fmt.Errorf("load pruned partition days before disk pressure prune: %w", err)
+	}
 	remainingDays := len(days)
 	pruned := 0
 	var errs []error
@@ -214,17 +236,19 @@ func (s *Store) pruneForDiskPressureLocked(
 				continue
 			}
 
-			status := manifest[day]
-			if archiver != nil && (!status.partitionUploaded || !status.attachmentsUploaded) {
-				sealErrs, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
-				errs = append(errs, sealErrs...)
+			if !prunedDays[day] {
+				status := manifest[day]
+				if archiver != nil && (!status.partitionUploaded || !status.attachmentsUploaded) {
+					sealErrs, _ := s.sealAndArchiveDay(ctx, day, now, &status, archiver)
+					errs = append(errs, sealErrs...)
+				}
+
+				if s.cfg.Archive.RequireBeforeDelete && (!status.partitionUploaded || !status.attachmentsUploaded) {
+					continue
+				}
 			}
 
-			if s.cfg.Archive.RequireBeforeDelete && (!status.partitionUploaded || !status.attachmentsUploaded) {
-				continue
-			}
-
-			if pruneErr := s.pruneDay(day); pruneErr != nil {
+			if pruneErr := s.pruneDayAt(ctx, day, now); pruneErr != nil {
 				errs = append(errs, fmt.Errorf("prune day %q under disk pressure: %w", day, pruneErr))
 				continue
 			}
@@ -668,6 +692,17 @@ func (s *Store) sealPartitionWithRollups(ctx context.Context, day string, now ti
 		}
 	}()
 
+	// Linearize sealing with the writer goroutine: drain and flush queued
+	// writes, mark the day closing under partWriteMu, then release the barrier
+	// so other days continue ingesting while seal runs. The guard clears the
+	// closing mark on any genuine pre-commit failure or post-enqueue
+	// cancellation, and transitions cleanly once SealPartition is durable.
+	guard, err := s.beginDayClose(ctx, day)
+	if err != nil {
+		return nil, err
+	}
+	defer guard.abortIfUncommitted(s, day)
+
 	// Close any cached read/write handles so WAL checkpoint and journal_mode switch succeed cleanly.
 	if err := s.closeReadPartition(day); err != nil {
 		return nil, err
@@ -733,6 +768,10 @@ func (s *Store) sealPartitionWithRollups(ctx context.Context, day string, now ti
 	if err != nil {
 		return nil, err
 	}
+	// SealPartition is now durable in meta.db; clear the writer-side closing
+	// state and prevent defer from rolling back if a post-seal step fails.
+	guard.commit(s, day)
+
 	if reconcileErr := s.reconcilePartitionDayWithBarrier(ctx, day); reconcileErr != nil {
 		return nil, fmt.Errorf("reconcile project usage after sealing %q: %w", day, reconcileErr)
 	}
@@ -1022,6 +1061,25 @@ func (s *Store) resetArchiveManifestDay(ctx context.Context, day string) error {
 }
 
 func (s *Store) pruneDay(day string) error {
+	return s.pruneDayAt(context.Background(), day, s.nowUTC())
+}
+
+func (s *Store) pruneDayAt(ctx context.Context, day string, now time.Time) error {
+	if s.readOnly {
+		return ErrReadOnly
+	}
+	if now.IsZero() {
+		now = s.nowUTC()
+	} else {
+		now = now.UTC()
+	}
+
+	guard, err := s.beginDayClose(ctx, day)
+	if err != nil {
+		return err
+	}
+	defer guard.abortIfUncommitted(s, day)
+
 	if err := s.closeReadPartition(day); err != nil {
 		return err
 	}
@@ -1029,6 +1087,23 @@ func (s *Store) pruneDay(day string) error {
 		return err
 	}
 
+	// Persist the durable prune tombstone idempotently BEFORE unlinking any
+	// partition files. If persistence fails, abort the unlink so the day is
+	// never deleted without durable proof; once persisted, the day remains
+	// permanently closed even if the subsequent unlink is interrupted.
+	if err := s.markPartitionPruned(ctx, day, now); err != nil {
+		return fmt.Errorf("persist prune tombstone for %q: %w", day, err)
+	}
+	guard.commit(s, day)
+
+	if err := s.unlinkPartitionDayFiles(day); err != nil {
+		return err
+	}
+	s.removePartitionUsage(day)
+	return nil
+}
+
+func (s *Store) unlinkPartitionDayFiles(day string) error {
 	dbPath := s.partitionPath(day)
 	for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1038,6 +1113,5 @@ func (s *Store) pruneDay(day string) error {
 	if err := os.RemoveAll(s.attachmentsDirForDay(day)); err != nil {
 		return err
 	}
-	s.removePartitionUsage(day)
 	return nil
 }

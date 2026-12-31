@@ -33,7 +33,8 @@ func TestMetricEndpointsResolutionDisclosureAndRefusalContract(t *testing.T) {
 	cfg.Storage.RetentionDays = 14
 	cfg.Storage.MaxQueryWindow = 6 * 365 * 24 * time.Hour
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	clockNow := day30Ago
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time { return clockNow }))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -55,6 +56,7 @@ func TestMetricEndpointsResolutionDisclosureAndRefusalContract(t *testing.T) {
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
+	clockNow = now
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	srv, err := New(cfg, store)
@@ -182,7 +184,8 @@ func TestBatchMetricsHTTPOmittedStepPromotionAndExplicitRefusal(t *testing.T) {
 		},
 	}
 
-	store, err := storage.Open(cfg.Storage, cfg.Projects)
+	clockNow := day25Ago
+	store, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithClock(func() time.Time { return clockNow }))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -194,6 +197,7 @@ func TestBatchMetricsHTTPOmittedStepPromotionAndExplicitRefusal(t *testing.T) {
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
+	clockNow = now
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	srv, err := New(cfg, store)

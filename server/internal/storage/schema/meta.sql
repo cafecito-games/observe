@@ -225,3 +225,8 @@ CREATE TABLE IF NOT EXISTS quarantine_samples (
 );
 CREATE INDEX IF NOT EXISTS idx_quarantine_samples_project_detected ON quarantine_samples(project_id, detected_ns DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_quarantine_samples_expires ON quarantine_samples(expires_ns);
+
+CREATE TABLE IF NOT EXISTS pruned_partition_days (
+    day       TEXT PRIMARY KEY,
+    pruned_at INTEGER NOT NULL
+);

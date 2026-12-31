@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 func seedMetricDistributionSamples(t *testing.T, srv *Server, samples []model.MetricSample) {
@@ -66,7 +67,9 @@ func TestMetricDistributionHTTPPopulatedMixedSignAndGroupedTop(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	srv, _ := startTestServer(t, cfg)
+	srv, _ := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	})})
 	baseURL := "http://" + srv.QueryAddr()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
@@ -222,7 +225,9 @@ func TestMetricDistributionHTTPValidationErrorsDoNotCallStorage(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	srv, _ := startTestServer(t, cfg)
+	srv, _ := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	})})
 
 	var storageCalls atomic.Int32
 	srv.queryMetricDistributionFunc = func(_ context.Context, _ model.MetricDistributionQuery) (*model.MetricDistributionResult, error) {
@@ -299,7 +304,9 @@ func TestMetricDistributionHTTPBudgetRefusalReturns400(t *testing.T) {
 		t.Parallel()
 		cfg := newTestConfig(t)
 		cfg.Storage.MaxQueryWindow = time.Hour
-		srv, _ := startTestServer(t, cfg)
+		srv, _ := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+		})})
 
 		from := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
 		to := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC).Format(time.RFC3339)
@@ -319,7 +326,9 @@ func TestMetricDistributionHTTPBudgetRefusalReturns400(t *testing.T) {
 		t.Parallel()
 		cfg := newTestConfig(t)
 		cfg.Storage.MaxQueryPoints = 4
-		srv, _ := startTestServer(t, cfg)
+		srv, _ := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+			return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+		})})
 
 		base := time.Date(2026, 12, 8, 14, 0, 0, 0, time.UTC)
 		var samples []model.MetricSample
@@ -353,7 +362,9 @@ func TestMetricDistributionHTTPCorruptStorageReturns500WithoutPartialBins(t *tes
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	srv, _ := startTestServer(t, cfg)
+	srv, _ := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	})})
 	base := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
 
 	seedMetricDistributionSamples(t, srv, []model.MetricSample{
@@ -505,7 +516,9 @@ func TestMetricDistributionHTTPNonFiniteGuardReturns500(t *testing.T) {
 			t.Parallel()
 
 			cfg := newTestConfig(t)
-			srv, _ := startTestServer(t, cfg)
+			srv, _ := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+				return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+			})})
 			srv.queryMetricDistributionFunc = func(_ context.Context, _ model.MetricDistributionQuery) (*model.MetricDistributionResult, error) {
 				return testCase.result, nil
 			}
@@ -532,7 +545,9 @@ func TestMetricDistributionHTTPAuthAndCancellation(t *testing.T) {
 	t.Parallel()
 
 	cfg := newTestConfig(t)
-	srv, store := startTestServer(t, cfg)
+	srv, store := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
+	})})
 	baseURL := "http://" + srv.QueryAddr()
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 

@@ -593,10 +593,10 @@ func TestSingleResolutionInvariantAndUnsealed10sFallbackOnly(t *testing.T) {
 	sealedDay := time.Date(2026, 6, 13, 10, 0, 0, 0, time.UTC)
 	unsealedDay := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
 
+	clock := newMutableTestClock(olderSealedDay.Add(time.Hour))
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 14
-	})
-	store.nowFunc = func() time.Time { return now }
+	}, WithClock(clock.Now))
 
 	// Ingest distinguishable values on a >14d day (will be sealed into 1h/1d and pruned from daily),
 	// a recent past day (sealed into 1m + 1h/1d and retained in daily), and today (remains unsealed).
@@ -607,6 +607,8 @@ func TestSingleResolutionInvariantAndUnsealed10sFallbackOnly(t *testing.T) {
 			{Timestamp: olderSealedDay, ProjectID: "1", Name: "mix.check", Type: model.MetricTypeGauge, Value: 5},
 		},
 	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(now)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    sealedDay,
@@ -895,13 +897,13 @@ func TestLaterOnDiskHourlyFloorPromotesImplicitAndRefusesExplicit1h(t *testing.T
 	ctx := context.Background()
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 14
-	})
-	store.nowFunc = func() time.Time { return now }
-
 	maySample := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
 	juneSample := time.Date(2026, 6, 10, 10, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(maySample.Add(time.Hour))
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+	}, WithClock(clock.Now))
+
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    maySample,
@@ -909,6 +911,8 @@ func TestLaterOnDiskHourlyFloorPromotesImplicitAndRefusesExplicit1h(t *testing.T
 			{Timestamp: maySample, ProjectID: "1", Name: "pruned.hourly", Type: model.MetricTypeGauge, Value: 55},
 		},
 	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(now)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    juneSample,
@@ -957,13 +961,13 @@ func TestExplicit24hStepPrefersFinestCovering1hTierAndPreservesNoonBoundary(t *t
 	ctx := context.Background()
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 
-	store := openTestStore(t, func(cfg *config.StorageConfig) {
-		cfg.RetentionDays = 14
-	})
-	store.nowFunc = func() time.Time { return now }
-
 	earlyMay10 := time.Date(2026, 5, 10, 7, 0, 0, 0, time.UTC)
 	lateMay10 := time.Date(2026, 5, 10, 14, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(lateMay10.Add(time.Hour))
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 14
+	}, WithClock(clock.Now))
+
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		SentAt:    earlyMay10,
@@ -973,6 +977,7 @@ func TestExplicit24hStepPrefersFinestCovering1hTierAndPreservesNoonBoundary(t *t
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
+	clock.Set(now)
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	// Explicit 24h step from May 10 noon..May 15 noon: both 1h and 1d cover May,
@@ -1001,10 +1006,10 @@ func TestUnrelatedHistoricalRollupDoesNotDisplaceRecentRawData(t *testing.T) {
 	decSample := time.Date(2025, 12, 10, 12, 0, 0, 0, time.UTC)
 	jan16Sample := time.Date(2026, 1, 16, 0, 10, 0, 0, time.UTC)
 
+	clock := newMutableTestClock(decSample.Add(time.Hour))
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 14
-	})
-	store.nowFunc = func() time.Time { return now }
+	}, WithClock(clock.Now))
 
 	// Ingest a Dec 2025 sample, seal & prune it so Dec 2025 coarse rollups exist
 	// (2025-12.db and 2025.db) while no Jan 2026 coarse files exist.
@@ -1016,6 +1021,7 @@ func TestUnrelatedHistoricalRollupDoesNotDisplaceRecentRawData(t *testing.T) {
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
+	clock.Set(now)
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	// Ingest a live Jan 16 sample so 2026-01-16.db is the only daily partition.
@@ -1056,10 +1062,10 @@ func TestClippedBranchCSelectsRetainedHourlyOverEmptyDailyTier(t *testing.T) {
 	now := time.Date(2025, 12, 31, 12, 0, 0, 0, time.UTC)
 	dec10 := time.Date(2025, 12, 10, 8, 0, 0, 0, time.UTC)
 
+	clock := newMutableTestClock(dec10.Add(time.Hour))
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 14
-	})
-	store.nowFunc = func() time.Time { return now }
+	}, WithClock(clock.Now))
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
@@ -1069,6 +1075,7 @@ func TestClippedBranchCSelectsRetainedHourlyOverEmptyDailyTier(t *testing.T) {
 		},
 	}))
 	require.NoError(t, store.Flush(ctx))
+	clock.Set(now)
 	require.NoError(t, store.RunMaintenance(ctx, now, nil))
 
 	// Remove 1d/2025.db so only 1h/2025-12.db exists on disk while both tiers are configured.

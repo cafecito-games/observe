@@ -127,7 +127,8 @@ func TestRollupBackfillCLIDryRunRealRunIdempotentUnavailableAndLockRefusal(t *te
 	// Seed 2 local daily partitions in January 2026 and close store so CLI can acquire lock.
 	cfg, err := config.Load(cfgPath)
 	require.NoError(t, err)
-	seedStore, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithoutProjectUsageWarmup())
+	seedNow := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	seedStore, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithoutProjectUsageWarmup(), storage.WithClock(func() time.Time { return seedNow }))
 	require.NoError(t, err)
 	for _, day := range []time.Time{
 		time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC),
@@ -262,7 +263,7 @@ func TestRollupBackfillCLIDryRunLeavesPreUpgradeDataDirUntouched(t *testing.T) {
 	// meta.db.lock, and no rollups/ directory.
 	cfg, err := config.Load(cfgPath)
 	require.NoError(t, err)
-	seedStore, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithoutProjectUsageWarmup())
+	seedStore, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithoutProjectUsageWarmup(), storage.WithClock(func() time.Time { return time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC) }))
 	require.NoError(t, err)
 	require.NoError(t, seedStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
@@ -339,7 +340,7 @@ func TestRollupBackfillCLIDryRunWithPendingWALWithoutSHMLeavesDataDirUntouched(t
 	stageCfgPath := writeTestObserveConfig(t, stagingDir, "")
 	stageCfg, err := config.Load(stageCfgPath)
 	require.NoError(t, err)
-	initStore, err := storage.Open(stageCfg.Storage, stageCfg.Projects, storage.WithoutProjectUsageWarmup())
+	initStore, err := storage.Open(stageCfg.Storage, stageCfg.Projects, storage.WithoutProjectUsageWarmup(), storage.WithClock(func() time.Time { return time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC) }))
 	require.NoError(t, err)
 	require.NoError(t, initStore.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",

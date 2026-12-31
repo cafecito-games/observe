@@ -23,6 +23,7 @@ import (
 
 	"github.com/cafecito-games/observe/sdk/go/client"
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)
@@ -717,8 +718,8 @@ func TestQueryLogsHTTPPaginationTiedTimestampsAndLegacyCursor(t *testing.T) {
 
 	ctx := context.Background()
 	cfg := newTestConfig(t)
-	srv, store := startTestServer(t, cfg)
 	tiedTS := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	srv, store := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time { return tiedTS.Add(time.Hour) })})
 	prevDayTS := tiedTS.Add(-time.Nanosecond)
 
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{

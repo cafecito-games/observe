@@ -110,22 +110,24 @@ func TestStore_SelfTelemetryExemptionAndQueryability(t *testing.T) {
 
 func TestStore_MaintenanceRecordsArchiveAndRetentionMetrics(t *testing.T) {
 	ctx := context.Background()
+	// Seed two past days: one 5 days ago (eligible for prune) and one 1 day ago (seal + archive only).
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	oldDay := now.AddDate(0, 0, -5)
+	yesterday := now.AddDate(0, 0, -1)
+	clock := newMutableTestClock(oldDay.Add(time.Hour))
+
 	store, err := Open(config.StorageConfig{
 		DataDir:       t.TempDir(),
 		RetentionDays: 2,
 		FlushInterval: 20 * time.Millisecond,
 	}, []config.ProjectConfig{
 		{ID: "1", Slug: "game-server", PublicKeys: []string{"k1"}},
-	})
+	}, WithClock(clock.Now))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	// Seed two past days: one 5 days ago (eligible for prune) and one 1 day ago (seal + archive only).
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	oldDay := now.AddDate(0, 0, -5)
-	yesterday := now.AddDate(0, 0, -1)
-
 	for _, ts := range []time.Time{oldDay, yesterday} {
+		clock.Set(ts.Add(time.Hour))
 		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 			ProjectID: "1",
 			SentAt:    ts,
@@ -137,8 +139,9 @@ func TestStore_MaintenanceRecordsArchiveAndRetentionMetrics(t *testing.T) {
 				Value:     10,
 			}},
 		}))
+		require.NoError(t, store.Flush(ctx))
 	}
-	require.NoError(t, store.Flush(ctx))
+	clock.Set(now)
 
 	// First run with failing archiver records sync failures and seals both days.
 	err = store.RunMaintenance(ctx, now, &stubArchiveUploader{failPartition: true})

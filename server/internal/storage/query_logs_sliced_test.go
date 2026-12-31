@@ -88,7 +88,7 @@ type slicedLogFixture struct {
 // order), tied nanosecond timestamps, promoted dimensions, and attributes.
 func buildSlicedLogFixture(t *testing.T) slicedLogFixture {
 	t.Helper()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	store.logSearchInitialSliceSize = 3
 	store.logSearchMaxSliceSize = 6
 
@@ -367,7 +367,7 @@ func TestQueryLogsSlicedBudgetExpiresAfterEverySlice(t *testing.T) {
 func TestQueryLogsBudgetSpentOnFullWindowReturnsNoMore(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	store.logSearchInitialSliceSize = 100
 	store.logSearchMaxSliceSize = 100
 	base := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
@@ -400,7 +400,7 @@ func TestQueryLogsBudgetSpentOnFullWindowReturnsNoMore(t *testing.T) {
 func TestQueryLogsBudgetLimitPlusOneCursorUsesLastReturnedRow(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 	store.logSearchInitialSliceSize = 10
 	store.logSearchMaxSliceSize = 10
 	base := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
@@ -481,7 +481,7 @@ func TestQueryLogsSlicedEdgeCases(t *testing.T) {
 	t.Run("missing logs_fts errors for search counts and facets", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		base := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 		ingestLogsAndFlush(t, store, "1", []model.LogRecord{
 			{Timestamp: base, ProjectID: "1", Level: "info", Severity: 9, Service: "api", Body: "walrus"},
@@ -526,7 +526,7 @@ func TestQueryLogsSlicedEdgeCases(t *testing.T) {
 	t.Run("malformed attributes in later slice fails request", func(t *testing.T) {
 		t.Parallel()
 
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)))
 		store.logSearchInitialSliceSize = 2
 		store.logSearchMaxSliceSize = 2
 		base := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)

@@ -81,6 +81,7 @@ func TestLegacyPartitionEventsMigrationAndIndexCreation(t *testing.T) {
 	store, err := Open(
 		config.StorageConfig{DataDir: dataDir},
 		[]config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"key1"}}},
+		fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)),
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
@@ -139,7 +140,7 @@ func TestLegacyPartitionEventsMigrationAndIndexCreation(t *testing.T) {
 func TestNewPartitionInitializationRefreshesPrematureReader(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	eventTime := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
 	day := eventTime.Format(dayLayout)
 

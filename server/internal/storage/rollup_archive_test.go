@@ -62,6 +62,9 @@ func (a *rollupRecordingArchiver) UploadRollup(_ context.Context, resolutionName
 
 func TestCoarsePeriodSealUploadIdempotencyRetryAndRequireBeforeDelete(t *testing.T) {
 	ctx := context.Background()
+	janDay := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
+	febDay := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	clock := newMutableTestClock(janDay.Add(time.Hour))
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 7
 		cfg.Archive.RequireBeforeDelete = true
@@ -73,15 +76,20 @@ func TestCoarsePeriodSealUploadIdempotencyRetryAndRequireBeforeDelete(t *testing
 				{Resolution: 24 * time.Hour, RetentionDays: 365},
 			},
 		}
-	})
+	}, WithClock(clock.Now))
 
 	// Ingest one metric on 2026-01-15 and one on 2026-02-01.
-	janDay := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
-	febDay := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		Metrics: []model.MetricSample{
 			{Timestamp: janDay, ProjectID: "1", Name: "cpu.pct", Type: model.MetricTypeGauge, Value: 42.0, Service: "api"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+	clock.Set(febDay.Add(time.Hour))
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{
 			{Timestamp: febDay, ProjectID: "1", Name: "cpu.pct", Type: model.MetricTypeGauge, Value: 55.0, Service: "api"},
 		},
 	}))
@@ -147,6 +155,7 @@ func TestCoarsePeriodSealUploadIdempotencyRetryAndRequireBeforeDelete(t *testing
 
 func TestCoarseWriteInvalidatesRollupManifestOnDeleteAndBackfill(t *testing.T) {
 	ctx := context.Background()
+	jan10 := time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 7
 		cfg.Archive.RequireBeforeDelete = true
@@ -158,9 +167,7 @@ func TestCoarseWriteInvalidatesRollupManifestOnDeleteAndBackfill(t *testing.T) {
 				{Resolution: 24 * time.Hour, RetentionDays: 365},
 			},
 		}
-	})
-
-	jan10 := time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	}, fixedClock(jan10.AddDate(0, 0, 3)))
 	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 		ProjectID: "1",
 		Metrics: []model.MetricSample{
@@ -295,9 +302,8 @@ func TestInferArchiveDayRecognizesDayMonthYearAndRollupPrefix(t *testing.T) {
 
 func TestOpenArchiveCoarseDBAndZstAndFailClosed(t *testing.T) {
 	ctx := context.Background()
-	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 30 })
-
 	day := time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 30 }, fixedClock(day.Add(time.Hour)))
 	var samples []model.MetricSample
 	for minute := range 6 {
 		samples = append(samples, model.MetricSample{

@@ -22,7 +22,7 @@ import (
 func TestQueryLogFacetsContextualNarrowingAndOrdering(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	day1 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
@@ -329,7 +329,7 @@ func TestQueryLogFacetsContextualNarrowingAndOrdering(t *testing.T) {
 func TestQueryLogFacetsTruncationAndLimits(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
@@ -413,7 +413,7 @@ func TestQueryLogFacetsBudgetsFailClosed(t *testing.T) {
 	t.Run("window exceeding MaxQueryWindow fails before opening partition", func(t *testing.T) {
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxQueryWindow = 2 * time.Hour
-		})
+		}, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 		partPath := store.partitionPath("2026-12-08")
 		require.NoError(t, os.WriteFile(partPath, []byte("not-a-sqlite-db"), 0o600))
 
@@ -428,7 +428,7 @@ func TestQueryLogFacetsBudgetsFailClosed(t *testing.T) {
 	})
 
 	t.Run("invalid limits and predicates fail before opening partition", func(t *testing.T) {
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 		partPath := store.partitionPath("2026-12-08")
 		require.NoError(t, os.WriteFile(partPath, []byte("not-a-sqlite-db"), 0o600))
 
@@ -477,7 +477,7 @@ func TestQueryLogFacetsBudgetsFailClosed(t *testing.T) {
 	t.Run("row-scan budget charges every scanned row including post-filtered rows", func(t *testing.T) {
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxLogFacetScanRows = 5
-		})
+		}, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 		records := make([]model.LogRecord, 0, 8)
 		for index := range 8 {
 			records = append(records, model.LogRecord{
@@ -511,7 +511,7 @@ func TestQueryLogFacetsBudgetsFailClosed(t *testing.T) {
 	t.Run("distinct-materialization budget fails closed with no partial body", func(t *testing.T) {
 		store := openTestStore(t, func(cfg *config.StorageConfig) {
 			cfg.MaxLogFacetDistinctValues = 4
-		})
+		}, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 		records := make([]model.LogRecord, 0, 6)
 		for index := range 6 {
 			records = append(records, model.LogRecord{
@@ -544,7 +544,7 @@ func TestQueryLogFacetsBudgetsFailClosed(t *testing.T) {
 func TestQueryLogFacetsMalformedAttrsJSONFailClosed(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
@@ -599,7 +599,7 @@ func TestQueryLogFacetsMalformedAttrsJSONFailClosed(t *testing.T) {
 func TestQueryLogFacetsContextCanceled(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	ingestLogsAndFlush(t, store, "1", []model.LogRecord{
 		{
@@ -626,7 +626,7 @@ func TestQueryLogFacetsContextCanceled(t *testing.T) {
 func TestQueryLogFacetsArchiveMode(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	ingestLogsAndFlush(t, store, "1", []model.LogRecord{

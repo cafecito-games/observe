@@ -235,7 +235,7 @@ func TestTransactionWriterRoundTripAndIdempotentReplay(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)))
 
 	endTime := time.Date(2026, 12, 10, 14, 0, 1, 0, time.UTC)
 	startTime := endTime.Add(-350 * time.Millisecond)
@@ -434,6 +434,7 @@ func TestLegacyPartitionTransactionsMigrationReopenAndEquivalence(t *testing.T) 
 	store, err := Open(
 		config.StorageConfig{DataDir: dataDir},
 		[]config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"key1"}}},
+		fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)),
 	)
 	require.NoError(t, err)
 
@@ -535,6 +536,7 @@ func TestLegacyPartitionTransactionsMigrationReopenAndEquivalence(t *testing.T) 
 	reopened, err := Open(
 		config.StorageConfig{DataDir: dataDir},
 		[]config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"key1"}}},
+		fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)),
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
@@ -819,7 +821,7 @@ func TestTransactionContributionFailClosedContract(t *testing.T) {
 
 	t.Run("writer rejects invalid batch without committing partial rows", func(t *testing.T) {
 		t.Parallel()
-		store := openTestStore(t, nil)
+		store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)))
 		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
 			ProjectID: "1",
 			Transactions: []model.TransactionRecord{

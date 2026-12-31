@@ -199,6 +199,7 @@ type Store struct {
 
 	partWriteMu sync.Mutex
 	writeDBs    map[string]*sql.DB
+	closingDays map[string]struct{}
 
 	rollupWriteMu     sync.Mutex
 	rollupWriteDBs    map[string]*sql.DB
@@ -281,6 +282,8 @@ type Store struct {
 	rollupRowsWritten        *selfmetrics.LabeledCounter
 	rollupSketchDecodeFailed *selfmetrics.LabeledCounter
 	rollupWriteOps           atomic.Int64
+	storageEnvelopesRejected *selfmetrics.LabeledCounter
+	storageItemsRejected     *selfmetrics.LabeledCounter
 
 	spanMetricDedupeCapacity int
 
@@ -414,6 +417,7 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		metaWriteDB:       metaWriteDB,
 		metaReadDB:        metaReadDB,
 		writeDBs:          make(map[string]*sql.DB),
+		closingDays:       make(map[string]struct{}),
 		rollupWriteDBs:    make(map[string]*sql.DB),
 		warnedRollupPaths: make(map[string]struct{}),
 		readDBs:           make(map[string]*readPartitionHandle),
@@ -442,6 +446,8 @@ func Open(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Opt
 		rollupBuildDurationMs:    selfmetrics.NewLabeledDistribution(nil),
 		rollupRowsWritten:        selfmetrics.NewLabeledCounter(),
 		rollupSketchDecodeFailed: selfmetrics.NewLabeledCounter(),
+		storageEnvelopesRejected: selfmetrics.NewLabeledCounter(),
+		storageItemsRejected:     selfmetrics.NewLabeledCounter(),
 		projectUsage:             newProjectUsageTracker(),
 		usageWarmup:              newProjectUsageWarmupState(),
 	}
@@ -583,6 +589,8 @@ func OpenReadOnly(cfg config.StorageConfig, projects []config.ProjectConfig, opt
 		rollupBuildDurationMs:    selfmetrics.NewLabeledDistribution(nil),
 		rollupRowsWritten:        selfmetrics.NewLabeledCounter(),
 		rollupSketchDecodeFailed: selfmetrics.NewLabeledCounter(),
+		storageEnvelopesRejected: selfmetrics.NewLabeledCounter(),
+		storageItemsRejected:     selfmetrics.NewLabeledCounter(),
 		projectUsage:             newProjectUsageTracker(),
 		usageWarmup:              newProjectUsageWarmupState(),
 	}

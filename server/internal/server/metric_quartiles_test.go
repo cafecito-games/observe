@@ -15,12 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cafecito-games/observe/server/internal/model"
+	"github.com/cafecito-games/observe/server/internal/storage"
 )
 
 func TestMetricDistributionQuartileFixtures(t *testing.T) {
 	t.Parallel()
 	cfg := newTestConfig(t)
-	srv, _ := startTestServer(t, cfg)
+	srv, _ := startTestServerWithStoreOpts(t, cfg, []storage.Option{storage.WithClock(func() time.Time {
+		return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	})})
 	handler := srv.queryHandler()
 	const path = "/v1/metrics/distribution?project=1&name=api.latency&from=2026-12-08T00:00:00Z&to=2026-12-08T00:01:00Z&group_by=release"
 	var samples []model.MetricSample

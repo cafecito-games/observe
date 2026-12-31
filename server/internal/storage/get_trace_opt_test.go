@@ -23,7 +23,7 @@ import (
 func TestGetTraceWithOptionsTimeWindowPartitionScoping(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	const traceID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -155,7 +155,7 @@ func TestReadPartitionCacheScalesWithRetentionAndConcurrentOpen(t *testing.T) {
 	store := openTestStore(t, func(cfg *config.StorageConfig) {
 		cfg.RetentionDays = 30
 		cfg.FlushInterval = time.Hour
-	})
+	}, fixedClock(time.Date(2026, 11, 25, 20, 0, 0, 0, time.UTC)))
 
 	assert.Equal(t, effectiveMaxOpenReadPartsForConfig(store.cfg), store.effectiveMaxOpenReadParts())
 
@@ -248,7 +248,7 @@ func TestReadPartitionCacheScalesWithRetentionAndConcurrentOpen(t *testing.T) {
 func TestGetTraceBatchedEventAttachments(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	const traceID = "cccccccccccccccccccccccccccccccc"
@@ -362,7 +362,7 @@ func TestGetTraceBatchedEventAttachments(t *testing.T) {
 func TestGetTraceWithOptionsLogLimit(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	const traceID = "dddddddddddddddddddddddddddddddd"
@@ -588,7 +588,7 @@ func TestGetTraceWithOptionsArchiveWindowScoping(t *testing.T) {
 func TestGetTracePreservesUnboundedLogsBeyondDefaultLimit(t *testing.T) {
 	t.Parallel()
 
-	store := openTestStore(t, nil)
+	store := openTestStore(t, nil, fixedClock(time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)))
 	ctx := context.Background()
 
 	const (
