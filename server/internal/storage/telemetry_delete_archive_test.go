@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"archive/tar"
 	"context"
 	"database/sql"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -650,17 +652,25 @@ func TestDeleteFailClosedWhenArchiveManifestResetFails(t *testing.T) {
 	assert.Equal(t, int64(1), row.attachmentsUploaded)
 
 	// Also verify attachment-only manifest reset failure (when partition_uploaded is
-	// already 0 while attachments_uploaded is 1) fails closed and leaves attachments
-	// and files intact.
+	// already 0 while attachments_uploaded is 1) fails closed BEFORE committing
+	// event deletion, leaving the original event, attachment row, and file intact
+	// so retrying the identical DeleteEvents or DeleteIssue converges cleanly.
 	dropArchiveManifestWriteGuards(t, store, "UPDATE")
 	require.NoError(t, store.resetArchiveManifestPartition(ctx, day1Key))
 	installArchiveManifestWriteGuards(t, store, "UPDATE")
+
+	_, err = store.DeleteEvents(ctx, model.EventDeleteFilter{Project: "game-server", Environment: "prod"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "simulated archive_manifest UPDATE failure")
 
 	_, err = store.DeleteIssue(ctx, "grp-fc-1", model.IssueDeleteOptions{Project: "game-server"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "simulated archive_manifest UPDATE failure")
 
 	require.NoError(t, store.withReadPartition(day1Key, func(db *sql.DB) error {
+		var eventCount int64
+		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM events WHERE event_id = ?`, "evt-fc-1").Scan(&eventCount))
+		assert.Equal(t, int64(1), eventCount, "event row must remain intact when attachment manifest reset fails")
 		var attachmentCount int64
 		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM attachments`).Scan(&attachmentCount))
 		assert.Equal(t, int64(1), attachmentCount, "attachment rows must remain intact when attachment manifest reset fails")
@@ -673,25 +683,18 @@ func TestDeleteFailClosedWhenArchiveManifestResetFails(t *testing.T) {
 	assert.Equal(t, int64(0), row.partitionUploaded)
 	assert.Equal(t, int64(1), row.attachmentsUploaded)
 
-	// Dropping the fault allows retries to succeed cleanly.
+	// Dropping the fault allows retrying the exact same DeleteIssue call to
+	// remove both the original event and its attachment cleanly.
 	dropArchiveManifestWriteGuards(t, store, "UPDATE")
-	// Note: grp-fc-1's event row was deleted before the attachment-only reset failure;
-	// verify deleting another event + attachment or re-running maintenance converges.
-	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
-		ProjectID: "game-server",
-		SentAt:    day1,
-		Events: []model.EventRecord{
-			{EventID: "evt-fc-2", GroupID: "grp-fc-2", Timestamp: day1, ProjectID: "game-server", Level: "error", Service: "api", Environment: "prod", Title: "retry event"},
-		},
-		Attachments: []model.AttachmentInput{
-			{EventID: "evt-fc-2", ProjectID: "game-server", Timestamp: day1, Filename: "retry.txt", Data: []byte("retry")},
-		},
-	}))
-	require.NoError(t, store.Flush(ctx))
-	res, err := store.DeleteIssue(ctx, "grp-fc-2", model.IssueDeleteOptions{Project: "game-server"})
+	retryResult, err := store.DeleteIssue(ctx, "grp-fc-1", model.IssueDeleteOptions{Project: "game-server"})
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), res.EventsDeleted)
-	assert.Equal(t, int64(1), res.AttachmentsDeleted)
+	assert.Equal(t, int64(1), retryResult.EventsDeleted)
+	assert.Equal(t, int64(1), retryResult.AttachmentsDeleted)
+	_, statErr = os.Stat(attachPath)
+	assert.True(t, os.IsNotExist(statErr), "retried DeleteIssue must remove the original attachment file")
+	row = readArchiveManifestRow(t, store, day1Key)
+	assert.Equal(t, int64(0), row.partitionUploaded)
+	assert.Equal(t, int64(0), row.attachmentsUploaded)
 }
 
 func TestDeleteUnsealedAndNeverUploadedDaysPerformNoManifestWrite(t *testing.T) {
@@ -1021,4 +1024,150 @@ func TestOfflineArchiveQueryMatchesLiveAfterDeleteAndReupload(t *testing.T) {
 	assert.Equal(t, liveDeleted, archDeleted)
 	assert.Equal(t, liveKept, archKept)
 	assert.Equal(t, liveNames, archNames)
+}
+
+func readTarZstEntries(t *testing.T, compressedBytes []byte) []string {
+	t.Helper()
+	dir := t.TempDir()
+	zstPath := filepath.Join(dir, "attachments.tar.zst")
+	tarPath := filepath.Join(dir, "attachments.tar")
+	require.NoError(t, os.WriteFile(zstPath, compressedBytes, 0o600))
+	require.NoError(t, archive.DecompressFile(zstPath, tarPath))
+
+	tarFile, err := os.Open(tarPath)
+	require.NoError(t, err)
+	defer func() { _ = tarFile.Close() }()
+
+	var entries []string
+	reader := tar.NewReader(tarFile)
+	for {
+		header, nextErr := reader.Next()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		require.NoError(t, nextErr)
+		entries = append(entries, header.Name)
+	}
+	return entries
+}
+
+func TestDeleteLastAttachmentOverwritesS3ArchiveAndRespectsRequireBeforeDelete(t *testing.T) {
+	ctx := context.Background()
+
+	runCase := func(t *testing.T, deleteViaIssue bool) {
+		t.Helper()
+
+		var (
+			mu                 sync.Mutex
+			failAttachmentPuts bool
+			objects            = make(map[string][]byte)
+			putCounts          = make(map[string]int)
+		)
+		mockS3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			switch r.Method {
+			case http.MethodPut:
+				if failAttachmentPuts && strings.Contains(r.URL.Path, "/attachments/") {
+					http.Error(w, "simulated attachment upload failure", http.StatusInternalServerError)
+					return
+				}
+				objects[r.URL.Path] = body
+				putCounts[r.URL.Path]++
+				w.WriteHeader(http.StatusOK)
+			case http.MethodGet:
+				data, ok := objects[r.URL.Path]
+				if !ok {
+					http.Error(w, "not found", http.StatusNotFound)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(data)
+			default:
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			}
+		}))
+		defer mockS3.Close()
+
+		s3Archiver, err := archive.NewS3Archiver(config.ArchiveConfig{
+			Enabled:   true,
+			Endpoint:  mockS3.URL,
+			Region:    "us-ord-1",
+			Bucket:    "observe-last-att",
+			Prefix:    "prod",
+			AccessKey: "ak",
+			SecretKey: "sk",
+		})
+		require.NoError(t, err)
+
+		store := openTestStore(t, func(cfg *config.StorageConfig) {
+			cfg.RetentionDays = 7
+			cfg.Archive.RequireBeforeDelete = true
+		})
+
+		day1 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+		day1Key := day1.Format(dayLayout)
+		sealNow := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+		expiredNow := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+		attachObjectPath := "/observe-last-att/prod/attachments/" + day1Key + ".tar.zst"
+
+		require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "game-server",
+			SentAt:    day1,
+			Events: []model.EventRecord{
+				{EventID: "evt-only", GroupID: "grp-only", Timestamp: day1, ProjectID: "game-server", Level: "error", Service: "api", Environment: "staging", Title: "only event"},
+			},
+			Attachments: []model.AttachmentInput{
+				{EventID: "evt-only", ProjectID: "game-server", Timestamp: day1, Filename: "only-secret.txt", Data: []byte("sensitive")},
+			},
+		}))
+		require.NoError(t, store.Flush(ctx))
+		require.NoError(t, store.RunMaintenance(ctx, sealNow, s3Archiver))
+
+		mu.Lock()
+		initialArchive := objects[attachObjectPath]
+		initialPuts := putCounts[attachObjectPath]
+		mu.Unlock()
+		require.Equal(t, 1, initialPuts)
+		require.Equal(t, []string{"evt-only/only-secret.txt"}, readTarZstEntries(t, initialArchive))
+
+		if deleteViaIssue {
+			_, err = store.DeleteIssue(ctx, "grp-only", model.IssueDeleteOptions{Project: "game-server"})
+		} else {
+			_, err = store.DeleteEvents(ctx, model.EventDeleteFilter{Project: "game-server", Environment: "staging"})
+		}
+		require.NoError(t, err)
+
+		// Fail the empty-attachment overwrite PUT: RequireBeforeDelete must refuse to prune day1.
+		mu.Lock()
+		failAttachmentPuts = true
+		mu.Unlock()
+		require.Error(t, store.RunMaintenance(ctx, expiredNow, s3Archiver))
+		_, statErr := os.Stat(store.partitionPath(day1Key))
+		require.NoError(t, statErr, "RequireBeforeDelete must prevent pruning until empty attachment archive PUT succeeds")
+
+		// Re-enable PUTs: maintenance must overwrite the S3 attachments archive with an empty tar.zst, then prune.
+		mu.Lock()
+		failAttachmentPuts = false
+		mu.Unlock()
+		require.NoError(t, store.RunMaintenance(ctx, expiredNow, s3Archiver))
+
+		mu.Lock()
+		updatedArchive := objects[attachObjectPath]
+		updatedPuts := putCounts[attachObjectPath]
+		mu.Unlock()
+		assert.Equal(t, 2, updatedPuts, "deleting the last attachment must trigger an S3 overwrite PUT")
+		assert.Empty(t, readTarZstEntries(t, updatedArchive), "overwritten S3 attachments archive must contain zero entries")
+
+		_, statErr = os.Stat(store.partitionPath(day1Key))
+		assert.True(t, os.IsNotExist(statErr), "expired day should be pruned once empty attachment archive overwrites S3")
+	}
+
+	t.Run("delete_events", func(t *testing.T) { runCase(t, false) })
+	t.Run("delete_issue", func(t *testing.T) { runCase(t, true) })
 }
