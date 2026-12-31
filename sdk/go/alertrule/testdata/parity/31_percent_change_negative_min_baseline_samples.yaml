@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-neg-min-baseline
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    baseline: previous
+    op: ">"
+    change_percent: 50
+    min_baseline_samples: -2

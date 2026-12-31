@@ -1,0 +1,9 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-lag-missing
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    baseline: lag
+    op: ">"
+    change_percent: 100

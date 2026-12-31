@@ -1,0 +1,8 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-missing-baseline
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    op: ">"
+    change_percent: 100

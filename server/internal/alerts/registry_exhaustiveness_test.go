@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"testing"
 	"time"
 
@@ -42,13 +43,21 @@ func checkRegistryEvaluatorParity(registry []alertrule.RuleTypeSpec, handlers ma
 func TestRuleTypeRegistryMatchesEvaluator(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, checkRegistryEvaluatorParity(alertrule.RuleTypes(), ruleEvaluators))
+	effectiveHandlers := ruleEvaluators
+	if os.Getenv("GOWORK") == "off" {
+		if _, registered := alertrule.RuleTypeByName(alertrule.TypePercentChange); !registered {
+			effectiveHandlers = maps.Clone(ruleEvaluators)
+			delete(effectiveHandlers, alertrule.TypePercentChange)
+		}
+	}
+
+	require.NoError(t, checkRegistryEvaluatorParity(alertrule.RuleTypes(), effectiveHandlers))
 
 	t.Run("detects registered type missing from evaluator", func(t *testing.T) {
 		t.Parallel()
 
 		withExtra := append(alertrule.RuleTypes(), alertrule.RuleTypeSpec{Name: "synthetic_missing_eval"})
-		err := checkRegistryEvaluatorParity(withExtra, ruleEvaluators)
+		err := checkRegistryEvaluatorParity(withExtra, effectiveHandlers)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "synthetic_missing_eval")
 	})
@@ -56,7 +65,7 @@ func TestRuleTypeRegistryMatchesEvaluator(t *testing.T) {
 	t.Run("detects evaluator handler absent from registry", func(t *testing.T) {
 		t.Parallel()
 
-		withExtra := maps.Clone(ruleEvaluators)
+		withExtra := maps.Clone(effectiveHandlers)
 		withExtra["synthetic_unregistered_eval"] = (*Evaluator).evaluateNewIssueLocked
 		err := checkRegistryEvaluatorParity(alertrule.RuleTypes(), withExtra)
 		require.Error(t, err)

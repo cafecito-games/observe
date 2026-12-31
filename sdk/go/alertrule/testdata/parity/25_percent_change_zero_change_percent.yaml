@@ -1,0 +1,9 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-zero-change
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    baseline: previous
+    op: ">"
+    change_percent: 0

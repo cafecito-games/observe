@@ -1,0 +1,9 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-invalid-baseline
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    baseline: seasonal
+    op: ">"
+    change_percent: 100

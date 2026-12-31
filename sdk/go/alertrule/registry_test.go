@@ -23,6 +23,7 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 		alertrule.TypeLogRate,
 		alertrule.TypeNewIssue,
 		alertrule.TypeAbsence,
+		alertrule.TypePercentChange,
 	}
 	assert.Equal(t, wantNames, alertrule.RuleTypeNames())
 
@@ -66,12 +67,6 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 	_, ok := alertrule.RuleTypeByName("nonexistent")
 	assert.False(t, ok)
 
-	// TypePercentChange is exported for Part 1 schema/validation preparation
-	// and is not registered in RuleTypes until evaluator wiring lands in Part 2.
-	assert.Equal(t, "percent_change", alertrule.TypePercentChange)
-	_, ok = alertrule.RuleTypeByName(alertrule.TypePercentChange)
-	assert.False(t, ok)
-
 	// Verify expected default windows on registered rule types.
 	mt, _ := alertrule.RuleTypeByName(alertrule.TypeMetricThreshold)
 	assert.Equal(t, time.Minute, mt.DefaultWindow)
@@ -81,6 +76,9 @@ func TestRegistryContentsAndFieldMetadata(t *testing.T) {
 	assert.Equal(t, time.Duration(0), ni.DefaultWindow)
 	ab, _ := alertrule.RuleTypeByName(alertrule.TypeAbsence)
 	assert.Equal(t, time.Duration(0), ab.DefaultWindow)
+	pc, ok := alertrule.RuleTypeByName(alertrule.TypePercentChange)
+	require.True(t, ok)
+	assert.Equal(t, time.Minute, pc.DefaultWindow)
 }
 
 func TestRegistryAccessorsReturnImmutableCopies(t *testing.T) {

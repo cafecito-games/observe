@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-neg-floor
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    baseline: previous
+    op: ">"
+    change_percent: 50
+    floor: -1

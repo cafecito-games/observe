@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/cafecito-games/observe/sdk/go/alertrule"
 	"github.com/cafecito-games/observe/server/internal/alerts"
 )
 
@@ -23,6 +24,7 @@ type parityExpectation struct {
 	WantError           string `json:"want_error"`
 	CheckDirectValidate bool   `json:"check_direct_validate"`
 	CheckRulesOnly      bool   `json:"check_rules_only"`
+	RequiresRuleType    string `json:"requires_rule_type"`
 }
 
 func TestAlertRuleValidationParityCorpus(t *testing.T) {
@@ -54,6 +56,12 @@ func TestAlertRuleValidationParityCorpus(t *testing.T) {
 
 		t.Run(fileName, func(t *testing.T) {
 			t.Parallel()
+
+			if tc.RequiresRuleType != "" && os.Getenv("GOWORK") == "off" {
+				if _, registered := alertrule.RuleTypeByName(tc.RequiresRuleType); !registered {
+					t.Skipf("rule type %q is not registered in the pinned sdk/go module during GOWORK=off", tc.RequiresRuleType)
+				}
+			}
 
 			data, readErr := os.ReadFile(filepath.Join(corpusDir, fileName))
 			require.NoError(t, readErr)

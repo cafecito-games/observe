@@ -1,0 +1,10 @@
+ruleset: oakhaven-server
+rules:
+  - id: pc-both-forms
+    type: percent_change
+    metric: game.tick.duration_ms
+    agg: p99
+    levels: [error]
+    baseline: previous
+    op: ">"
+    change_percent: 50

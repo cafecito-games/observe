@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -866,6 +867,43 @@ func (s *Store) effectiveMaxOpenReadParts() int {
 		return s.maxOpenReadParts
 	}
 	return defaultMaxOpenReadParts
+}
+
+// EffectiveLogRetention returns the store's effective retention horizon for
+// daily partitions (logs, events, and daily metric buckets).
+func (s *Store) EffectiveLogRetention() time.Duration {
+	if s == nil {
+		return 0
+	}
+	days := s.cfg.RetentionDays
+	if days <= 0 {
+		days = config.DefaultRetentionDays
+	}
+	return retentionDaysDuration(days)
+}
+
+// EffectiveMetricRetention returns the store's effective hot retention horizon
+// for raw daily metric partitions read by alert evaluation queries.
+func (s *Store) EffectiveMetricRetention() time.Duration {
+	if s == nil {
+		return 0
+	}
+	days := s.cfg.RetentionDays
+	if days <= 0 {
+		days = config.DefaultRetentionDays
+	}
+	return retentionDaysDuration(days)
+}
+
+func retentionDaysDuration(days int) time.Duration {
+	const maxDays = int(math.MaxInt64 / (24 * time.Hour))
+	if days <= 0 {
+		return 0
+	}
+	if days >= maxDays {
+		return math.MaxInt64
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 func (s *Store) closeReadPartition(day string) error {

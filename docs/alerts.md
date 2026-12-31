@@ -319,9 +319,9 @@ destination marked `DEFAULT = true`.
 ### 2. Write `alerts.yaml`
 
 Start by copying [`server/configs/alerts.example.yaml`](../server/configs/alerts.example.yaml) into your
-repository as `alerts.yaml`. It includes one rule of each of Observe's four rule types
-(`metric_threshold`, `log_rate`, `new_issue`, and `absence`), Observe self-telemetry rules, and
-per-route span-derived latency and error-rate rules:
+repository as `alerts.yaml`. It includes one rule of each of Observe's five rule types
+(`metric_threshold`, `log_rate`, `new_issue`, `absence`, and `percent_change`), Observe
+self-telemetry rules, and per-route span-derived latency and error-rate rules:
 
 <!-- example-alerts-yaml:start -->
 ```yaml
@@ -528,6 +528,27 @@ rules:
     repeat_interval: 30m
     notify_resolved: true
     notify: infra-critical
+
+  # 13. percent_change: alert when per-route HTTP p95 latency rises >50% versus the previous hour.
+  - id: http-route-latency-regression
+    type: percent_change
+    severity: warning
+    metric: span.duration
+    agg: p95
+    window: 1h
+    where:
+      span.op: http.server
+    group_by:
+      - span.route
+    baseline: previous         # previous | lag
+    op: ">"
+    change_percent: 50         # +50% relative increase over baseline
+    min_samples: 20            # minimum current-window samples (default: 10, 0 opts out)
+    min_baseline_samples: 20   # minimum baseline-window samples (default: 10, 0 opts out)
+    floor: 50                  # ignore current values <= 50 ms regardless of % change
+    for: 5m
+    repeat_interval: 1h
+    notify_resolved: true
 ```
 <!-- example-alerts-yaml:end -->
 
@@ -548,7 +569,9 @@ rules:
 
 Top-level `project` and `notify` apply to any rule that omits them. Unknown YAML fields are rejected
 strictly. When omitted on a rule, Observe defaults `severity` to `warning`, `repeat_interval` to
-`1h`, and `window` to `1m` (for `metric_threshold` and `log_rate`).
+`1h`, `window` to `1m` (for `metric_threshold`, `log_rate`, and `percent_change`), and
+`min_samples` / `min_baseline_samples` to `10` (for `percent_change`, with `floor` defaulting to
+`0`).
 
 | Rule type | Required fields | Optional filters / knobs |
 | --- | --- | --- |
@@ -556,6 +579,49 @@ strictly. When omitted on a rule, Observe defaults `severity` to `warning`, `rep
 | `log_rate` | `id`, `op` (`>`, `>=`, `<`, `<=`, `==`) | `project`, `levels`, `service`, `server_id`, `q` (FTS5 query), `window`, `threshold`, `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
 | `new_issue` | `id` | `project`, `service`, `repeat_interval`, `notify`, `mention_role_id` |
 | `absence` | `id`, `metric` | `project`, `where`, `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
+| `percent_change` | `id`, `baseline` (`previous` \| `lag`), `op` (`>`, `>=`, `<`, `<=`, `==`), `change_percent`, plus either `metric` + `agg` or log selectors (`levels`, `service`, `server_id`, `q`) | `project`, `window`, `lag` (required when `baseline: lag`), `where`, `group_by`, `min_samples` (default `10`), `min_baseline_samples` (default `10`), `floor` (default `0`), `for`, `repeat_interval`, `notify_resolved`, `notify`, `mention_role_id` |
+
+#### Relative alerting with `percent_change`
+
+`percent_change` compares the current window (`[now-window, now]`) against a baseline window of
+equal length:
+
+- **`baseline: previous`** compares against `[now-2*window, now-window]` (`lag` must be omitted).
+- **`baseline: lag`** compares against `[now-lag-window, now-lag]` (for example `lag: 24h` or
+  `lag: 168h`). `lag` must be at least `window` so the baseline cannot overlap the current window.
+
+Each rule measures either a metric aggregate (`metric` + `agg`, with optional `where` and
+`group_by`) **or** a matching log count (`levels`, `service`, `server_id`, `q`, plus optional
+`where`) — never both and never neither. Observe computes:
+
+```text
+percent_change = ((current - baseline) / |baseline|) * 100
+```
+
+and compares the result against `change_percent` using `op`. `change_percent` must be finite and
+non-zero; `>` and `>=` require a positive `change_percent`, while `<` and `<=` also allow negative
+bounds (such as `op: "<"` with `change_percent: -50` to detect traffic collapses).
+
+Sparse-series guards are first-class parts of the contract so low-volume noise cannot page you:
+
+- **`min_samples`** (default `10`) and **`min_baseline_samples`** (default `10`) require enough
+  samples in both the current and baseline windows before a rule can breach. Setting either field
+  explicitly to `0` is an author's opt-out for that guard. Note that `percent_change`'s
+  `min_baseline_samples` in `alerts.yaml` is unrelated to
+  `projects[].anomaly_quarantine.min_baseline_samples` in `observe.yaml`.
+- **`floor`** (default `0`, must be `>= 0`) suppresses firing whenever `current <= floor`,
+  regardless of percent change. With the default `floor: 0`, a zero current value never fires.
+- **Zero / near-zero baseline guard:** when `|baseline| < 1e-12` (including `baseline == 0`),
+  percent change is undefined and the rule reports not-breaching without emitting `±Inf` or `NaN`.
+- **Clean resolution, never frozen alerts:** every guard reports `breaching: false` through the
+  normal evaluation state machine, so a pending rule returns to `ok` and a firing rule resolves
+  normally instead of freezing. If `window + lag` (or `2 * window`) exceeds the store's effective
+  retention horizon, Observe evaluates normally (the baseline guard keeps it non-breaching) and
+  emits a warning log naming the rule ID so structurally inert rules are visible to operators.
+- **Quantile accuracy caveat:** `p50`, `p95`, and `p99` aggregates come from DDSketch (~1%
+  relative error per window, compounding to roughly ~2% across two windows). For `pNN`
+  aggregations, use `change_percent >= 10` so sketch approximation error cannot trigger false
+  positives.
 
 ### 3. Alerting on span-derived metrics
 
@@ -682,7 +748,7 @@ observe alerts validate --file server/configs/alerts.example.yaml
 ```
 
 ```text
-Valid rule set "game-server" (12 rules) in server/configs/alerts.example.yaml
+Valid rule set "game-server" (13 rules) in server/configs/alerts.example.yaml
 ```
 
 #### Example: initial `--dry-run`
@@ -700,6 +766,7 @@ ACTION   RULE
 created  high-error-rate
 created  http-route-error-rate
 created  http-route-latency-p95
+created  http-route-latency-regression
 created  new-unhandled-exception
 created  observe-alert-notifier-failed
 created  observe-archive-sync-failed
