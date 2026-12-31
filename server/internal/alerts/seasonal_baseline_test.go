@@ -210,6 +210,38 @@ func TestComputeSeasonalBaselineDecision(t *testing.T) {
 			wantUsable:    3,
 		},
 		{
+			name:    "band_percent exact +9.2% fractional boundary (819 vs 750) does not falsely breach",
+			current: metricWindowSample{value: 819, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 750, hasValue: true, samples: 20},
+				{value: 750, hasValue: true, samples: 20},
+				{value: 750, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(3, 3, alertrule.BaselineAggMedian, seasonalBandPercent, 9.2, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: false,
+			wantHasDev:    true,
+			wantDeviation: 9.2,
+			wantBaseline:  750,
+			wantUsable:    3,
+		},
+		{
+			name:    "band_percent exact -9.2% fractional boundary (681 vs 750) does not falsely breach",
+			current: metricWindowSample{value: 681, hasValue: true, samples: 20},
+			history: []metricWindowSample{
+				{value: 750, hasValue: true, samples: 20},
+				{value: 750, hasValue: true, samples: 20},
+				{value: 750, hasValue: true, samples: 20},
+			},
+			cfg:           makeCfg(3, 3, alertrule.BaselineAggMedian, seasonalBandPercent, 9.2, 10, 10, 0),
+			wantStatus:    seasonalBaselineEvaluated,
+			wantBreaching: false,
+			wantHasDev:    true,
+			wantDeviation: -9.2,
+			wantBaseline:  750,
+			wantUsable:    3,
+		},
+		{
 			name:    "band_percent exact +14% boundary (114 vs 100) does not falsely breach",
 			current: metricWindowSample{value: 114, hasValue: true, samples: 20},
 			history: []metricWindowSample{
@@ -1508,5 +1540,72 @@ func TestEvaluator_SeasonalBaselineUnalignedAndAlignedTicksNoFalseFire(t *testin
 		assert.Equal(t, model.AlertStatusFiring, state.State)
 		require.NotNil(t, state.LastValue)
 		assert.InDelta(t, 100.0, *state.LastValue, 1e-9)
+	})
+
+	// Non-divisible window (15s on 10s buckets) with coarse rollups disabled must fail closed
+	// with ErrResolutionUnavailable rather than producing alternating 1-bucket / 2-bucket windows.
+	t.Run("coarse rollups disabled with non-divisible 15s window fails closed with ErrResolutionUnavailable", func(t *testing.T) {
+		t.Parallel()
+
+		st, err := storage.Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			RetentionDays: 14,
+			FlushInterval: 20 * time.Millisecond,
+			MetricRollups: config.MetricRollupsConfig{
+				Enabled: new(false),
+			},
+		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = st.Close() })
+
+		evalNow := time.Date(2026, 12, 31, 12, 1, 5, 0, time.UTC)
+		var metrics []model.MetricSample
+		for sec := -70; sec < 0; sec++ {
+			ts := evalNow.Add(time.Duration(sec) * time.Second)
+			for i := range 2 {
+				metrics = append(metrics, model.MetricSample{
+					Timestamp: ts.Add(time.Duration(i) * 100 * time.Millisecond),
+					ProjectID: "1",
+					Name:      "game.requests.total",
+					Type:      model.MetricTypeCounter,
+					Value:     1,
+				})
+			}
+		}
+		require.NoError(t, st.Ingest(ctx, &model.DecodedEnvelope{
+			ProjectID: "1",
+			SentAt:    evalNow,
+			Metrics:   metrics,
+		}))
+		require.NoError(t, st.Flush(ctx))
+
+		notifier := &recordingNotifier{}
+		eval := NewEvaluator(
+			config.AlertsConfig{Rules: []config.AlertRuleEntry{{
+				ID:                 "non-divisible-15s-window",
+				Type:               alertrule.TypeSeasonalBaseline,
+				Project:            "game",
+				Metric:             "game.requests.total",
+				Agg:                "sum",
+				Window:             15 * time.Second,
+				Period:             new(15 * time.Second),
+				Periods:            new(3),
+				BaselineAgg:        new(alertrule.BaselineAggMedian),
+				BandPercent:        new(30.0),
+				MinSamples:         new(int64(10)),
+				MinBaselineSamples: new(int64(10)),
+			}}},
+			st,
+			st,
+			NewSingleNotifierRegistry(notifier),
+			WithClock(func() time.Time { return evalNow }),
+		)
+
+		err = eval.EvaluateOnce(ctx)
+		require.ErrorIs(t, err, model.ErrResolutionUnavailable)
+		assert.Empty(t, notifier.snapshot(), "non-divisible 15s window must never falsely fire")
+		states, loadErr := st.LoadAlertStates(ctx)
+		require.NoError(t, loadErr)
+		assert.Empty(t, states, "failed evaluation must not persist alert state")
 	})
 }

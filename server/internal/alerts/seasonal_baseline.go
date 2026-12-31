@@ -301,12 +301,7 @@ func computeSeasonalBaselineDecision(
 	}
 
 	decision.status = seasonalBaselineEvaluated
-	switch cfg.bandMode {
-	case seasonalBandPercent:
-		decision.breaching = exceedsPercentBand(current.value, baseline, cfg.bandBound, deviation)
-	case seasonalBandAbsolute:
-		decision.breaching = math.Abs(deviation) > cfg.bandBound
-	}
+	decision.breaching = math.Abs(deviation) > cfg.bandBound
 	return decision
 }
 

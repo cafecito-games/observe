@@ -183,6 +183,19 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 	if err != nil {
 		return nil, err
 	}
+	windowDur := to.Sub(from)
+	if opts.StrictBucketBounds && windowDur > 0 {
+		resDur := selection.Resolution.Duration()
+		if resDur > 0 && windowDur%resDur != 0 {
+			return nil, &model.ResolutionUnavailableError{
+				From:              from,
+				To:                to,
+				RequestedStep:     requestedStep,
+				MinStep:           alignUpStep(windowDur, resDur),
+				ServingResolution: selection.Resolution.Name,
+			}
+		}
+	}
 	step := max(selection.PromotedStep, minMetricStep)
 	stepSec := int64(step / time.Second)
 
@@ -317,6 +330,18 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 			if tableErr != nil {
 				return tableErr
 			}
+			if opts.StrictBucketBounds && windowDur > 0 {
+				bucketDur := time.Duration(bucketSec) * time.Second
+				if bucketDur > 0 && windowDur%bucketDur != 0 {
+					return &model.ResolutionUnavailableError{
+						From:              from,
+						To:                to,
+						RequestedStep:     requestedStep,
+						MinStep:           alignUpStep(windowDur, bucketDur),
+						ServingResolution: selection.Resolution.Name,
+					}
+				}
+			}
 
 			queryFromSec := floorToSeconds(from.Unix(), bucketSec)
 			queryToSec := toSec
@@ -431,7 +456,7 @@ func (s *Store) queryMetrics(ctx context.Context, query model.MetricQuery, opts 
 					ErrQueryBudgetExceeded, maxPoints,
 				)
 			}
-			if errors.Is(err, ErrQueryBudgetExceeded) {
+			if errors.Is(err, ErrQueryBudgetExceeded) || errors.Is(err, model.ErrResolutionUnavailable) {
 				return nil, err
 			}
 			return nil, fmt.Errorf("query metrics %s %q: %w", partitions.kind, partKey, err)

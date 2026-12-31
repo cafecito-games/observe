@@ -45,18 +45,6 @@ func computeRelativePercentChange(current, baseline float64) (float64, bool) {
 	return pct, true
 }
 
-// exceedsPercentBand evaluates |((current - baseline) / |baseline|) * 100| > bandBound
-// using scaled multiplication when overflow-free so exact boundaries (for
-// example 107 or 93 against 100 with band_percent=7) remain non-breaching.
-func exceedsPercentBand(current, baseline, bandBound, deviation float64) bool {
-	lhs := math.Abs(current-baseline) * 100
-	rhs := bandBound * math.Abs(baseline)
-	if !math.IsInf(lhs, 0) && !math.IsInf(rhs, 0) && !math.IsNaN(lhs) && !math.IsNaN(rhs) {
-		return lhs > rhs
-	}
-	return math.Abs(deviation) > bandBound
-}
-
 type percentChangeStatus int
 
 const (

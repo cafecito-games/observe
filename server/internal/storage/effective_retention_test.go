@@ -216,4 +216,30 @@ func TestStore_QueryMetricsStrictBucketBounds(t *testing.T) {
 			assert.InDelta(t, 6.0, prev.Series[0].Summary["sum"], 1e-9, "previous 1m window must cover exactly 6 10s buckets")
 		})
 	}
+
+	t.Run("non-divisible window rejected with ErrResolutionUnavailable even when coarse rollups disabled", func(t *testing.T) {
+		t.Parallel()
+
+		noRollups, openErr := Open(config.StorageConfig{
+			DataDir:       t.TempDir(),
+			RetentionDays: 14,
+			FlushInterval: 20 * time.Millisecond,
+			MetricRollups: config.MetricRollupsConfig{
+				Enabled: new(false),
+			},
+		}, []config.ProjectConfig{{ID: "1", Slug: "game", PublicKeys: []string{"k1"}}})
+		require.NoError(t, openErr)
+		t.Cleanup(func() { _ = noRollups.Close() })
+
+		to := time.Date(2026, 12, 31, 12, 1, 5, 0, time.UTC)
+		_, queryErr := noRollups.QueryMetricsWithOptions(ctx, model.MetricQuery{
+			Project:      "game",
+			Name:         "game.ticks",
+			From:         to.Add(-15 * time.Second),
+			To:           to,
+			Step:         15 * time.Second,
+			Aggregations: []string{"sum"},
+		}, model.QueryOptions{ExclusiveTo: true, StrictBucketBounds: true})
+		require.ErrorIs(t, queryErr, model.ErrResolutionUnavailable)
+	})
 }
