@@ -579,9 +579,9 @@ func buildPercentChangeTriageCommand(rule config.AlertRuleEntry, groupKey string
 	since := formatTriageSince(span)
 
 	if rule.Metric != "" {
-		parts := []string{"observe", "metrics", "query", rule.Metric}
+		parts := []string{"observe", "metrics", "query", formatShellArg(rule.Metric)}
 		if rule.Project != "" {
-			parts = append(parts, "--project", rule.Project)
+			parts = append(parts, "--project", formatShellArg(rule.Project))
 		}
 		where := make(map[string]string, len(rule.Where))
 		maps.Copy(where, rule.Where)
@@ -593,10 +593,10 @@ func buildPercentChangeTriageCommand(rule config.AlertRuleEntry, groupKey string
 			}
 		}
 		for _, key := range slices.Sorted(maps.Keys(where)) {
-			parts = append(parts, "--where", fmt.Sprintf("%s=%s", key, where[key]))
+			parts = append(parts, "--where", formatShellArg(fmt.Sprintf("%s=%s", key, where[key])))
 		}
 		if rule.Agg != "" {
-			parts = append(parts, "--agg", rule.Agg)
+			parts = append(parts, "--agg", formatShellArg(rule.Agg))
 		}
 		parts = append(parts, "--since", since)
 		return strings.Join(parts, " ")
@@ -627,31 +627,56 @@ func buildPercentChangeTriageCommand(rule config.AlertRuleEntry, groupKey string
 
 	parts := []string{"observe", "logs", "query"}
 	if rule.Project != "" {
-		parts = append(parts, "--project", rule.Project)
+		parts = append(parts, "--project", formatShellArg(rule.Project))
 	}
 	if service != "" {
-		parts = append(parts, "--service", service)
+		parts = append(parts, "--service", formatShellArg(service))
 	}
 	if serverID != "" {
-		parts = append(parts, "--server", serverID)
+		parts = append(parts, "--server", formatShellArg(serverID))
 	}
 	if environment != "" {
-		parts = append(parts, "--env", environment)
+		parts = append(parts, "--env", formatShellArg(environment))
 	}
 	if release != "" {
-		parts = append(parts, "--release", release)
+		parts = append(parts, "--release", formatShellArg(release))
 	}
 	if len(rule.Levels) > 0 {
-		parts = append(parts, "--level", strings.Join(rule.Levels, ","))
+		parts = append(parts, "--level", formatShellArg(strings.Join(rule.Levels, ",")))
 	}
 	for _, key := range slices.Sorted(maps.Keys(attrs)) {
-		parts = append(parts, "--attr", fmt.Sprintf("%s=%s", key, attrs[key]))
+		parts = append(parts, "--attr", formatShellArg(fmt.Sprintf("%s=%s", key, attrs[key])))
 	}
 	if rule.Search != "" {
-		parts = append(parts, "--q", fmt.Sprintf("%q", rule.Search))
+		parts = append(parts, "--q", formatShellQueryArg(rule.Search))
 	}
 	parts = append(parts, "--since", since)
 	return strings.Join(parts, " ")
+}
+
+func formatShellArg(value string) string {
+	if value == "" {
+		return "''"
+	}
+	for index := range len(value) {
+		ch := value[index]
+		isSafe := (ch >= 'a' && ch <= 'z') ||
+			(ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') ||
+			ch == '_' || ch == '.' || ch == '/' || ch == ':' ||
+			ch == '=' || ch == ',' || ch == '@' || ch == '+' || ch == '-'
+		if !isSafe {
+			return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+		}
+	}
+	return value
+}
+
+func formatShellQueryArg(value string) string {
+	if strings.ContainsAny(value, "$`\\\"'") {
+		return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+	}
+	return fmt.Sprintf("%q", value)
 }
 
 func formatTriageSince(span time.Duration) string {

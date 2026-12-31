@@ -1228,6 +1228,40 @@ func TestBuildTriageCommandAndTestRule_PercentChange(t *testing.T) {
 		buildTriageCommand(logWhereOnlyRule, ""),
 	)
 
+	logSpacesRule := config.AlertRuleEntry{
+		ID:            "log-where-spaces",
+		Type:          alertrule.TypePercentChange,
+		Levels:        []string{"error"},
+		Where:         map[string]string{"service": "billing api", "component": "billing worker", "environment": "prod us"},
+		Search:        "err $HOME",
+		Window:        5 * time.Minute,
+		Baseline:      alertrule.BaselinePrevious,
+		Op:            ">",
+		ChangePercent: new(float64(50)),
+	}
+	assert.Equal(
+		t,
+		"observe logs query --service 'billing api' --env 'prod us' --level error --attr 'component=billing worker' --q 'err $HOME' --since 1h",
+		buildTriageCommand(logSpacesRule, ""),
+	)
+
+	metricSpacesRule := config.AlertRuleEntry{
+		ID:            "metric-where-spaces",
+		Type:          alertrule.TypePercentChange,
+		Metric:        "span.duration",
+		Agg:           "p95",
+		Where:         map[string]string{"span.op": "http.server", "span.route": "GET /orders/{id}"},
+		Window:        5 * time.Minute,
+		Baseline:      alertrule.BaselinePrevious,
+		Op:            ">",
+		ChangePercent: new(float64(50)),
+	}
+	assert.Equal(
+		t,
+		"observe metrics query span.duration --where span.op=http.server --where 'span.route=GET /orders/{id}' --agg p95 --since 1h",
+		buildTriageCommand(metricSpacesRule, ""),
+	)
+
 	notifier := &recordingNotifier{}
 	eval := NewEvaluator(
 		config.AlertsConfig{Rules: []config.AlertRuleEntry{metricRule}},
