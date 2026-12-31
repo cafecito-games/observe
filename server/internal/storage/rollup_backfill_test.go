@@ -880,3 +880,233 @@ func TestDataDirExclusiveWriteLockRefusesConcurrentOpenUnderRace(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, reopened.Close())
 }
+
+func TestBackfillRejectsArchivedSeriesIDReuseConflictInBothDryRunAndLive(t *testing.T) {
+	ctx := context.Background()
+	day := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+
+	// Build an archived daily partition where series_id=1 belongs to project "1" (metric_a).
+	origStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	require.NoError(t, origStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{{
+			Timestamp: day.Add(2 * time.Hour),
+			ProjectID: "1",
+			Name:      "project_a.latency",
+			Type:      model.MetricTypeGauge,
+			Value:     42,
+			Service:   "svc-a",
+		}},
+	}))
+	require.NoError(t, origStore.Flush(ctx))
+	require.NoError(t, origStore.closeReadPartition("2026-01-06"))
+	require.NoError(t, origStore.closeWritePartition("2026-01-06"))
+	partDB, err := openCompactionDB(origStore.partitionPath("2026-01-06"))
+	require.NoError(t, err)
+	require.NoError(t, rollup10sTo1m(ctx, partDB))
+	require.NoError(t, origStore.snapshotSeriesIntoPartition(ctx, partDB))
+	_, err = partDB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)
+	require.NoError(t, err)
+	_, err = partDB.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`)
+	require.NoError(t, err)
+	require.NoError(t, partDB.Close())
+
+	fakeArch := newFakeBackfillArchiver()
+	fakeArch.addPartitionDB(t, "2026-01-06", origStore.partitionPath("2026-01-06"))
+
+	// Create a destination store where project "2" reused series_id=1 (different project & metric).
+	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	require.NoError(t, dstStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "2",
+		Metrics: []model.MetricSample{{
+			Timestamp: time.Date(2026, 1, 20, 3, 0, 0, 0, time.UTC),
+			ProjectID: "2",
+			Name:      "project_b.requests",
+			Type:      model.MetricTypeCounter,
+			Value:     7,
+			Service:   "svc-b",
+		}},
+	}))
+	require.NoError(t, dstStore.Flush(ctx))
+
+	// Both dry-run and live backfill into a fresh coarse period must fail closed
+	// with a series identity conflict rather than attributing Project A's archive
+	// buckets to Project B.
+	for _, dryRun := range []bool{true, false} {
+		report, backfillErr := dstStore.BackfillRollupTiers(ctx, BackfillOptions{
+			From:     day,
+			To:       day,
+			Tiers:    []string{"1h"},
+			Source:   BackfillSourceArchive,
+			Archiver: fakeArch,
+			DryRun:   dryRun,
+			Now:      now,
+		})
+		require.ErrorIs(t, backfillErr, ErrBackfillIncomplete, "dryRun=%t", dryRun)
+		assert.Equal(t, 0, report.DaysProcessed, "dryRun=%t", dryRun)
+		assert.Equal(t, 1, report.DaysUnavailable, "dryRun=%t", dryRun)
+		require.Len(t, report.UnavailableDays, 1)
+		assert.Contains(t, report.UnavailableDays[0].Reason, errCoarseSeriesIdentityConflict.Error())
+	}
+
+	// Destination coarse file must have zero buckets and must not record 2026-01-06.
+	if _, statErr := os.Stat(dstStore.rollupPartitionPath("1h", "2026-01")); statErr == nil {
+		assert.Empty(t, readAllCoarseBucketsFromDB(t, dstStore.rollupPartitionPath("1h", "2026-01")))
+		assert.Empty(t, readRollupSourceDaysMap(t, dstStore.rollupPartitionPath("1h", "2026-01")))
+	}
+}
+
+func TestBackfillDryRunRejectsExistingDestinationSeriesIdentityConflict(t *testing.T) {
+	ctx := context.Background()
+	day1 := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+
+	// Store 1 seeds day1 with series_id=1 for project "1" and builds 1h/2026-01.db.
+	dstStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	require.NoError(t, dstStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{{
+			Timestamp: day1.Add(2 * time.Hour),
+			ProjectID: "1",
+			Name:      "metric.alpha",
+			Type:      model.MetricTypeGauge,
+			Value:     11,
+		}},
+	}))
+	require.NoError(t, dstStore.Flush(ctx))
+	require.NoError(t, dstStore.RunMaintenance(ctx, now, nil))
+
+	// Remove series_id=1 from dstStore's meta.db so only the coarse file snapshot holds it.
+	dstStore.metaWriteMu.Lock()
+	_, err := dstStore.metaWriteDB.ExecContext(ctx, `DELETE FROM metric_series WHERE series_id = 1`)
+	dstStore.metaWriteMu.Unlock()
+	require.NoError(t, err)
+
+	// Build an archived partition for day2 where series_id=1 belongs to project "2".
+	otherStore := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	require.NoError(t, otherStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "2",
+		Metrics: []model.MetricSample{{
+			Timestamp: day2.Add(3 * time.Hour),
+			ProjectID: "2",
+			Name:      "metric.beta",
+			Type:      model.MetricTypeCounter,
+			Value:     22,
+		}},
+	}))
+	require.NoError(t, otherStore.Flush(ctx))
+	require.NoError(t, otherStore.closeReadPartition("2026-01-11"))
+	require.NoError(t, otherStore.closeWritePartition("2026-01-11"))
+	partDB, err := openCompactionDB(otherStore.partitionPath("2026-01-11"))
+	require.NoError(t, err)
+	require.NoError(t, rollup10sTo1m(ctx, partDB))
+	require.NoError(t, otherStore.snapshotSeriesIntoPartition(ctx, partDB))
+	_, err = partDB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)
+	require.NoError(t, err)
+	_, err = partDB.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`)
+	require.NoError(t, err)
+	require.NoError(t, partDB.Close())
+
+	fakeArch := newFakeBackfillArchiver()
+	fakeArch.addPartitionDB(t, "2026-01-11", otherStore.partitionPath("2026-01-11"))
+
+	// Both dry-run and live backfill must reject day2 with errCoarseSeriesIdentityConflict!
+	for _, dryRun := range []bool{true, false} {
+		report, backfillErr := dstStore.BackfillRollupTiers(ctx, BackfillOptions{
+			From:     day2,
+			To:       day2,
+			Tiers:    []string{"1h"},
+			Source:   BackfillSourceArchive,
+			Archiver: fakeArch,
+			DryRun:   dryRun,
+			Now:      now,
+		})
+		require.ErrorIs(t, backfillErr, ErrBackfillIncomplete, "dryRun=%t", dryRun)
+		assert.Equal(t, 0, report.DaysProcessed, "dryRun=%t", dryRun)
+		assert.Equal(t, int64(0), report.BucketsWritten, "dryRun=%t", dryRun)
+		require.Len(t, report.UnavailableDays, 1)
+		assert.Contains(t, report.UnavailableDays[0].Reason, errCoarseSeriesIdentityConflict.Error())
+	}
+}
+
+func TestBackfillRejectsOutOfDayRowsFromMisplacedArchive(t *testing.T) {
+	ctx := context.Background()
+	jan2 := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	jan3 := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+
+	// Build a store with Jan 3 legitimately sealed into 1h/2026-01 and 1d/2026.
+	store := openTestStore(t, func(cfg *config.StorageConfig) { cfg.RetentionDays = 60 })
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{{
+			Timestamp: jan3.Add(4 * time.Hour),
+			ProjectID: "1",
+			Name:      "orders.rate",
+			Type:      model.MetricTypeGauge,
+			Value:     100,
+		}},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Snapshot an unsealed 10s-only copy of Jan 3 BEFORE sealing.
+	require.NoError(t, store.closeReadPartition("2026-01-03"))
+	require.NoError(t, store.closeWritePartition("2026-01-03"))
+	unsealedJan3 := filepath.Join(t.TempDir(), "jan3-10s-only.db")
+	dbTmp, err := openCompactionDB(store.partitionPath("2026-01-03"))
+	require.NoError(t, err)
+	_, err = dbTmp.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)
+	require.NoError(t, err)
+	_, err = dbTmp.ExecContext(ctx, `PRAGMA journal_mode = DELETE;`)
+	require.NoError(t, err)
+	require.NoError(t, dbTmp.Close())
+	raw10s, err := os.ReadFile(store.partitionPath("2026-01-03"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(unsealedJan3, raw10s, 0o600))
+
+	// Now seal Jan 3 normally so 1h/2026-01 and 1d/2026 contain Jan 3's buckets,
+	// and snapshot the sealed 1m Jan 3 DB too.
+	require.NoError(t, store.RunMaintenance(ctx, now, nil))
+	jan3Buckets1hBefore := readAllCoarseBucketsFromDB(t, store.rollupPartitionPath("1h", "2026-01"))
+	jan3Buckets1dBefore := readAllCoarseBucketsFromDB(t, store.rollupPartitionPath("1d", "2026"))
+	require.Len(t, jan3Buckets1hBefore, 1)
+	require.Len(t, jan3Buckets1dBefore, 1)
+
+	for _, tc := range []struct {
+		name   string
+		dbPath string
+	}{
+		{name: "1m_misplaced_archive", dbPath: store.partitionPath("2026-01-03")},
+		{name: "10s_misplaced_archive", dbPath: unsealedJan3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeArch := newFakeBackfillArchiver()
+			// Serve Jan 3's partition bytes under Jan 2's object key!
+			fakeArch.addPartitionDB(t, "2026-01-02", tc.dbPath)
+
+			for _, dryRun := range []bool{true, false} {
+				report, backfillErr := store.BackfillRollupTiers(ctx, BackfillOptions{
+					From:     jan2,
+					To:       jan2,
+					Source:   BackfillSourceArchive,
+					Archiver: fakeArch,
+					DryRun:   dryRun,
+					Now:      now,
+				})
+				require.ErrorIs(t, backfillErr, ErrBackfillIncomplete, "dryRun=%t", dryRun)
+				assert.Equal(t, 0, report.DaysProcessed, "dryRun=%t", dryRun)
+				assert.Equal(t, 1, report.DaysUnavailable, "dryRun=%t", dryRun)
+				require.Len(t, report.UnavailableDays, 1)
+				assert.Contains(t, report.UnavailableDays[0].Reason, errRollupSourceRowOutOfDay.Error())
+			}
+
+			// Jan 2 must not be recorded in rollup_source_days and Jan 3's buckets must be untouched.
+			assert.Equal(t, map[string]string{"2026-01-03": "1m"}, readRollupSourceDaysMap(t, store.rollupPartitionPath("1h", "2026-01")))
+			assert.Equal(t, map[string]string{"2026-01-03": "1m"}, readRollupSourceDaysMap(t, store.rollupPartitionPath("1d", "2026")))
+			assert.Equal(t, jan3Buckets1hBefore, readAllCoarseBucketsFromDB(t, store.rollupPartitionPath("1h", "2026-01")))
+			assert.Equal(t, jan3Buckets1dBefore, readAllCoarseBucketsFromDB(t, store.rollupPartitionPath("1d", "2026")))
+		})
+	}
+}

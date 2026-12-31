@@ -14,3 +14,7 @@ func tryLockFile(_ *os.File) error {
 func unlockFile(_ *os.File) error {
 	return nil
 }
+
+func probeLockFile(_ string) error {
+	return nil
+}

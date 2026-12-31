@@ -6,15 +6,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	_ "modernc.org/sqlite"
 
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/model"
@@ -213,4 +217,114 @@ func TestRollupBackfillCLIDryRunRealRunIdempotentUnavailableAndLockRefusal(t *te
 	}, strings.NewReader(""), &lockedOut, &lockedErr)
 	assert.Equal(t, exitCodeFailure, code)
 	assert.Contains(t, lockedErr.String(), "locked")
+
+	// Dry-run also refuses while a live server Store holds the data directory write lock.
+	var lockedDryOut, lockedDryErr bytes.Buffer
+	code = runServerCLI(ctx, []string{
+		"rollup", "backfill",
+		"--config", cfgPath,
+		"--from", "2026-01-01",
+		"--to", "2026-01-02",
+		"--dry-run",
+	}, strings.NewReader(""), &lockedDryOut, &lockedDryErr)
+	assert.Equal(t, exitCodeFailure, code)
+	assert.Contains(t, lockedDryErr.String(), "locked")
+}
+
+func snapshotDirTree(t *testing.T, root string) []string {
+	t.Helper()
+	var entries []string
+	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		require.NoError(t, err)
+		rel, relErr := filepath.Rel(root, path)
+		require.NoError(t, relErr)
+		if rel == "." {
+			return nil
+		}
+		kind := "f"
+		if d.IsDir() {
+			kind = "d"
+		}
+		entries = append(entries, kind+":"+filepath.ToSlash(rel))
+		return nil
+	}))
+	slices.Sort(entries)
+	return entries
+}
+
+func TestRollupBackfillCLIDryRunLeavesPreUpgradeDataDirUntouched(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	cfgPath := writeTestObserveConfig(t, dataDir, "")
+
+	// Seed one local partition, then strip the data directory back to a
+	// pre-upgrade layout: DELETE-mode meta.db WITHOUT rollup_manifest, no
+	// meta.db.lock, and no rollups/ directory.
+	cfg, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	seedStore, err := storage.Open(cfg.Storage, cfg.Projects, storage.WithoutProjectUsageWarmup())
+	require.NoError(t, err)
+	require.NoError(t, seedStore.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{{
+			Timestamp: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC),
+			ProjectID: "1",
+			Name:      "preupgrade.metric",
+			Type:      model.MetricTypeGauge,
+			Value:     7,
+			Service:   "api",
+		}},
+	}))
+	require.NoError(t, seedStore.Flush(ctx))
+	require.NoError(t, seedStore.Close())
+
+	metaPath := filepath.Join(dataDir, "meta.db")
+	metaDB, err := sql.Open("sqlite", "file:"+filepath.ToSlash(metaPath)+"?_pragma=journal_mode(DELETE)")
+	require.NoError(t, err)
+	_, err = metaDB.Exec(`DROP TABLE IF EXISTS rollup_manifest; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;`)
+	require.NoError(t, err)
+	require.NoError(t, metaDB.Close())
+	_ = os.Remove(metaPath + "-wal")
+	_ = os.Remove(metaPath + "-shm")
+
+	partPath := filepath.Join(dataDir, "partitions", "2026-01-05.db")
+	partDB, err := sql.Open("sqlite", "file:"+filepath.ToSlash(partPath)+"?_pragma=journal_mode(DELETE)")
+	require.NoError(t, err)
+	_, err = partDB.Exec(`PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;`)
+	require.NoError(t, err)
+	require.NoError(t, partDB.Close())
+	_ = os.Remove(partPath + "-wal")
+	_ = os.Remove(partPath + "-shm")
+
+	require.NoError(t, os.RemoveAll(filepath.Join(dataDir, "rollups")))
+	require.NoError(t, os.RemoveAll(filepath.Join(dataDir, "attachments")))
+	require.NoError(t, os.RemoveAll(filepath.Join(dataDir, "symcaches")))
+	require.NoError(t, os.Remove(filepath.Join(dataDir, "meta.db.lock")))
+
+	treeBefore := snapshotDirTree(t, dataDir)
+	metaBytesBefore, err := os.ReadFile(metaPath)
+	require.NoError(t, err)
+
+	var stdout, stderr bytes.Buffer
+	code := runServerCLI(ctx, []string{
+		"--json", "rollup", "backfill",
+		"--config", cfgPath,
+		"--from", "2026-01-05",
+		"--to", "2026-01-05",
+		"--source", "local",
+		"--dry-run",
+	}, strings.NewReader(""), &stdout, &stderr)
+	require.Equal(t, exitCodeOK, code, "stderr=%s", stderr.String())
+
+	var report storage.BackfillReport
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+	assert.True(t, report.DryRun)
+	assert.Equal(t, 1, report.DaysProcessed)
+	assert.Equal(t, int64(2), report.BucketsWritten) // 1h + 1d
+
+	treeAfter := snapshotDirTree(t, dataDir)
+	metaBytesAfter, err := os.ReadFile(metaPath)
+	require.NoError(t, err)
+	assert.Equal(t, treeBefore, treeAfter, "--dry-run must not create any file, lock, sidecar, or directory in data_dir")
+	assert.Equal(t, metaBytesBefore, metaBytesAfter, "--dry-run must leave meta.db byte-identical")
 }

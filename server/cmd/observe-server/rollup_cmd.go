@@ -86,12 +86,21 @@ func (app *cliApp) newRollupBackfillCommand() *cobra.Command {
 				archiver = s3Archiver
 			}
 
-			store, err := storage.Open(
-				cfg.Storage,
-				cfg.Projects,
-				storage.WithLogger(app.logger),
-				storage.WithoutProjectUsageWarmup(),
-			)
+			var store *storage.Store
+			if dryRun {
+				store, err = storage.OpenReadOnly(
+					cfg.Storage,
+					cfg.Projects,
+					storage.WithLogger(app.logger),
+				)
+			} else {
+				store, err = storage.Open(
+					cfg.Storage,
+					cfg.Projects,
+					storage.WithLogger(app.logger),
+					storage.WithoutProjectUsageWarmup(),
+				)
+			}
 			if err != nil {
 				return runtimeError(fmt.Errorf("open storage: %w", err))
 			}

@@ -17,7 +17,6 @@ import (
 	"github.com/cafecito-games/observe/server/internal/archive"
 	"github.com/cafecito-games/observe/server/internal/config"
 	"github.com/cafecito-games/observe/server/internal/metadb"
-	"github.com/cafecito-games/observe/server/internal/partitiondb"
 	"github.com/cafecito-games/observe/server/internal/rollupdb"
 )
 
@@ -222,7 +221,7 @@ func ResolveBackfillTiers(cfg config.StorageConfig, requested []string) ([]confi
 // rollup_source_days ledger used by daily sealing, is resumable and idempotent,
 // and in DryRun mode opens coarse partitions read-only without creating files.
 func (s *Store) BackfillRollupTiers(ctx context.Context, opts BackfillOptions) (BackfillReport, error) {
-	if s.readOnly {
+	if s.readOnly && (!opts.DryRun || s.archiveMode) {
 		return BackfillReport{}, ErrReadOnly
 	}
 	if opts.From.IsZero() || opts.To.IsZero() {
@@ -455,8 +454,8 @@ func (s *Store) BackfillRollupTiers(ctx context.Context, opts BackfillOptions) (
 				buildErr error
 			)
 			if opts.DryRun {
-				buildRes, buildErr = dryRunCoarseRollupFromSource(
-					ctx, sourceDB, s.metaReadDB, item.resolution, day, sourceKind, partialCfg,
+				buildRes, buildErr = s.dryRunCoarseRollupFromSource(
+					ctx, sourceDB, item.resolution, item.periodKey, day, sourceKind, partialCfg,
 				)
 			} else {
 				start := time.Now()
@@ -477,15 +476,6 @@ func (s *Store) BackfillRollupTiers(ctx context.Context, opts BackfillOptions) (
 					s.recordRollupBuildDuration(item.resolution.Name, time.Since(start))
 					s.recordRollupRowsWritten(item.resolution.Name, buildRes.rowsWritten)
 					s.recordRollupSketchDecodeFailed(item.resolution.Name, buildRes.sketchDecodeFails)
-					if buildRes.rowsWritten > 0 {
-						if resetErr := s.resetRollupManifestPeriod(ctx, item.resolution.Name, item.periodKey); resetErr != nil {
-							s.logger().Warn("failed to reset rollup manifest after backfill update",
-								"resolution", item.resolution.Name,
-								"period", item.periodKey,
-								"error", resetErr,
-							)
-						}
-					}
 				}
 			}
 
@@ -723,11 +713,11 @@ func probeBackfillSourceKind(ctx context.Context, sourceDB *sql.DB) (coarseRollu
 	return coarseRollupSource10s, "", nil
 }
 
-func dryRunCoarseRollupFromSource(
+func (s *Store) dryRunCoarseRollupFromSource(
 	ctx context.Context,
 	sourceDB *sql.DB,
-	metaReadDB *sql.DB,
 	resolution config.MetricResolution,
+	periodKey string,
 	day string,
 	sourceKind coarseRollupSourceKind,
 	partialCfg coarsePartialCheckConfig,
@@ -770,7 +760,7 @@ func dryRunCoarseRollupFromSource(
 		return nil
 	}
 
-	decodeFails, err := streamSourceBucketsIntoCoarseAccumulator(ctx, sourceDB, day, sourceKind, acc, emitDryRun)
+	decodeFails, err := streamSourceBucketsIntoCoarseAccumulator(ctx, sourceDB, day, dayStart, dayEnd, sourceKind, acc, emitDryRun)
 	if err != nil {
 		return coarseRollupBuildResult{}, err
 	}
@@ -790,7 +780,7 @@ func dryRunCoarseRollupFromSource(
 	}
 
 	if len(seenSeries) > 0 {
-		missing, err := findMissingSeriesSnapshots(ctx, sourceDB, metaReadDB, seenSeries)
+		missing, err := s.verifyDryRunSeriesSnapshots(ctx, sourceDB, resolution, periodKey, day, seenSeries)
 		if err != nil {
 			return coarseRollupBuildResult{}, err
 		}
@@ -800,10 +790,12 @@ func dryRunCoarseRollupFromSource(
 	return result, nil
 }
 
-func findMissingSeriesSnapshots(
+func (s *Store) verifyDryRunSeriesSnapshots(
 	ctx context.Context,
 	sourceDB *sql.DB,
-	metaReadDB *sql.DB,
+	resolution config.MetricResolution,
+	periodKey string,
+	day string,
 	seenSeries map[int64]struct{},
 ) ([]int64, error) {
 	seriesIDs := make([]int64, 0, len(seenSeries))
@@ -812,59 +804,77 @@ func findMissingSeriesSnapshots(
 	}
 	slices.Sort(seriesIDs)
 
+	// Load existing destination coarse snapshots read-only (when the file
+	// exists) so dry-run surfaces the exact same series identity conflicts as
+	// live backfill without creating any files or sidecars.
+	existingSnapshots := make(map[int64]rollupdb.ListCoarseSeriesSnapshotsRow)
+	if err := s.withDryRunReadRollupPartition(resolution, periodKey, func(destDB *sql.DB) error {
+		rollupQ := rollupdb.New(destDB)
+		for start := 0; start < len(seriesIDs); start += deleteSQLChunkSize {
+			chunk := seriesIDs[start:min(start+deleteSQLChunkSize, len(seriesIDs))]
+			snaps, snapErr := rollupQ.ListCoarseSeriesSnapshots(ctx, chunk)
+			if snapErr != nil {
+				return fmt.Errorf("read existing coarse metric_series snapshots for %s/%s: %w", resolution.Name, day, snapErr)
+			}
+			for _, snap := range snaps {
+				existingSnapshots[snap.SeriesID] = snap
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
 	var (
-		metaStmt   *sql.Stmt
-		sourceStmt *sql.Stmt
+		metaStmt            *sql.Stmt
+		sourceStmt          *sql.Stmt
+		sourceHasSeriesInit bool
+		sourceHasSeries     bool
 	)
-	if metaReadDB != nil {
+	if s.metaReadDB != nil {
 		var err error
-		metaStmt, err = metaReadDB.PrepareContext(ctx, metadb.SeriesDetails)
+		metaStmt, err = s.metaReadDB.PrepareContext(ctx, metadb.SeriesDetails)
 		if err != nil {
 			return nil, fmt.Errorf("prepare meta.db series lookup: %w", err)
 		}
 		defer func() { _ = metaStmt.Close() }()
 	}
-	tables, err := listPartitionTables(ctx, sourceDB)
-	if err != nil {
-		return nil, err
-	}
-	if tables["metric_series"] {
-		sourceStmt, err = sourceDB.PrepareContext(ctx, partitiondb.ReadSeriesSnapshot)
-		if err != nil {
-			return nil, fmt.Errorf("prepare source metric_series lookup: %w", err)
+	defer func() {
+		if sourceStmt != nil {
+			_ = sourceStmt.Close()
 		}
-		defer func() { _ = sourceStmt.Close() }()
-	}
+	}()
 
 	var missing []int64
 	for _, seriesID := range seriesIDs {
-		found := false
-		if metaStmt != nil {
-			var d seriesSnapshotDetails
-			scanErr := metaStmt.QueryRowContext(ctx, seriesID).Scan(
-				&d.projectID, &d.name, &d.metricType, &d.unit, &d.service, &d.serverID,
-				&d.environment, &d.release, &d.attrsCanonical, &d.attrsHash, &d.firstSeenTs, &d.lastSeenTs,
-			)
-			if scanErr == nil {
-				found = true
-			} else if !errors.Is(scanErr, sql.ErrNoRows) {
-				return nil, fmt.Errorf("lookup meta.db metric_series %d: %w", seriesID, scanErr)
-			}
-		}
-		if !found && sourceStmt != nil {
-			var d seriesSnapshotDetails
-			scanErr := sourceStmt.QueryRowContext(ctx, seriesID).Scan(
-				&d.projectID, &d.name, &d.metricType, &d.unit, &d.service, &d.serverID,
-				&d.environment, &d.release, &d.attrsCanonical, &d.attrsHash, &d.firstSeenTs, &d.lastSeenTs,
-			)
-			if scanErr == nil {
-				found = true
-			} else if !errors.Is(scanErr, sql.ErrNoRows) {
-				return nil, fmt.Errorf("lookup source metric_series %d: %w", seriesID, scanErr)
-			}
+		details, found, lookupErr := lookupVerifiedSeriesSnapshot(
+			ctx,
+			metaStmt,
+			sourceDB,
+			&sourceStmt,
+			&sourceHasSeriesInit,
+			&sourceHasSeries,
+			resolution.Name,
+			day,
+			seriesID,
+		)
+		if lookupErr != nil {
+			return nil, lookupErr
 		}
 		if !found {
 			missing = append(missing, seriesID)
+			continue
+		}
+		if existing, hasExisting := existingSnapshots[seriesID]; hasExisting {
+			if !seriesDetailsMatchCoarseSnapshot(details, existing) {
+				return nil, fmt.Errorf(
+					"%w in %s/%s for series_id=%d: incoming project=%q name=%q conflicts with existing coarse snapshot project=%q name=%q",
+					errCoarseSeriesIdentityConflict,
+					resolution.Name, day, seriesID,
+					details.projectID, details.name,
+					existing.ProjectID, existing.Name,
+				)
+			}
 		}
 	}
 	return missing, nil

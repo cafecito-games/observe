@@ -56,3 +56,19 @@ func unlockFile(file *os.File) error {
 	}
 	return err
 }
+
+func probeLockFile(lockPath string) error {
+	file, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = file.Close() }()
+
+	if err := tryLockFile(file); err != nil {
+		return err
+	}
+	return unlockFile(file)
+}

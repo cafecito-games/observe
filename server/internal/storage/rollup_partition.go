@@ -535,6 +535,10 @@ func (s *Store) withWriteRollupPartitionInternal(
 				}
 			}
 
+			if resetErr := s.resetRollupManifestPeriod(ctx, canonicalRes.Name, periodKey); resetErr != nil {
+				return fmt.Errorf("reset rollup_manifest for %s/%s: %w", canonicalRes.Name, periodKey, resetErr)
+			}
+
 			openedDB, openErr := openWriterDB(path)
 			if openErr != nil {
 				return openErr
@@ -550,6 +554,10 @@ func (s *Store) withWriteRollupPartitionInternal(
 				}
 			}
 			db = openedDB
+		} else {
+			if resetErr := s.resetRollupManifestPeriod(context.Background(), canonicalRes.Name, periodKey); resetErr != nil {
+				return fmt.Errorf("reset rollup_manifest for %s/%s: %w", canonicalRes.Name, periodKey, resetErr)
+			}
 		}
 
 		deltas, fnErr := fn(db)

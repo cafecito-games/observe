@@ -25,3 +25,19 @@ func tryLockFile(file *os.File) error {
 func unlockFile(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 }
+
+func probeLockFile(lockPath string) error {
+	file, err := os.Open(lockPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = file.Close() }()
+
+	if err := tryLockFile(file); err != nil {
+		return err
+	}
+	return unlockFile(file)
+}

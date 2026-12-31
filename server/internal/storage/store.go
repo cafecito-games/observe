@@ -520,6 +520,88 @@ func (s *Store) lifetimeContext() (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
+// OpenReadOnly opens an existing data directory strictly read-only for dry-run
+// previews without creating directories, creating meta.db.lock, tightening
+// permissions, running schema migrations, or starting background goroutines.
+// It still refuses to open if another live writer currently holds the data
+// directory's write lock.
+func OpenReadOnly(cfg config.StorageConfig, projects []config.ProjectConfig, opts ...Option) (*Store, error) {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		cfg.DataDir = config.DefaultDataDir
+	}
+	if cfg.RetentionDays <= 0 {
+		cfg.RetentionDays = config.DefaultRetentionDays
+	}
+	if cfg.MaxSeriesPerProject <= 0 {
+		cfg.MaxSeriesPerProject = config.DefaultMaxSeriesPerProject
+	}
+	if cfg.MaxQueryWindow <= 0 {
+		cfg.MaxQueryWindow = cfg.EffectiveMaxQueryWindow()
+	}
+
+	if err := checkDataDirLock(cfg.DataDir); err != nil {
+		return nil, err
+	}
+
+	var metaReadDB *sql.DB
+	metaPath := filepath.Join(cfg.DataDir, "meta.db")
+	if _, statErr := os.Stat(metaPath); statErr == nil {
+		immutable := true
+		if walInfo, walErr := os.Stat(metaPath + "-wal"); walErr == nil && walInfo.Size() > 0 {
+			immutable = false
+		} else if walErr != nil && !errors.Is(walErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("stat meta.db-wal: %w", walErr)
+		}
+		opened, openErr := openReaderDB(metaPath, immutable)
+		if openErr != nil {
+			return nil, fmt.Errorf("open meta reader db: %w", openErr)
+		}
+		metaReadDB = opened
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat meta.db: %w", statErr)
+	}
+
+	store := &Store{
+		cfg:                      cfg,
+		projects:                 slices.Clone(projects),
+		projectByID:              make(map[string]config.ProjectConfig, len(projects)),
+		projectBySlug:            make(map[string]config.ProjectConfig, len(projects)),
+		startedAt:                time.Now().UTC(),
+		readOnly:                 true,
+		metaReadDB:               metaReadDB,
+		warnedRollupPaths:        make(map[string]struct{}),
+		readDBs:                  make(map[string]*readPartitionHandle),
+		readOpenInflight:         make(map[string]*readPartitionOpenCall),
+		readPartGen:              make(map[string]uint64),
+		maxOpenReadParts:         effectiveMaxOpenReadPartsForConfig(cfg),
+		subscribers:              make(map[int64]chan model.LogRecord),
+		sdkDiscards:              make(map[sdkDiscardKey]int64),
+		sealDurationMs:           selfmetrics.NewDistribution(nil),
+		retentionPruned:          selfmetrics.NewLabeledCounter(),
+		spanMetricsDerived:       selfmetrics.NewLabeledCounter(),
+		spanMetricsDropped:       selfmetrics.NewLabeledCounter(),
+		rollupBuildDurationMs:    selfmetrics.NewLabeledDistribution(nil),
+		rollupRowsWritten:        selfmetrics.NewLabeledCounter(),
+		rollupSketchDecodeFailed: selfmetrics.NewLabeledCounter(),
+		projectUsage:             newProjectUsageTracker(),
+		usageWarmup:              newProjectUsageWarmupState(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(store)
+		}
+	}
+	for _, project := range projects {
+		store.projectByID[project.ID] = project
+		if project.Slug != "" {
+			store.projectBySlug[project.Slug] = project
+		}
+	}
+	store.projectUsage.markUnavailable(errProjectUsageWarmupSkipped)
+	store.usageWarmup.fail(errProjectUsageWarmupSkipped)
+	return store, nil
+}
+
 // OpenArchive opens a standalone .db or .db.zst daily or coarse rollup
 // partition archive in read-only mode for offline CLI and TUI queries. Any
 // decompressed temporary file is removed on Close or on any open error.
@@ -724,6 +806,23 @@ func (s *Store) ArchiveResolution() (config.MetricResolution, bool) {
 		return config.MetricResolution{}, false
 	}
 	return s.archiveResolution, true
+}
+
+// ArchivePeriodBounds returns the half-open UTC [start, end) period bounds
+// declared by rollup_meta for a coarse archive, or the UTC day bounds when a
+// daily archive's filename parses as YYYY-MM-DD.
+func (s *Store) ArchivePeriodBounds() (start, end time.Time, ok bool) {
+	if s == nil || !s.archiveMode {
+		return time.Time{}, time.Time{}, false
+	}
+	if s.archiveCoarse && !s.archivePeriodStart.IsZero() && s.archivePeriodEnd.After(s.archivePeriodStart) {
+		return s.archivePeriodStart, s.archivePeriodEnd, true
+	}
+	if parsed, err := time.Parse(dayLayout, s.archiveDay); err == nil && parsed.Format(dayLayout) == s.archiveDay {
+		dayStart := parsed.UTC()
+		return dayStart, dayStart.AddDate(0, 0, 1), true
+	}
+	return time.Time{}, time.Time{}, false
 }
 
 func inferArchiveDay(path string) string {

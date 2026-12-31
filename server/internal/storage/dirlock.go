@@ -85,6 +85,29 @@ func acquireDataDirLock(dataDir string) (*dataDirLock, error) {
 	}, nil
 }
 
+// checkDataDirLock checks whether another live Store (in this process or
+// another observe-server process) currently holds the exclusive write lock for
+// dataDir without creating meta.db.lock or modifying any files on disk.
+func checkDataDirLock(dataDir string) error {
+	key := canonicalLockKey(dataDir)
+
+	activeDataDirLocksMu.Lock()
+	_, held := activeDataDirLocks[key]
+	activeDataDirLocksMu.Unlock()
+	if held {
+		return fmt.Errorf("%w: %q is already open for writing", ErrDataDirLocked, dataDir)
+	}
+
+	lockPath := filepath.Join(dataDir, dataDirLockFilename)
+	if err := probeLockFile(lockPath); err != nil {
+		if errors.Is(err, ErrDataDirLocked) {
+			return fmt.Errorf("%w: %q is locked by another running observe-server process", ErrDataDirLocked, dataDir)
+		}
+		return fmt.Errorf("probe data directory lock %q: %w", lockPath, err)
+	}
+	return nil
+}
+
 func (l *dataDirLock) release() error {
 	if l == nil {
 		return nil

@@ -12,6 +12,10 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,14 +181,14 @@ func (app *cliApp) fetchMetricQuery(
 	return &result, nil
 }
 
-func formatMetricResolutionNote(requestedStep time.Duration, result *cliMetricQueryResult) string {
+func formatMetricResolutionNote(requestedStep time.Duration, result *cliMetricQueryResult, alwaysShowResolution bool) string {
 	if result == nil {
 		return ""
 	}
 	coarserThanRequested := requestedStep > 0 && result.Resolution > requestedStep
 	clipped := !result.CoveredFrom.IsZero()
 	partial := result.Partial
-	if !coarserThanRequested && !clipped && !partial {
+	if !alwaysShowResolution && !coarserThanRequested && !clipped && !partial {
 		return ""
 	}
 
@@ -206,6 +210,116 @@ func formatMetricResolutionNote(requestedStep time.Duration, result *cliMetricQu
 		return ""
 	}
 	return "Note: " + strings.Join(parts, "; ")
+}
+
+const envObserveServerBin = "OBSERVE_SERVER_BIN"
+
+func resolveObserveServerBinary() (string, error) {
+	if override := strings.TrimSpace(os.Getenv(envObserveServerBin)); override != "" {
+		info, err := os.Stat(override)
+		if err != nil {
+			return "", fmt.Errorf("%s=%q: %w", envObserveServerBin, override, err)
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("%s=%q is a directory", envObserveServerBin, override)
+		}
+		return override, nil
+	}
+
+	binaryName := "observe-server"
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	if exePath, err := os.Executable(); err == nil {
+		sibling := filepath.Join(filepath.Dir(exePath), binaryName)
+		if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
+			return sibling, nil
+		}
+	}
+	if found, err := exec.LookPath(binaryName); err == nil {
+		return found, nil
+	}
+	return "", fmt.Errorf(
+		"offline --db metric queries require the %s binary (install it alongside observe, add it to PATH, or set %s)",
+		binaryName, envObserveServerBin,
+	)
+}
+
+func (app *cliApp) fetchArchiveMetricQuery(
+	ctx context.Context,
+	dbPath string,
+	metricName string,
+	project string,
+	fromRaw string,
+	toRaw string,
+	sinceRaw string,
+	sinceChanged bool,
+	stepRaw string,
+	aggs []string,
+	whereFlags []string,
+	groupBy []string,
+	topN int,
+) (*cliMetricQueryResult, error) {
+	serverBin, err := resolveObserveServerBinary()
+	if err != nil {
+		return nil, err
+	}
+
+	args := []string{
+		"--json",
+		"archive",
+		"query-metrics",
+		"--db", dbPath,
+		"--metric", metricName,
+	}
+	if strings.TrimSpace(project) != "" {
+		args = append(args, "--project", project)
+	}
+	if strings.TrimSpace(fromRaw) != "" {
+		args = append(args, "--from", fromRaw)
+	}
+	if strings.TrimSpace(toRaw) != "" {
+		args = append(args, "--to", toRaw)
+	}
+	if sinceChanged && strings.TrimSpace(sinceRaw) != "" {
+		args = append(args, "--since", sinceRaw)
+	}
+	if strings.TrimSpace(stepRaw) != "" {
+		args = append(args, "--step", stepRaw)
+	}
+	if len(aggs) > 0 {
+		args = append(args, "--agg", strings.Join(aggs, ","))
+	}
+	for _, w := range whereFlags {
+		args = append(args, "--where", w)
+	}
+	for _, g := range groupBy {
+		args = append(args, "--group-by", g)
+	}
+	if topN > 0 {
+		args = append(args, "--top", strconv.Itoa(topN))
+	}
+
+	var stdout, stderr bytes.Buffer
+	proc := exec.CommandContext(ctx, serverBin, args...)
+	proc.Stdout = &stdout
+	proc.Stderr = &stderr
+	if err := proc.Run(); err != nil {
+		errText := strings.TrimSpace(stderr.String())
+		if errText != "" {
+			return nil, fmt.Errorf("%s", errText)
+		}
+		return nil, fmt.Errorf("run %s archive query-metrics: %w", serverBin, err)
+	}
+
+	var result cliMetricQueryResult
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		return nil, fmt.Errorf("decode archive query-metrics JSON: %w", err)
+	}
+	if result.Series == nil {
+		result.Series = []client.MetricSeriesResult{}
+	}
+	return &result, nil
 }
 
 // cliMetricNameInfo mirrors model.MetricNameInfo including the additive origin
@@ -418,6 +532,7 @@ func (app *cliApp) newMetricsNamesCommand() *cobra.Command {
 
 func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
 	var (
+		dbPath     string
 		project    string
 		whereFlags []string
 		aggFlags   []string
@@ -441,6 +556,11 @@ func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
 			metricName := strings.TrimSpace(args[0])
 			if metricName == "" {
 				return usageError("metric name is required")
+			}
+
+			dbPath = strings.TrimSpace(dbPath)
+			if dbPath != "" && cmd.Root().PersistentFlags().Changed("url") {
+				return usageError("--db and --url are mutually exclusive")
 			}
 
 			whereMap, err := parseKeyValueFlags(whereFlags, "--where")
@@ -470,6 +590,83 @@ func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
 			}
 			if height < 0 {
 				return usageError("--height must be non-negative")
+			}
+
+			renderResult := func(result *cliMetricQueryResult, alwaysShowResolution bool) error {
+				if app.jsonOutput {
+					return app.writeJSON(cmd, result)
+				}
+
+				out := cmd.OutOrStdout()
+				clientResult := result.toClientResult()
+				note := formatMetricResolutionNote(stepDur, result, alwaysShowResolution)
+				if showChart {
+					chartOpts := metricChartOptions{
+						aggs:         aggs,
+						groupBy:      groupBy,
+						topN:         topN,
+						hasThreshold: cmd.Flags().Changed("threshold"),
+						threshold:    threshold,
+						width:        width,
+						height:       height,
+					}
+					rendered := renderMetricChart(clientResult, chartOpts)
+					if _, writeErr := fmt.Fprintln(out, rendered); writeErr != nil {
+						return runtimeError(writeErr)
+					}
+					if note != "" {
+						_, writeErr := fmt.Fprintln(out, note)
+						return runtimeError(writeErr)
+					}
+					return nil
+				}
+
+				if err := renderMetricTable(out, clientResult, aggs); err != nil {
+					return runtimeError(err)
+				}
+				if note != "" {
+					_, writeErr := fmt.Fprintln(out, note)
+					return runtimeError(writeErr)
+				}
+				return nil
+			}
+
+			if dbPath != "" {
+				// Validate explicit time flags locally before spawning observe-server.
+				if strings.TrimSpace(fromRaw) != "" {
+					if _, parseErr := parseTimestamp(fromRaw); parseErr != nil {
+						return parseErr
+					}
+				}
+				if strings.TrimSpace(toRaw) != "" {
+					if _, parseErr := parseTimestamp(toRaw); parseErr != nil {
+						return parseErr
+					}
+				}
+				if cmd.Flags().Changed("since") {
+					if _, parseErr := parseDuration(sinceRaw); parseErr != nil {
+						return parseErr
+					}
+				}
+				result, queryErr := app.fetchArchiveMetricQuery(
+					cmd.Context(),
+					dbPath,
+					metricName,
+					project,
+					fromRaw,
+					toRaw,
+					sinceRaw,
+					cmd.Flags().Changed("since"),
+					stepRaw,
+					aggs,
+					whereFlags,
+					groupBy,
+					topN,
+				)
+				if queryErr != nil {
+					return runtimeError(queryErr)
+				}
+				return renderResult(result, true)
 			}
 
 			return app.withBackend(cmd, func(backend cliBackend) error {
@@ -502,46 +699,12 @@ func (app *cliApp) newMetricsQueryCommand() *cobra.Command {
 				if queryErr != nil {
 					return runtimeError(queryErr)
 				}
-				if app.jsonOutput {
-					return app.writeJSON(cmd, result)
-				}
-
-				out := cmd.OutOrStdout()
-				clientResult := result.toClientResult()
-				note := formatMetricResolutionNote(stepDur, result)
-				if showChart {
-					chartOpts := metricChartOptions{
-						aggs:         aggs,
-						groupBy:      groupBy,
-						topN:         topN,
-						hasThreshold: cmd.Flags().Changed("threshold"),
-						threshold:    threshold,
-						width:        width,
-						height:       height,
-					}
-					rendered := renderMetricChart(clientResult, chartOpts)
-					if _, writeErr := fmt.Fprintln(out, rendered); writeErr != nil {
-						return runtimeError(writeErr)
-					}
-					if note != "" {
-						_, writeErr := fmt.Fprintln(out, note)
-						return runtimeError(writeErr)
-					}
-					return nil
-				}
-
-				if err := renderMetricTable(out, clientResult, aggs); err != nil {
-					return runtimeError(err)
-				}
-				if note != "" {
-					_, writeErr := fmt.Fprintln(out, note)
-					return runtimeError(writeErr)
-				}
-				return nil
+				return renderResult(result, false)
 			})
 		},
 	}
 
+	cmd.Flags().StringVar(&dbPath, "db", "", "Path to a local .db or .db.zst archive file for offline query (mutually exclusive with --url)")
 	cmd.Flags().StringVar(&project, "project", "", "Filter by project ID or slug")
 	cmd.Flags().StringArrayVar(&whereFlags, "where", nil, "Attribute filter in key=value form (repeatable)")
 	cmd.Flags().StringSliceVar(&aggFlags, "agg", []string{"avg"}, "Aggregations (avg,sum,min,max,last,count,rate,p50,p90,p95,p99)")

@@ -145,6 +145,133 @@ func TestCoarsePeriodSealUploadIdempotencyRetryAndRequireBeforeDelete(t *testing
 	assert.True(t, os.IsNotExist(statErr), "uploaded expired coarse period should be pruned")
 }
 
+func TestCoarseWriteInvalidatesRollupManifestOnDeleteAndBackfill(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, func(cfg *config.StorageConfig) {
+		cfg.RetentionDays = 7
+		cfg.Archive.RequireBeforeDelete = true
+		enabled := true
+		cfg.MetricRollups = config.MetricRollupsConfig{
+			Enabled: &enabled,
+			Tiers: []config.MetricRollupTier{
+				{Resolution: time.Hour, RetentionDays: 60},
+				{Resolution: 24 * time.Hour, RetentionDays: 365},
+			},
+		}
+	})
+
+	jan10 := time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{
+			{Timestamp: jan10, ProjectID: "1", Name: "metric.keep", Type: model.MetricTypeGauge, Value: 10, Service: "api"},
+			{Timestamp: jan10, ProjectID: "1", Name: "metric.delete", Type: model.MetricTypeGauge, Value: 99, Service: "api"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	// Step 1: Seal 1h/2026-01 on 2026-02-02 while upload fails (sealed=true, uploaded=false).
+	nowFeb2 := time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)
+	arch := newRollupRecordingArchiver()
+	arch.failRollup = true
+	require.Error(t, store.RunMaintenance(ctx, nowFeb2, arch))
+
+	key1h := rollupManifestKey{resolutionName: "1h", periodKey: "2026-01"}
+	manifest := store.loadRollupManifest(ctx)
+	require.True(t, manifest[key1h].sealed)
+	require.False(t, manifest[key1h].uploaded)
+
+	// Step 2: Delete metric.delete from 2026-01. Mutating the sealed coarse file
+	// must immediately invalidate rollup_manifest so RunMaintenance re-seals
+	// (checkpointing the WAL deletion into the main DB) before uploading.
+	delRes, err := store.DeleteMetrics(ctx, model.MetricDeleteFilter{
+		Project: "1",
+		Name:    "metric.delete",
+	})
+	require.NoError(t, err)
+	assert.Positive(t, delRes.CoarseBucketsDeleted["1h"])
+
+	manifest = store.loadRollupManifest(ctx)
+	assert.False(t, manifest[key1h].sealed, "coarse write via DeleteMetrics must reset sealed marker")
+	assert.False(t, manifest[key1h].uploaded, "coarse write via DeleteMetrics must reset uploaded marker")
+
+	// Step 3: Re-enable upload and run maintenance -> must re-seal (DELETE mode,
+	// no WAL sidecar) and upload the updated DB containing ONLY metric.keep!
+	arch.failRollup = false
+	require.NoError(t, store.RunMaintenance(ctx, nowFeb2.Add(time.Hour), arch))
+
+	janPath := store.rollupPartitionPath("1h", "2026-01")
+	_, walErr := os.Stat(janPath + "-wal")
+	assert.True(t, os.IsNotExist(walErr), "re-sealed coarse file must have no -wal sidecar")
+	manifest = store.loadRollupManifest(ctx)
+	assert.True(t, manifest[key1h].sealed)
+	assert.True(t, manifest[key1h].uploaded)
+
+	uploadedBytes, ok := arch.uploadedRollupDB["rollups/1h/2026-01.db.zst"]
+	require.True(t, ok)
+	uploadedPath := filepath.Join(t.TempDir(), "uploaded-2026-01.db")
+	require.NoError(t, os.WriteFile(uploadedPath, uploadedBytes, 0o600))
+	archStore, err := OpenArchive(uploadedPath)
+	require.NoError(t, err)
+	names, err := archStore.ListMetricNames(ctx, "1")
+	require.NoError(t, err)
+	require.NoError(t, archStore.Close())
+	// metric.delete's buckets were deleted; querying metric.delete against the
+	// uploaded DB must return zero series!
+	archStore2, err := OpenArchive(uploadedPath)
+	require.NoError(t, err)
+	deletedQuery, err := archStore2.QueryMetrics(ctx, model.MetricQuery{
+		Project: "1",
+		Name:    "metric.delete",
+		From:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC),
+		Step:    time.Hour,
+	})
+	require.NoError(t, err)
+	require.NoError(t, archStore2.Close())
+	assert.Empty(t, deletedQuery.Series, "uploaded DB must reflect WAL-checkpointed deletion (names=%v)", names)
+
+	// Step 4: Now mutate the already-uploaded 1h/2026-01 via backfill of an
+	// additional day (2026-01-12). That must reset uploaded=false so
+	// Archive.RequireBeforeDelete prevents pruning until re-uploaded!
+	jan12 := time.Date(2026, 1, 12, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, store.Ingest(ctx, &model.DecodedEnvelope{
+		ProjectID: "1",
+		Metrics: []model.MetricSample{
+			{Timestamp: jan12, ProjectID: "1", Name: "metric.keep", Type: model.MetricTypeGauge, Value: 20, Service: "api"},
+		},
+	}))
+	require.NoError(t, store.Flush(ctx))
+
+	_, err = store.BackfillRollupTiers(ctx, BackfillOptions{
+		From:   time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC),
+		To:     time.Date(2026, 1, 12, 0, 0, 0, 0, time.UTC),
+		Tiers:  []string{"1h"},
+		Source: BackfillSourceLocal,
+		Now:    nowFeb2,
+	})
+	require.NoError(t, err)
+
+	manifest = store.loadRollupManifest(ctx)
+	assert.False(t, manifest[key1h].sealed, "backfill write must reset sealed marker")
+	assert.False(t, manifest[key1h].uploaded, "backfill write must reset uploaded marker")
+
+	// Advance past 60d retention while upload fails: RequireBeforeDelete must
+	// refuse to prune the mutated coarse file until its new contents upload!
+	arch.failRollup = true
+	nowApril := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+	require.Error(t, store.RunMaintenance(ctx, nowApril, arch))
+	_, statErr := os.Stat(janPath)
+	require.NoError(t, statErr, "RequireBeforeDelete must protect mutated coarse file until re-uploaded")
+
+	// Once upload succeeds, re-upload happens and expired file is pruned.
+	arch.failRollup = false
+	require.NoError(t, store.RunMaintenance(ctx, nowApril, arch))
+	_, statErr = os.Stat(janPath)
+	assert.True(t, os.IsNotExist(statErr))
+	assert.Len(t, arch.uploadedRollups, 2, "mutated coarse period must be re-uploaded")
+}
+
 func TestInferArchiveDayRecognizesDayMonthYearAndRollupPrefix(t *testing.T) {
 	cases := []struct {
 		path string
