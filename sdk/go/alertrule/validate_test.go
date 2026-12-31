@@ -433,7 +433,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				ChangePercent:      new(float64(100)),
 				MinSamples:         new(int64(10)),
 				MinBaselineSamples: new(int64(10)),
-				Floor:              1.0,
+				Floor:              new(float64(1.0)),
 			},
 			label: label,
 		},
@@ -446,7 +446,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Agg:           "p95",
 				Window:        time.Hour,
 				Baseline:      alertrule.BaselineLag,
-				Lag:           168 * time.Hour,
+				Lag:           new(168 * time.Hour),
 				Op:            ">=",
 				ChangePercent: new(float64(50)),
 			},
@@ -461,7 +461,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Agg:           "avg",
 				Window:        5 * time.Minute,
 				Baseline:      alertrule.BaselineLag,
-				Lag:           5 * time.Minute,
+				Lag:           new(5 * time.Minute),
 				Op:            ">",
 				ChangePercent: new(float64(25)),
 			},
@@ -475,7 +475,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Metric:        "http.duration_ms",
 				Agg:           "avg",
 				Baseline:      alertrule.BaselineLag,
-				Lag:           alertrule.DefaultWindow,
+				Lag:           new(alertrule.DefaultWindow),
 				Op:            ">",
 				ChangePercent: new(float64(25)),
 			},
@@ -490,7 +490,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Agg:           "sum",
 				Window:        5 * time.Minute,
 				Baseline:      alertrule.BaselineLag,
-				Lag:           24 * time.Hour,
+				Lag:           new(24 * time.Hour),
 				Op:            "<",
 				ChangePercent: new(float64(-50)),
 			},
@@ -547,7 +547,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				ChangePercent:      new(float64(100)),
 				MinSamples:         new(int64(0)),
 				MinBaselineSamples: new(int64(0)),
-				Floor:              0,
+				Floor:              new(float64(0)),
 			},
 			label: label,
 		},
@@ -642,6 +642,21 @@ func TestValidatePercentChangeRule(t *testing.T) {
 			wantErrs: []string{label + `: lag is required when baseline is "lag"`},
 		},
 		{
+			name: "rejects baseline lag with explicit zero lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "zero-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselineLag,
+				Lag:           new(time.Duration(0)),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag must be positive when baseline is "lag"`},
+		},
+		{
 			name: "rejects baseline lag with negative lag",
 			rule: alertrule.AlertRuleEntry{
 				ID:            "neg-lag",
@@ -649,12 +664,27 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Metric:        "m",
 				Agg:           "p99",
 				Baseline:      alertrule.BaselineLag,
-				Lag:           -time.Hour,
+				Lag:           new(-time.Hour),
 				Op:            ">",
 				ChangePercent: new(float64(100)),
 			},
 			label:    label,
 			wantErrs: []string{label + `: lag must not be negative`},
+		},
+		{
+			name: "rejects baseline previous with explicit zero lag",
+			rule: alertrule.AlertRuleEntry{
+				ID:            "previous-with-zero-lag",
+				Type:          alertrule.TypePercentChange,
+				Metric:        "m",
+				Agg:           "p99",
+				Baseline:      alertrule.BaselinePrevious,
+				Lag:           new(time.Duration(0)),
+				Op:            ">",
+				ChangePercent: new(float64(100)),
+			},
+			label:    label,
+			wantErrs: []string{label + `: lag must not be set when baseline is "previous"`},
 		},
 		{
 			name: "rejects baseline previous with positive lag",
@@ -664,7 +694,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Metric:        "m",
 				Agg:           "p99",
 				Baseline:      alertrule.BaselinePrevious,
-				Lag:           time.Hour,
+				Lag:           new(time.Hour),
 				Op:            ">",
 				ChangePercent: new(float64(100)),
 			},
@@ -679,7 +709,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Metric:        "m",
 				Agg:           "p99",
 				Baseline:      alertrule.BaselinePrevious,
-				Lag:           -time.Minute,
+				Lag:           new(-time.Minute),
 				Op:            ">",
 				ChangePercent: new(float64(100)),
 			},
@@ -698,7 +728,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Agg:           "p99",
 				Window:        5 * time.Minute,
 				Baseline:      alertrule.BaselineLag,
-				Lag:           4*time.Minute + 59*time.Second,
+				Lag:           new(4*time.Minute + 59*time.Second),
 				Op:            ">",
 				ChangePercent: new(float64(100)),
 			},
@@ -713,7 +743,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Metric:        "m",
 				Agg:           "p99",
 				Baseline:      alertrule.BaselineLag,
-				Lag:           30 * time.Second,
+				Lag:           new(30 * time.Second),
 				Op:            ">",
 				ChangePercent: new(float64(100)),
 			},
@@ -729,7 +759,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Agg:           "p99",
 				Window:        -time.Minute,
 				Baseline:      alertrule.BaselineLag,
-				Lag:           30 * time.Second,
+				Lag:           new(30 * time.Second),
 				Op:            ">",
 				ChangePercent: new(float64(100)),
 			},
@@ -984,7 +1014,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Baseline:      alertrule.BaselinePrevious,
 				Op:            ">",
 				ChangePercent: new(float64(50)),
-				Floor:         -0.01,
+				Floor:         new(float64(-0.01)),
 			},
 			label:    label,
 			wantErrs: []string{label + `: floor must not be negative`},
@@ -999,7 +1029,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Baseline:      alertrule.BaselinePrevious,
 				Op:            ">",
 				ChangePercent: new(float64(50)),
-				Floor:         math.NaN(),
+				Floor:         new(math.NaN()),
 			},
 			label:    label,
 			wantErrs: []string{label + `: floor must be a finite number`},
@@ -1014,7 +1044,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Baseline:      alertrule.BaselinePrevious,
 				Op:            ">",
 				ChangePercent: new(float64(50)),
-				Floor:         math.Inf(1),
+				Floor:         new(math.Inf(1)),
 			},
 			label:    label,
 			wantErrs: []string{label + `: floor must be a finite number`},
@@ -1029,7 +1059,7 @@ func TestValidatePercentChangeRule(t *testing.T) {
 				Baseline:      alertrule.BaselinePrevious,
 				Op:            ">",
 				ChangePercent: new(float64(50)),
-				Floor:         math.Inf(-1),
+				Floor:         new(math.Inf(-1)),
 			},
 			label:    label,
 			wantErrs: []string{label + `: floor must be a finite number`},
@@ -1092,11 +1122,11 @@ func TestValidatePercentChangeRule(t *testing.T) {
 		broken := alertrule.AlertRuleEntry{
 			ID:                 "broken",
 			Type:               alertrule.TypePercentChange,
-			Lag:                -time.Minute,
+			Lag:                new(-time.Minute),
 			Op:                 "!=",
 			MinSamples:         new(int64(-1)),
 			MinBaselineSamples: new(int64(-2)),
-			Floor:              -5,
+			Floor:              new(float64(-5)),
 		}
 
 		want := strings.Join([]string{
@@ -1116,5 +1146,122 @@ func TestValidatePercentChangeRule(t *testing.T) {
 		require.Error(t, second)
 		assert.Equal(t, want, first.Error())
 		assert.Equal(t, first.Error(), second.Error())
+	})
+}
+
+func TestValidateRules_RejectsPercentChangeFieldsOnExistingRuleTypes(t *testing.T) {
+	t.Parallel()
+
+	baseRules := []alertrule.AlertRuleEntry{
+		{ID: "metric-rule", Type: alertrule.TypeMetricThreshold, Metric: "m", Agg: "p99", Op: ">"},
+		{ID: "log-rule", Type: alertrule.TypeLogRate, Op: ">"},
+		{ID: "issue-rule", Type: alertrule.TypeNewIssue},
+		{ID: "absence-rule", Type: alertrule.TypeAbsence, Metric: "heartbeat"},
+	}
+
+	fieldCases := []struct {
+		name      string
+		fieldName string
+		apply     func(*alertrule.AlertRuleEntry)
+	}{
+		{
+			name:      "baseline",
+			fieldName: "baseline",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Baseline = alertrule.BaselinePrevious },
+		},
+		{
+			name:      "lag_zero",
+			fieldName: "lag",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Lag = new(time.Duration(0)) },
+		},
+		{
+			name:      "lag_positive",
+			fieldName: "lag",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Lag = new(time.Hour) },
+		},
+		{
+			name:      "change_percent_zero",
+			fieldName: "change_percent",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.ChangePercent = new(float64(0)) },
+		},
+		{
+			name:      "change_percent_positive",
+			fieldName: "change_percent",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.ChangePercent = new(float64(50)) },
+		},
+		{
+			name:      "min_samples_zero",
+			fieldName: "min_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinSamples = new(int64(0)) },
+		},
+		{
+			name:      "min_samples_positive",
+			fieldName: "min_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinSamples = new(int64(10)) },
+		},
+		{
+			name:      "min_baseline_samples_zero",
+			fieldName: "min_baseline_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinBaselineSamples = new(int64(0)) },
+		},
+		{
+			name:      "min_baseline_samples_positive",
+			fieldName: "min_baseline_samples",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.MinBaselineSamples = new(int64(10)) },
+		},
+		{
+			name:      "floor_zero",
+			fieldName: "floor",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Floor = new(float64(0)) },
+		},
+		{
+			name:      "floor_positive",
+			fieldName: "floor",
+			apply:     func(r *alertrule.AlertRuleEntry) { r.Floor = new(float64(1.5)) },
+		},
+	}
+
+	for _, base := range baseRules {
+		for _, fc := range fieldCases {
+			t.Run(base.Type+"/"+fc.name, func(t *testing.T) {
+				t.Parallel()
+
+				rule := base
+				fc.apply(&rule)
+				err := alertrule.ValidateRules([]alertrule.AlertRuleEntry{rule}, nil, "oakhaven-server", true)
+				require.Error(t, err)
+				want := "alerts.rules[oakhaven-server/" + base.ID + "]: " + fc.fieldName + " is not supported for " + base.Type + " rules"
+				assert.Equal(t, want, err.Error())
+			})
+		}
+	}
+
+	t.Run("all six percent_change fields rejected in deterministic order", func(t *testing.T) {
+		t.Parallel()
+
+		rule := alertrule.AlertRuleEntry{
+			ID:                 "polluted-log-rule",
+			Type:               alertrule.TypeLogRate,
+			Op:                 ">",
+			Baseline:           alertrule.BaselineLag,
+			Lag:                new(time.Duration(0)),
+			ChangePercent:      new(float64(0)),
+			MinSamples:         new(int64(0)),
+			MinBaselineSamples: new(int64(0)),
+			Floor:              new(float64(0)),
+		}
+
+		want := strings.Join([]string{
+			`alerts.rules[oakhaven-server/polluted-log-rule]: baseline is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: lag is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: change_percent is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: min_samples is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: min_baseline_samples is not supported for log_rate rules`,
+			`alerts.rules[oakhaven-server/polluted-log-rule]: floor is not supported for log_rate rules`,
+		}, "\n")
+
+		err := alertrule.ValidateRules([]alertrule.AlertRuleEntry{rule}, nil, "oakhaven-server", true)
+		require.Error(t, err)
+		assert.Equal(t, want, err.Error())
 	})
 }

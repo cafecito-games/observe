@@ -62,11 +62,11 @@ type AlertRuleEntry struct { //nolint:revive // type name preserved for OpenAPI 
 	Notify             string            `yaml:"notify" json:",omitempty"`
 	MentionRoleID      string            `yaml:"mention_role_id" json:",omitempty"`
 	Baseline           string            `yaml:"baseline" json:",omitempty"`
-	Lag                time.Duration     `yaml:"lag" json:",omitempty"`
+	Lag                *time.Duration    `yaml:"lag" json:",omitempty"`
 	ChangePercent      *float64          `yaml:"change_percent" json:",omitempty"`
 	MinSamples         *int64            `yaml:"min_samples" json:",omitempty"`
 	MinBaselineSamples *int64            `yaml:"min_baseline_samples" json:",omitempty"`
-	Floor              float64           `yaml:"floor" json:",omitempty"`
+	Floor              *float64          `yaml:"floor" json:",omitempty"`
 }
 
 // RuleSetFile is the on-disk form of a repository's alerts.yaml document.

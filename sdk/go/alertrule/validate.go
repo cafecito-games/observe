@@ -128,6 +128,9 @@ func ValidateRules(rules []AlertRuleEntry, destinations []string, qualify string
 		if spec.Validate != nil {
 			errs = append(errs, spec.Validate(rule, label)...)
 		}
+		if rule.Type != TypePercentChange {
+			errs = append(errs, rejectPercentChangeFields(rule, label)...)
+		}
 	}
 
 	return errors.Join(errs...)
@@ -202,7 +205,7 @@ func ValidatePercentChangeRule(rule AlertRuleEntry, label string) []error {
 		}
 	}
 
-	if rule.Lag < 0 {
+	if rule.Lag != nil && *rule.Lag < 0 {
 		errs = append(errs, formatRuleError(label, "lag must not be negative"))
 	}
 
@@ -210,19 +213,21 @@ func ValidatePercentChangeRule(rule AlertRuleEntry, label string) []error {
 	case "":
 		errs = append(errs, formatRuleError(label, "baseline is required"))
 	case BaselinePrevious:
-		if rule.Lag != 0 {
+		if rule.Lag != nil {
 			errs = append(errs, formatRuleError(label, "lag must not be set when baseline is %q", BaselinePrevious))
 		}
 	case BaselineLag:
-		if rule.Lag == 0 {
+		if rule.Lag == nil {
 			errs = append(errs, formatRuleError(label, "lag is required when baseline is %q", BaselineLag))
-		} else if rule.Lag > 0 {
+		} else if *rule.Lag == 0 {
+			errs = append(errs, formatRuleError(label, "lag must be positive when baseline is %q", BaselineLag))
+		} else if *rule.Lag > 0 {
 			effectiveWindow := rule.Window
 			if effectiveWindow == 0 {
 				effectiveWindow = DefaultWindow
 			}
-			if effectiveWindow > 0 && rule.Lag < effectiveWindow {
-				errs = append(errs, formatRuleError(label, "lag (%s) must be at least window (%s) to avoid overlapping baseline", rule.Lag, effectiveWindow))
+			if effectiveWindow > 0 && *rule.Lag < effectiveWindow {
+				errs = append(errs, formatRuleError(label, "lag (%s) must be at least window (%s) to avoid overlapping baseline", *rule.Lag, effectiveWindow))
 			}
 		}
 	default:
@@ -254,12 +259,38 @@ func ValidatePercentChangeRule(rule AlertRuleEntry, label string) []error {
 		errs = append(errs, formatRuleError(label, "min_baseline_samples must not be negative"))
 	}
 
-	if math.IsNaN(rule.Floor) || math.IsInf(rule.Floor, 0) {
-		errs = append(errs, formatRuleError(label, "floor must be a finite number"))
-	} else if rule.Floor < 0 {
-		errs = append(errs, formatRuleError(label, "floor must not be negative"))
+	if rule.Floor != nil {
+		floor := *rule.Floor
+		if math.IsNaN(floor) || math.IsInf(floor, 0) {
+			errs = append(errs, formatRuleError(label, "floor must be a finite number"))
+		} else if floor < 0 {
+			errs = append(errs, formatRuleError(label, "floor must not be negative"))
+		}
 	}
 
+	return errs
+}
+
+func rejectPercentChangeFields(rule AlertRuleEntry, label string) []error {
+	var errs []error
+	if rule.Baseline != "" {
+		errs = append(errs, formatRuleError(label, "baseline is not supported for %s rules", rule.Type))
+	}
+	if rule.Lag != nil {
+		errs = append(errs, formatRuleError(label, "lag is not supported for %s rules", rule.Type))
+	}
+	if rule.ChangePercent != nil {
+		errs = append(errs, formatRuleError(label, "change_percent is not supported for %s rules", rule.Type))
+	}
+	if rule.MinSamples != nil {
+		errs = append(errs, formatRuleError(label, "min_samples is not supported for %s rules", rule.Type))
+	}
+	if rule.MinBaselineSamples != nil {
+		errs = append(errs, formatRuleError(label, "min_baseline_samples is not supported for %s rules", rule.Type))
+	}
+	if rule.Floor != nil {
+		errs = append(errs, formatRuleError(label, "floor is not supported for %s rules", rule.Type))
+	}
 	return errs
 }
 

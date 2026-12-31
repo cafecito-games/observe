@@ -28,6 +28,7 @@ func TestAlertRuleEntrySchemaContract(t *testing.T) {
 
 	stringType := reflect.TypeFor[string]()
 	durationType := reflect.TypeFor[time.Duration]()
+	durationPtrType := reflect.TypeFor[*time.Duration]()
 	stringMapType := reflect.TypeFor[map[string]string]()
 	stringSliceType := reflect.TypeFor[[]string]()
 	float64Type := reflect.TypeFor[float64]()
@@ -57,11 +58,11 @@ func TestAlertRuleEntrySchemaContract(t *testing.T) {
 		{name: "Notify", typ: stringType, yamlTag: "notify", hasJSON: true, jsonTag: ",omitempty"},
 		{name: "MentionRoleID", typ: stringType, yamlTag: "mention_role_id", hasJSON: true, jsonTag: ",omitempty"},
 		{name: "Baseline", typ: stringType, yamlTag: "baseline", hasJSON: true, jsonTag: ",omitempty"},
-		{name: "Lag", typ: durationType, yamlTag: "lag", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "Lag", typ: durationPtrType, yamlTag: "lag", hasJSON: true, jsonTag: ",omitempty"},
 		{name: "ChangePercent", typ: float64PtrType, yamlTag: "change_percent", hasJSON: true, jsonTag: ",omitempty"},
 		{name: "MinSamples", typ: int64PtrType, yamlTag: "min_samples", hasJSON: true, jsonTag: ",omitempty"},
 		{name: "MinBaselineSamples", typ: int64PtrType, yamlTag: "min_baseline_samples", hasJSON: true, jsonTag: ",omitempty"},
-		{name: "Floor", typ: float64Type, yamlTag: "floor", hasJSON: true, jsonTag: ",omitempty"},
+		{name: "Floor", typ: float64PtrType, yamlTag: "floor", hasJSON: true, jsonTag: ",omitempty"},
 	}
 
 	entryType := reflect.TypeFor[alertrule.AlertRuleEntry]()
@@ -110,9 +111,11 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 	t.Run("full rule encodes capitalized wire names and nanoseconds", func(t *testing.T) {
 		t.Parallel()
 
+		lag := 24 * time.Hour
 		changePercent := 100.0
 		minSamples := int64(20)
 		minBaselineSamples := int64(15)
+		floor := 5.5
 		input := alertrule.AlertRuleEntry{
 			ID:                 "tick-overrun-p99",
 			Type:               alertrule.TypeMetricThreshold,
@@ -135,11 +138,11 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 			Notify:             "game-alerts",
 			MentionRoleID:      "123456",
 			Baseline:           alertrule.BaselineLag,
-			Lag:                24 * time.Hour,
+			Lag:                &lag,
 			ChangePercent:      &changePercent,
 			MinSamples:         &minSamples,
 			MinBaselineSamples: &minBaselineSamples,
-			Floor:              5.5,
+			Floor:              &floor,
 		}
 
 		raw, err := json.Marshal(input)
@@ -183,15 +186,18 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 	t.Run("explicit zero pointers are preserved in JSON round-trip", func(t *testing.T) {
 		t.Parallel()
 
+		zeroDuration := time.Duration(0)
 		zeroFloat := 0.0
 		zeroInt := int64(0)
 		input := alertrule.AlertRuleEntry{
 			ID:                 "zero-guards",
 			Type:               alertrule.TypePercentChange,
 			Baseline:           alertrule.BaselinePrevious,
+			Lag:                &zeroDuration,
 			ChangePercent:      &zeroFloat,
 			MinSamples:         &zeroInt,
 			MinBaselineSamples: &zeroInt,
+			Floor:              &zeroFloat,
 		}
 
 		raw, err := json.Marshal(input)
@@ -199,22 +205,29 @@ func TestAlertRuleEntryJSONRoundTripWireShape(t *testing.T) {
 
 		var wire map[string]any
 		require.NoError(t, json.Unmarshal(raw, &wire))
+		assert.Contains(t, wire, "Lag")
 		assert.Contains(t, wire, "ChangePercent")
 		assert.Contains(t, wire, "MinSamples")
 		assert.Contains(t, wire, "MinBaselineSamples")
+		assert.Contains(t, wire, "Floor")
+		assert.Equal(t, float64(0), wire["Lag"])
 		assert.Equal(t, float64(0), wire["ChangePercent"])
 		assert.Equal(t, float64(0), wire["MinSamples"])
 		assert.Equal(t, float64(0), wire["MinBaselineSamples"])
-		assert.NotContains(t, wire, "Floor")
+		assert.Equal(t, float64(0), wire["Floor"])
 
 		var decoded alertrule.AlertRuleEntry
 		require.NoError(t, json.Unmarshal(raw, &decoded))
+		require.NotNil(t, decoded.Lag)
 		require.NotNil(t, decoded.ChangePercent)
 		require.NotNil(t, decoded.MinSamples)
 		require.NotNil(t, decoded.MinBaselineSamples)
+		require.NotNil(t, decoded.Floor)
+		assert.Equal(t, time.Duration(0), *decoded.Lag)
 		assert.Equal(t, 0.0, *decoded.ChangePercent)
 		assert.Equal(t, int64(0), *decoded.MinSamples)
 		assert.Equal(t, int64(0), *decoded.MinBaselineSamples)
+		assert.Equal(t, 0.0, *decoded.Floor)
 	})
 
 	t.Run("minimal rule omits empty optional fields but keeps ID and Type", func(t *testing.T) {
@@ -307,9 +320,11 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 		assert.Equal(t, alertrule.DefaultRepeatInterval, rules[6].RepeatInterval)
 		assert.Equal(t, time.Duration(0), rules[6].Window)
 
-		// Existing rule types leave percent_change sample guards nil.
+		// Existing rule types leave percent_change fields unset.
+		assert.Nil(t, rules[0].Lag)
 		assert.Nil(t, rules[0].MinSamples)
 		assert.Nil(t, rules[0].MinBaselineSamples)
+		assert.Nil(t, rules[0].Floor)
 		assert.Nil(t, rules[1].MinSamples)
 		assert.Nil(t, rules[1].MinBaselineSamples)
 		assert.Nil(t, rules[2].MinSamples)
@@ -327,6 +342,9 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 	t.Run("percent_change defaults, explicit zero opt-out, negative preservation, and idempotency", func(t *testing.T) {
 		t.Parallel()
 
+		explicitLag := 24 * time.Hour
+		explicitFloor := 2.5
+		negFloor := -1.5
 		zero := int64(0)
 		negSamples := int64(-3)
 		negBaselineSamples := int64(-7)
@@ -372,12 +390,12 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 				Agg:                "p99",
 				Window:             5 * time.Minute,
 				Baseline:           alertrule.BaselineLag,
-				Lag:                24 * time.Hour,
+				Lag:                &explicitLag,
 				Op:                 ">",
 				ChangePercent:      &changePct,
 				MinSamples:         &explicitSamples,
 				MinBaselineSamples: &explicitBaselineSamples,
-				Floor:              2.5,
+				Floor:              &explicitFloor,
 				RepeatInterval:     15 * time.Minute,
 			},
 			{
@@ -391,7 +409,7 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 				ChangePercent:      &changePct,
 				MinSamples:         &negSamples,
 				MinBaselineSamples: &negBaselineSamples,
-				Floor:              -1.5,
+				Floor:              &negFloor,
 			},
 		}
 
@@ -405,7 +423,7 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 		require.NotNil(t, rules[0].MinBaselineSamples)
 		assert.Equal(t, alertrule.DefaultMinSamples, *rules[0].MinSamples)
 		assert.Equal(t, alertrule.DefaultMinBaselineSamples, *rules[0].MinBaselineSamples)
-		assert.Equal(t, 0.0, rules[0].Floor)
+		assert.Nil(t, rules[0].Floor)
 
 		// Defaulted pointers are independent across rules.
 		require.NotNil(t, rules[1].MinSamples)
@@ -426,13 +444,15 @@ func TestApplyDefaultsAndIdempotency(t *testing.T) {
 		assert.Equal(t, 15*time.Minute, rules[3].RepeatInterval)
 		assert.Equal(t, int64(25), *rules[3].MinSamples)
 		assert.Equal(t, int64(50), *rules[3].MinBaselineSamples)
-		assert.Equal(t, 2.5, rules[3].Floor)
+		require.NotNil(t, rules[3].Floor)
+		assert.Equal(t, 2.5, *rules[3].Floor)
 
 		// Negative values are left intact for validation to reject.
 		assert.Equal(t, -time.Second, rules[4].Window)
 		assert.Equal(t, int64(-3), *rules[4].MinSamples)
 		assert.Equal(t, int64(-7), *rules[4].MinBaselineSamples)
-		assert.Equal(t, -1.5, rules[4].Floor)
+		require.NotNil(t, rules[4].Floor)
+		assert.Equal(t, -1.5, *rules[4].Floor)
 
 		// Second pass must be strictly idempotent, including explicit zero opt-outs.
 		alertrule.ApplyDefaults(rules)
