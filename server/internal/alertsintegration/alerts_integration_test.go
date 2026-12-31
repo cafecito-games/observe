@@ -579,7 +579,10 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 		require.NoError(t, ts.server.Flush(ctx))
 	}
 
-	// Send slow spans on /orders/{id} (~250 ms) and fast spans on /health (~5 ms).
+	// Skew /orders/{id} with 17 fast spans (~5 ms) and 3 slow spans (~250 ms) so
+	// its mean stays well below thresholdMs (~42 ms < 100 ms) while p95 exceeds
+	// thresholdMs (~250 ms > 100 ms), proving the rule evaluates p95 rather than avg.
+	emitRouteSpans(slowRoute, 5*time.Millisecond, 17)
 	emitRouteSpans(slowRoute, 250*time.Millisecond, 3)
 	emitRouteSpans(fastRoute, 5*time.Millisecond, 3)
 
@@ -588,7 +591,10 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 
 	// Wait within a bounded budget for derived span.duration series to appear,
 	// reporting the queried metric name and window on failure.
-	var p95ByRoute map[string]float64
+	var (
+		p95ByRoute map[string]float64
+		avgByRoute map[string]float64
+	)
 	requireEventually(t, ctx, 10*time.Second, "derived span.duration series readable through Query API", func() error {
 		result, queryErr := ts.queryClient.QueryMetrics(ctx, client.MetricQuery{
 			Project:      testProjectSlug,
@@ -596,7 +602,7 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 			From:         queryFrom,
 			To:           queryTo,
 			Step:         ruleWindow,
-			Aggregations: []string{"p95"},
+			Aggregations: []string{"p95", "avg"},
 			Where:        map[string]string{config.SpanOpAttributeKey: "http.server"},
 			GroupBy:      []string{config.SpanRouteAttributeKey},
 		})
@@ -604,24 +610,34 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 			return errNotYet("query %s [%s..%s]: %v",
 				config.SpanDurationMetricName, queryFrom.Format(time.RFC3339), queryTo.Format(time.RFC3339), queryErr)
 		}
-		collected := make(map[string]float64, len(result.Series))
+		collectedP95 := make(map[string]float64, len(result.Series))
+		collectedAvg := make(map[string]float64, len(result.Series))
 		for _, series := range result.Series {
 			route := series.Labels[config.SpanRouteAttributeKey]
 			if value, ok := series.Summary["p95"]; ok {
-				collected[route] = value
+				collectedP95[route] = value
+			}
+			if value, ok := series.Summary["avg"]; ok {
+				collectedAvg[route] = value
 			}
 		}
-		if _, hasSlow := collected[slowRoute]; !hasSlow {
+		if _, hasSlow := collectedP95[slowRoute]; !hasSlow {
 			return errNotYet("metric %s missing route %q in window [%s..%s] (got %v)",
-				config.SpanDurationMetricName, slowRoute, queryFrom.Format(time.RFC3339), queryTo.Format(time.RFC3339), collected)
+				config.SpanDurationMetricName, slowRoute, queryFrom.Format(time.RFC3339), queryTo.Format(time.RFC3339), collectedP95)
 		}
-		if _, hasFast := collected[fastRoute]; !hasFast {
+		if _, hasFast := collectedP95[fastRoute]; !hasFast {
 			return errNotYet("metric %s missing route %q in window [%s..%s] (got %v)",
-				config.SpanDurationMetricName, fastRoute, queryFrom.Format(time.RFC3339), queryTo.Format(time.RFC3339), collected)
+				config.SpanDurationMetricName, fastRoute, queryFrom.Format(time.RFC3339), queryTo.Format(time.RFC3339), collectedP95)
 		}
-		p95ByRoute = collected
+		if _, hasSlowAvg := collectedAvg[slowRoute]; !hasSlowAvg {
+			return errNotYet("metric %s missing avg for route %q in window [%s..%s]",
+				config.SpanDurationMetricName, slowRoute, queryFrom.Format(time.RFC3339), queryTo.Format(time.RFC3339))
+		}
+		p95ByRoute = collectedP95
+		avgByRoute = collectedAvg
 		return nil
 	})
+	assert.Less(t, avgByRoute[slowRoute], thresholdMs, "slow route avg must stay below threshold so p95 is distinguished from mean")
 	assert.Greater(t, p95ByRoute[slowRoute], thresholdMs, "slow route p95 must exceed threshold")
 	assert.Less(t, p95ByRoute[fastRoute], thresholdMs, "fast route p95 must stay below threshold")
 
@@ -635,7 +651,8 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 				return nil
 			}
 		}
-		return errNotYet("no firing notification for %s (%s) yet", qualifiedRuleID, slowGroupKey)
+		return errNotYet("no firing notification for %s (%s) on metric %s in window [%s..%s] yet",
+			qualifiedRuleID, slowGroupKey, config.SpanDurationMetricName, queryFrom.Format(time.RFC3339), queryTo.Format(time.RFC3339))
 	})
 
 	deliveries := ts.sink.Deliveries(destInfraCritical)
@@ -656,15 +673,15 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 	assert.True(t, hasTransitionForGroup(snapshot.History, qualifiedRuleID, slowGroupKey, client.AlertStatusFiring, true),
 		"expected firing transition in alert_history for %s", slowGroupKey)
 
-	// Negative assertion: the fast route group must never enter pending/firing,
-	// must never record a transition in alert_history, and must never notify.
-	if fastState, foundFast := findAlertStateByGroup(snapshot.States, qualifiedRuleID, fastGroupKey); foundFast {
-		assert.Equal(t, client.AlertStatusOK, fastState.State,
-			"fast route %s must not enter pending or firing state", fastGroupKey)
-		assert.True(t, fastState.LastNotified.IsZero(), "fast route %s must never notify", fastGroupKey)
-		require.NotNil(t, fastState.LastValue)
-		assert.Less(t, *fastState.LastValue, thresholdMs)
-	}
+	// Negative assertion: the fast route group is evaluated as ok, never enters
+	// pending/firing, never records an alert_history transition, and never notifies.
+	fastState, foundFast := findAlertStateByGroup(snapshot.States, qualifiedRuleID, fastGroupKey)
+	require.True(t, foundFast, "expected fast route %s to be evaluated and recorded as ok", fastGroupKey)
+	assert.Equal(t, client.AlertStatusOK, fastState.State,
+		"fast route %s must not enter pending or firing state", fastGroupKey)
+	assert.True(t, fastState.LastNotified.IsZero(), "fast route %s must never notify", fastGroupKey)
+	require.NotNil(t, fastState.LastValue)
+	assert.Less(t, *fastState.LastValue, thresholdMs)
 	for _, transition := range snapshot.History {
 		assert.NotEqual(t, fastGroupKey, transition.GroupKey,
 			"fast route %s must have no alert_history transitions", fastGroupKey)
@@ -715,7 +732,8 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 				return nil
 			}
 		}
-		return errNotYet("no resolved notification for %s (%s) yet", qualifiedRuleID, slowGroupKey)
+		return errNotYet("no resolved notification for %s (%s) on metric %s in window [%s..%s] yet",
+			qualifiedRuleID, slowGroupKey, config.SpanDurationMetricName, recoveryFrom.Format(time.RFC3339), recoveryTo.Format(time.RFC3339))
 	})
 
 	afterRecovery, err := ts.queryClient.GetAlerts(ctx, 50)
@@ -726,10 +744,13 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 	assert.True(t, hasTransitionForGroup(afterRecovery.History, qualifiedRuleID, slowGroupKey, client.AlertStatusOK, true),
 		"expected resolved transition in alert_history for %s", slowGroupKey)
 
-	// Exercise the missing-group resolution path: fire on a third slow route,
-	// then advance the evaluator clock past the rule window without new traffic.
+	// Exercise the missing-group resolution path: fire on a third route whose
+	// p95 exceeds thresholdMs (with avg < thresholdMs), then advance the evaluator
+	// clock past the rule window without new traffic.
+	emitRouteSpans(quietRoute, 5*time.Millisecond, 17)
 	emitRouteSpans(quietRoute, 250*time.Millisecond, 3)
-	ts.clock.AdvanceTo(time.Now().UTC().Add(2 * time.Second))
+	quietTo := ts.clock.AdvanceTo(time.Now().UTC().Add(2 * time.Second))
+	quietFrom := quietTo.Add(-ruleWindow)
 	require.NoError(t, ts.evaluator.EvaluateOnce(ctx))
 	requireEventually(t, ctx, 10*time.Second, "firing notification for quiet route", func() error {
 		for _, delivery := range ts.sink.Deliveries(destInfraCritical) {
@@ -739,10 +760,12 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 				return nil
 			}
 		}
-		return errNotYet("no firing notification for %s (%s) yet", qualifiedRuleID, quietGroupKey)
+		return errNotYet("no firing notification for %s (%s) on metric %s in window [%s..%s] yet",
+			qualifiedRuleID, quietGroupKey, config.SpanDurationMetricName, quietFrom.Format(time.RFC3339), quietTo.Format(time.RFC3339))
 	})
 
-	ts.clock.Advance(2 * ruleWindow)
+	expiredTo := ts.clock.Advance(2 * ruleWindow)
+	expiredFrom := expiredTo.Add(-ruleWindow)
 	require.NoError(t, ts.evaluator.EvaluateOnce(ctx))
 	requireEventually(t, ctx, 10*time.Second, "resolved notification when firing route disappears from window", func() error {
 		for _, delivery := range ts.sink.Deliveries(destInfraCritical) {
@@ -752,7 +775,8 @@ func TestSpanMetricsPerRouteP95AlertRoundTrip(t *testing.T) {
 				return nil
 			}
 		}
-		return errNotYet("no missing-group resolved notification for %s (%s) yet", qualifiedRuleID, quietGroupKey)
+		return errNotYet("no missing-group resolved notification for %s (%s) on metric %s in window [%s..%s] yet",
+			qualifiedRuleID, quietGroupKey, config.SpanDurationMetricName, expiredFrom.Format(time.RFC3339), expiredTo.Format(time.RFC3339))
 	})
 
 	finalSnapshot, err := ts.queryClient.GetAlerts(ctx, 50)

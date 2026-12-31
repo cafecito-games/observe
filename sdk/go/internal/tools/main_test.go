@@ -5,9 +5,13 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRootHelpListsSubcommands(t *testing.T) {
@@ -88,4 +92,20 @@ func TestMissingEnvConfigReturnsFailure(t *testing.T) {
 		assert.Empty(t, stdout.String())
 		assert.Contains(t, stderr.String(), tc.wantErr)
 	}
+}
+
+func TestPollSpanMetricProbeIncludesMetricAndWindowOnTimeout(t *testing.T) {
+	t.Parallel()
+
+	windowFrom := time.Date(2026, 12, 31, 4, 0, 0, 0, time.UTC)
+	windowTo := windowFrom.Add(2 * time.Minute)
+
+	err := pollSpanMetricProbe(context.Background(), 20*time.Millisecond, "span.duration", func() (time.Time, time.Time, error) {
+		return windowFrom, windowTo, errors.New("not yet visible")
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "span.duration")
+	assert.Contains(t, err.Error(), windowFrom.Format(time.RFC3339))
+	assert.Contains(t, err.Error(), windowTo.Format(time.RFC3339))
+	assert.Contains(t, err.Error(), "not yet visible")
 }

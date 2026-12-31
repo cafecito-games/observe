@@ -62,8 +62,8 @@ func runSpanMetricsCommand(args []string, stdout, stderr io.Writer) error {
 	}
 
 	const (
-		muxOKRoute         = "GET /orders/{id}"
-		muxErrorRoute      = "POST /orders/{id}/cancel"
+		muxOKRoute         = "/orders/{id}"
+		muxErrorRoute      = "/orders/{id}/cancel"
 		customRoute        = "/checkout/{cart_id}"
 		spanOpHTTP         = "http.server"
 		spanCallsName      = "span.calls"
@@ -73,7 +73,10 @@ func runSpanMetricsCommand(args []string, stdout, stderr io.Writer) error {
 		spanRouteAttribute = "span.route"
 	)
 
-	// 1. Go 1.22+ http.ServeMux routes: observehttp populates http.route from http.Request.Pattern.
+	// 1. Go 1.22+ http.ServeMux path-only patterns: observehttp sets transaction Name
+	//    to "<METHOD> <pattern>" (e.g. "GET /orders/{id}") while setting http.route
+	//    to "<pattern>" ("/orders/{id}"), proving http.route survives rather than
+	//    falling back to transaction Name.
 	mux := http.NewServeMux()
 	mux.HandleFunc(muxOKRoute, func(writer http.ResponseWriter, _ *http.Request) {
 		time.Sleep(5 * time.Millisecond)
@@ -142,8 +145,9 @@ func runSpanMetricsCommand(args []string, stdout, stderr io.Writer) error {
 
 	api := client.New(cfg.QueryURL, cfg.QueryToken)
 	expectedRoutes := []string{muxOKRoute, muxErrorRoute, customRoute}
+	disallowedFallbackRoutes := []string{"GET " + muxOKRoute, "POST " + muxErrorRoute}
 
-	if err := pollSpanMetricProbe(ctx, 30*time.Second, func() error {
+	if err := pollSpanMetricProbe(ctx, 30*time.Second, spanDurationName, func() (time.Time, time.Time, error) {
 		windowTo := time.Now().UTC().Add(time.Minute)
 		durationResult, queryErr := api.QueryMetrics(ctx, client.MetricQuery{
 			Project:      cfg.ProjectSlug,
@@ -156,34 +160,40 @@ func runSpanMetricsCommand(args []string, stdout, stderr io.Writer) error {
 			GroupBy:      []string{spanRouteAttribute},
 		})
 		if queryErr != nil {
-			return fmt.Errorf("query %s [%s..%s]: %w",
+			return started, windowTo, fmt.Errorf("query %s [%s..%s]: %w",
 				spanDurationName, started.Format(time.RFC3339), windowTo.Format(time.RFC3339), queryErr)
 		}
 		byRoute := make(map[string]client.MetricSeriesResult, len(durationResult.Series))
 		for _, series := range durationResult.Series {
 			byRoute[series.Labels[spanRouteAttribute]] = series
 		}
+		for _, fallbackRoute := range disallowedFallbackRoutes {
+			if _, leaked := byRoute[fallbackRoute]; leaked {
+				return started, windowTo, fmt.Errorf("metric %s fell back to transaction Name %q instead of http.route in window [%s..%s]",
+					spanDurationName, fallbackRoute, started.Format(time.RFC3339), windowTo.Format(time.RFC3339))
+			}
+		}
 		for _, route := range expectedRoutes {
 			series, exists := byRoute[route]
 			if !exists {
-				return fmt.Errorf("metric %s missing route %q in window [%s..%s] (got routes: %v)",
+				return started, windowTo, fmt.Errorf("metric %s missing route %q in window [%s..%s] (got routes: %v)",
 					spanDurationName, route, started.Format(time.RFC3339), windowTo.Format(time.RFC3339), mapKeys(byRoute))
 			}
 			if series.Type != client.MetricTypeDistribution {
-				return fmt.Errorf("metric %s route %q type=%q, want %q", spanDurationName, route, series.Type, client.MetricTypeDistribution)
+				return started, windowTo, fmt.Errorf("metric %s route %q type=%q, want %q", spanDurationName, route, series.Type, client.MetricTypeDistribution)
 			}
 			if series.Unit != "millisecond" {
-				return fmt.Errorf("metric %s route %q unit=%q, want millisecond", spanDurationName, route, series.Unit)
+				return started, windowTo, fmt.Errorf("metric %s route %q unit=%q, want millisecond", spanDurationName, route, series.Unit)
 			}
 			if series.Summary["p95"] <= 0 {
-				return fmt.Errorf("metric %s route %q p95=%.4f, want > 0", spanDurationName, route, series.Summary["p95"])
+				return started, windowTo, fmt.Errorf("metric %s route %q p95=%.4f, want > 0", spanDurationName, route, series.Summary["p95"])
 			}
 		}
 		if len(byRoute) != len(expectedRoutes) {
-			return fmt.Errorf("metric %s returned unexpected extra routes %v (want only %v)",
+			return started, windowTo, fmt.Errorf("metric %s returned unexpected extra routes %v (want only %v)",
 				spanDurationName, mapKeys(byRoute), expectedRoutes)
 		}
-		return nil
+		return started, windowTo, nil
 	}); err != nil {
 		return err
 	}
@@ -200,7 +210,7 @@ func runSpanMetricsCommand(args []string, stdout, stderr io.Writer) error {
 		GroupBy:      []string{spanRouteAttribute, spanOutcomeKey},
 	})
 	if err != nil {
-		return fmt.Errorf("query %s: %w", spanCallsName, err)
+		return fmt.Errorf("query %s [%s..%s]: %w", spanCallsName, started.Format(time.RFC3339), windowTo.Format(time.RFC3339), err)
 	}
 	type routeOutcome struct {
 		route   string
@@ -263,20 +273,33 @@ func runSpanMetricsCommand(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func pollSpanMetricProbe(ctx context.Context, timeout time.Duration, check func() error) error {
+func pollSpanMetricProbe(
+	ctx context.Context,
+	timeout time.Duration,
+	metricName string,
+	check func() (time.Time, time.Time, error),
+) error {
 	deadline := time.Now().Add(timeout)
-	var lastErr error
+	var (
+		lastFrom time.Time
+		lastTo   time.Time
+		lastErr  error
+	)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			break
 		}
-		lastErr = check()
+		lastFrom, lastTo, lastErr = check()
 		if lastErr == nil {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return lastErr
+	if lastErr == nil {
+		lastErr = ctx.Err()
+	}
+	return fmt.Errorf("timed out waiting for metric %s in window [%s..%s]: %w",
+		metricName, lastFrom.UTC().Format(time.RFC3339), lastTo.UTC().Format(time.RFC3339), lastErr)
 }
 
 func mapKeys[V any](entries map[string]V) []string {

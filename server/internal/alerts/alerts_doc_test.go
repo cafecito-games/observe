@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -165,39 +166,92 @@ func TestAlertsDocOperatorConfigParsesCleanly(t *testing.T) {
 	assert.Equal(t, "com.cafecito.observe.mac", macTopic)
 }
 
-func extractMarkedSection(t *testing.T, doc, startMarker, endMarker string) string {
-	t.Helper()
-
-	startIndex := strings.Index(doc, startMarker)
-	require.NotEqual(t, -1, startIndex, "missing start marker %s", startMarker)
-	afterStart := doc[startIndex+len(startMarker):]
-	endIndex := strings.Index(afterStart, endMarker)
-	require.NotEqual(t, -1, endIndex, "missing end marker %s", endMarker)
-	return strings.TrimSpace(afterStart[:endIndex])
+func extractMarkedSection(doc, startMarker, endMarker string) (string, error) {
+	_, afterStart, hasStart := strings.Cut(doc, startMarker)
+	if !hasStart {
+		return "", fmt.Errorf("missing start marker %s", startMarker)
+	}
+	section, _, hasEnd := strings.Cut(afterStart, endMarker)
+	if !hasEnd {
+		return "", fmt.Errorf("missing end marker %s", endMarker)
+	}
+	return strings.TrimSpace(section), nil
 }
 
-func extractBacktickTokens(text string) []string {
-	pattern := regexp.MustCompile("`([^`]+)`")
-	matches := pattern.FindAllStringSubmatch(text, -1)
-	tokens := make([]string, 0, len(matches))
-	for _, match := range matches {
-		if len(match) == 2 {
-			tokens = append(tokens, match[1])
+type parsedMarkdown struct {
+	inlineTokens []string
+	fencedBlocks []string
+}
+
+var (
+	inlineCodePattern     = regexp.MustCompile("`([^`\r\n]+)`")
+	spanIdentifierPattern = regexp.MustCompile(`\bspan\.[a-zA-Z0-9_.*-]+`)
+)
+
+// parseMarkdownTokens scans Markdown line by line so inline backticks never pair
+// across triple-backtick code fences or newlines, while collecting fenced blocks
+// separately for identifier inspection.
+func parseMarkdownTokens(doc string) parsedMarkdown {
+	var (
+		result       parsedMarkdown
+		inFence      bool
+		currentBlock strings.Builder
+	)
+
+	for line := range strings.SplitSeq(doc, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			if inFence {
+				result.fencedBlocks = append(result.fencedBlocks, currentBlock.String())
+				currentBlock.Reset()
+				inFence = false
+			} else {
+				inFence = true
+			}
+			continue
+		}
+		if inFence {
+			currentBlock.WriteString(line)
+			currentBlock.WriteByte('\n')
+			continue
+		}
+		for _, match := range inlineCodePattern.FindAllStringSubmatch(line, -1) {
+			if len(match) == 2 {
+				result.inlineTokens = append(result.inlineTokens, match[1])
+			}
 		}
 	}
-	return tokens
+	if inFence && currentBlock.Len() > 0 {
+		result.fencedBlocks = append(result.fencedBlocks, currentBlock.String())
+	}
+	return result
 }
 
-func TestAlertsDocSpanMetricsVocabularyMatchesCode(t *testing.T) {
-	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
-	require.NoError(t, err)
-	doc := string(docBytes)
+func allowedSpanIdentifiers() map[string]struct{} {
+	return map[string]struct{}{
+		config.SpanMetricReservedPrefix: {},
+		config.SpanCallsMetricName:      {},
+		config.SpanDurationMetricName:   {},
+		config.SpanOpAttributeKey:       {},
+		config.SpanOutcomeAttributeKey:  {},
+		config.SpanRouteAttributeKey:    {},
+	}
+}
 
-	// Every exported span-metrics constant must appear verbatim in docs/alerts.md
-	// so documentation cannot silently drift from code.
-	requiredDocumentedLiterals := []struct {
+func validateAlertsDocSpanMetrics(doc string) []string {
+	var failures []string
+
+	parsed := parseMarkdownTokens(doc)
+	inlineTokenSet := make(map[string]struct{}, len(parsed.inlineTokens))
+	for _, token := range parsed.inlineTokens {
+		inlineTokenSet[token] = struct{}{}
+	}
+
+	// Require exact inline code tokens rather than bare substring matches so a
+	// misspelled standalone reserved prefix (`span.`) cannot hide behind `span.calls`.
+	requiredInlineTokens := []struct {
 		label string
-		value string
+		token string
 	}{
 		{"SpanCallsMetricName", config.SpanCallsMetricName},
 		{"SpanDurationMetricName", config.SpanDurationMetricName},
@@ -209,70 +263,107 @@ func TestAlertsDocSpanMetricsVocabularyMatchesCode(t *testing.T) {
 		{"SpanRouteAttributeKey", config.SpanRouteAttributeKey},
 		{"SpanRouteOverflowValue", config.SpanRouteOverflowValue},
 		{"SpanMetricReservedPrefix", config.SpanMetricReservedPrefix},
-		{"MetricOriginDerived", config.MetricOriginDerived},
 		{"SpanOpUnknown", config.SpanOpUnknown},
 		{"SpanOpInvalid", config.SpanOpInvalid},
 		{"DefaultSpanMetricsMaxRoutes", strconv.Itoa(config.DefaultSpanMetricsMaxRoutes)},
 		{"SpanRouteMaxLength", strconv.Itoa(config.SpanRouteMaxLength)},
 		{"SpanMetricsRoutesMetricName", storage.SpanMetricsRoutesMetricName},
 		{"SpanMetricsDroppedMetricName", storage.SpanMetricsDroppedMetricName},
-		{"SpanMetricDropReasonRouteBudget", storage.SpanMetricDropReasonRouteBudget},
-		{"SpanMetricDropReasonSeriesBudget", storage.SpanMetricDropReasonSeriesBudget},
+		{"MetricOriginDerived", "origin: " + config.MetricOriginDerived},
+		{"SpanMetricDropReasonRouteBudget", storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonRouteBudget + "}"},
+		{"SpanMetricDropReasonSeriesBudget", storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonSeriesBudget + "}"},
 	}
-	for _, item := range requiredDocumentedLiterals {
-		assert.Contains(t, doc, item.value, "docs/alerts.md must document %s (%q)", item.label, item.value)
+	for _, item := range requiredInlineTokens {
+		if _, found := inlineTokenSet[item.token]; !found {
+			failures = append(failures, fmt.Sprintf("missing inline code token for %s (%q)", item.label, item.token))
+		}
 	}
 
-	// Verify origin: derived and drop-reason signals appear with exact vocabulary.
-	assert.Contains(t, doc, "origin: "+config.MetricOriginDerived)
-	assert.Contains(t, doc, storage.SpanMetricsDroppedMetricName+"{reason="+storage.SpanMetricDropReasonRouteBudget+"}")
-	assert.Contains(t, doc, storage.SpanMetricsDroppedMetricName+"{reason="+storage.SpanMetricDropReasonSeriesBudget+"}")
+	allowed := allowedSpanIdentifiers()
 
-	// Reject any backtick-quoted span.<name> token in docs/alerts.md that is not
-	// in the closed set of exported span metric names or attribute keys.
-	allowedSpanTokens := map[string]struct{}{
-		config.SpanMetricReservedPrefix: {},
-		config.SpanCallsMetricName:      {},
-		config.SpanDurationMetricName:   {},
-		config.SpanOpAttributeKey:       {},
-		config.SpanOutcomeAttributeKey:  {},
-		config.SpanRouteAttributeKey:    {},
-	}
-	for _, token := range extractBacktickTokens(doc) {
+	// Validate every inline span.* token outside fenced blocks, and require a
+	// non-zero match count so the check can never pass vacuously.
+	inlineSpanCount := 0
+	for _, token := range parsed.inlineTokens {
 		if !strings.HasPrefix(token, config.SpanMetricReservedPrefix) {
 			continue
 		}
-		// Allow inline "span.key: value" prose only if the key itself is allowed.
+		inlineSpanCount++
 		key := token
 		if before, _, hasColon := strings.Cut(token, ":"); hasColon {
 			key = strings.TrimSpace(before)
 		}
-		_, ok := allowedSpanTokens[key]
-		assert.True(t, ok, "docs/alerts.md references unknown %s identifier %q (not in exported constants)", config.SpanMetricReservedPrefix, token)
+		if _, ok := allowed[key]; !ok {
+			failures = append(failures, fmt.Sprintf("unknown inline %s identifier %q", config.SpanMetricReservedPrefix, token))
+		}
+	}
+	if inlineSpanCount == 0 {
+		failures = append(failures, "extracted zero inline span.* tokens from docs/alerts.md")
+	}
+
+	// Validate every span.<name> identifier inside fenced code blocks as well.
+	fencedSpanCount := 0
+	for _, block := range parsed.fencedBlocks {
+		for _, match := range spanIdentifierPattern.FindAllString(block, -1) {
+			fencedSpanCount++
+			if _, ok := allowed[match]; !ok {
+				failures = append(failures, fmt.Sprintf("unknown fenced-block %s identifier %q", config.SpanMetricReservedPrefix, match))
+			}
+		}
+	}
+	if fencedSpanCount == 0 {
+		failures = append(failures, "extracted zero fenced-block span.* identifiers from docs/alerts.md")
 	}
 
 	// Every documented accepted/rejected route example must agree with protocol.IsSafeSpanRoute.
-	acceptedSection := extractMarkedSection(t, doc, "<!-- span-route-accepted-examples:start -->", "<!-- span-route-accepted-examples:end -->")
-	acceptedTokens := extractBacktickTokens(acceptedSection)
-	var acceptedExamples []string
-	for _, token := range acceptedTokens {
-		if token == config.SpanRouteAttributeKey {
-			continue
+	acceptedSection, err := extractMarkedSection(doc, "<!-- span-route-accepted-examples:start -->", "<!-- span-route-accepted-examples:end -->")
+	if err != nil {
+		failures = append(failures, err.Error())
+	} else {
+		acceptedParsed := parseMarkdownTokens(acceptedSection)
+		acceptedCount := 0
+		for _, token := range acceptedParsed.inlineTokens {
+			if token == config.SpanRouteAttributeKey {
+				continue
+			}
+			acceptedCount++
+			if !protocol.IsSafeSpanRoute(token) {
+				failures = append(failures, fmt.Sprintf("documented accepted route example %q fails protocol.IsSafeSpanRoute", token))
+			}
 		}
-		acceptedExamples = append(acceptedExamples, token)
-		assert.True(t, protocol.IsSafeSpanRoute(token), "documented accepted route example %q must pass protocol.IsSafeSpanRoute", token)
+		if acceptedCount == 0 {
+			failures = append(failures, "missing accepted route examples in docs/alerts.md")
+		}
 	}
-	require.NotEmpty(t, acceptedExamples, "docs/alerts.md must include accepted route examples")
 
-	rejectedSection := extractMarkedSection(t, doc, "<!-- span-route-rejected-examples:start -->", "<!-- span-route-rejected-examples:end -->")
-	rejectedExamples := extractBacktickTokens(rejectedSection)
-	require.NotEmpty(t, rejectedExamples, "docs/alerts.md must include rejected route examples")
-	for _, example := range rejectedExamples {
-		assert.False(t, protocol.IsSafeSpanRoute(example), "documented rejected route example %q must fail protocol.IsSafeSpanRoute", example)
+	rejectedSection, err := extractMarkedSection(doc, "<!-- span-route-rejected-examples:start -->", "<!-- span-route-rejected-examples:end -->")
+	if err != nil {
+		failures = append(failures, err.Error())
+	} else {
+		rejectedParsed := parseMarkdownTokens(rejectedSection)
+		if len(rejectedParsed.inlineTokens) == 0 {
+			failures = append(failures, "missing rejected route examples in docs/alerts.md")
+		}
+		for _, example := range rejectedParsed.inlineTokens {
+			if protocol.IsSafeSpanRoute(example) {
+				failures = append(failures, fmt.Sprintf("documented rejected route example %q passes protocol.IsSafeSpanRoute", example))
+			}
+		}
 	}
+
+	return failures
+}
+
+func TestAlertsDocSpanMetricsVocabularyMatchesCode(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
+	require.NoError(t, err)
+	doc := string(docBytes)
+
+	assert.Empty(t, validateAlertsDocSpanMetrics(doc), "docs/alerts.md span-metrics documentation must match exported constants")
 
 	// Verify server/configs/example.yaml documents span_metrics, its cardinality
-	// controls, and its series_budget / route_budget observability signals.
+	// controls, its series_budget / route_budget observability signals, and only
+	// known span.* identifiers.
 	exampleConfigBytes, err := os.ReadFile(filepath.Join("..", "..", "configs", "example.yaml"))
 	require.NoError(t, err)
 	exampleConfig := string(exampleConfigBytes)
@@ -291,5 +382,79 @@ func TestAlertsDocSpanMetricsVocabularyMatchesCode(t *testing.T) {
 		storage.SpanMetricsDroppedMetricName + "{reason=" + storage.SpanMetricDropReasonSeriesBudget + "}",
 	} {
 		assert.Contains(t, exampleConfig, expected, "server/configs/example.yaml must document %q", expected)
+	}
+
+	allowed := allowedSpanIdentifiers()
+	exampleSpanMatches := spanIdentifierPattern.FindAllString(exampleConfig, -1)
+	require.NotEmpty(t, exampleSpanMatches, "server/configs/example.yaml must mention span.* identifiers")
+	for _, match := range exampleSpanMatches {
+		_, ok := allowed[match]
+		assert.True(t, ok, "server/configs/example.yaml references unknown %s identifier %q", config.SpanMetricReservedPrefix, match)
+	}
+}
+
+func TestValidateAlertsDocSpanMetricsCatchesDrift(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "alerts.md"))
+	require.NoError(t, err)
+	baseline := string(docBytes)
+	require.Empty(t, validateAlertsDocSpanMetrics(baseline))
+
+	cases := []struct {
+		name        string
+		mutate      func(string) string
+		wantFailure string
+	}{
+		{
+			name: "misspelled inline metric name",
+			mutate: func(src string) string {
+				return strings.Replace(src, "| `span.duration` |", "| `span.durations` |", 1)
+			},
+			wantFailure: `unknown inline span. identifier "span.durations"`,
+		},
+		{
+			name: "misspelled fenced yaml metric name",
+			mutate: func(src string) string {
+				return strings.Replace(src, "metric: span.duration", "metric: span.durations", 1)
+			},
+			wantFailure: `unknown fenced-block span. identifier "span.durations"`,
+		},
+		{
+			name: "misspelled standalone reserved prefix",
+			mutate: func(src string) string {
+				return strings.ReplaceAll(src, "`span.`", "`spans.`")
+			},
+			wantFailure: `missing inline code token for SpanMetricReservedPrefix ("span.")`,
+		},
+		{
+			name: "misspelled overflow literal",
+			mutate: func(src string) string {
+				return strings.ReplaceAll(src, "`__other__`", "`__overflow__`")
+			},
+			wantFailure: `missing inline code token for SpanRouteOverflowValue ("__other__")`,
+		},
+		{
+			name: "unsafe accepted route example",
+			mutate: func(src string) string {
+				return strings.Replace(src, "`/orders/{id}`", "`/orders/999`", 1)
+			},
+			wantFailure: `documented accepted route example "/orders/999" fails protocol.IsSafeSpanRoute`,
+		},
+		{
+			name: "safe rejected route example",
+			mutate: func(src string) string {
+				return strings.Replace(src, "`/orders/12345`", "`/orders/{safe}`", 1)
+			},
+			wantFailure: `documented rejected route example "/orders/{safe}" passes protocol.IsSafeSpanRoute`,
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			mutated := testCase.mutate(baseline)
+			require.NotEqual(t, baseline, mutated, "mutation must change baseline document")
+			failures := validateAlertsDocSpanMetrics(mutated)
+			require.NotEmpty(t, failures, "expected drift validator to reject mutation")
+			assert.Contains(t, strings.Join(failures, "\n"), testCase.wantFailure)
+		})
 	}
 }
