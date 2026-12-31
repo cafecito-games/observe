@@ -8,7 +8,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
@@ -23,12 +22,6 @@ import (
 
 func TestHumaPutAlertRuleSet_SeasonalBaselineRetentionWarning(t *testing.T) {
 	t.Parallel()
-
-	if os.Getenv("GOWORK") == "off" {
-		if _, registered := alertrule.RuleTypeByName(alertrule.TypeSeasonalBaseline); !registered {
-			t.Skip("seasonal_baseline rule type is not registered in the pinned sdk/go module during GOWORK=off")
-		}
-	}
 
 	ctx := context.Background()
 

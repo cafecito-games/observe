@@ -722,6 +722,23 @@ tasks:
       - server:check:no-replace
     cmds:
       - GOWORK=off go build ./...
+      - |
+        if grep -rn 'GOWORK' ./internal/alerts/; then
+          echo "ERROR: server/internal/alerts must not contain GOWORK test bypasses; bump server/go.mod sdk/go pin" >&2
+          exit 1
+        fi
+        out=$(GOWORK=off go test -v -count=1 -run '^(TestRuleTypeRegistryMatchesEvaluator|TestExampleAlertsYAMLParsesAndMatchesDoc|TestAlertRuleValidationParityCorpus)$' ./internal/alerts)
+        printf '%s\n' "$out"
+        for test_name in TestRuleTypeRegistryMatchesEvaluator TestExampleAlertsYAMLParsesAndMatchesDoc TestAlertRuleValidationParityCorpus; do
+          if ! printf '%s\n' "$out" | grep -q -- "--- PASS: ${test_name}"; then
+            echo "ERROR: ${test_name} did not run and pass under GOWORK=off" >&2
+            exit 1
+          fi
+        done
+        if printf '%s\n' "$out" | grep -q -- '--- SKIP:'; then
+          echo "ERROR: alert rule registry/parity tests must not skip under GOWORK=off; bump server/go.mod sdk/go pin" >&2
+          exit 1
+        fi
       - GOWORK=off go test -count=1 ./...
 
   # --- CLI & TUI (cli/) tasks ---
@@ -816,6 +833,23 @@ tasks:
       - cli:check:no-replace
     cmds:
       - GOWORK=off go build ./...
+      - |
+        if grep -rn 'GOWORK' ./internal/alertrules/; then
+          echo "ERROR: cli/internal/alertrules must not contain GOWORK test bypasses; bump cli/go.mod sdk/go pin" >&2
+          exit 1
+        fi
+        out=$(GOWORK=off go test -v -count=1 -run '^(TestAlertRuleValidationParityCorpus|TestParseExampleAlertsYAMLAndJSONRoundTrip)$' ./internal/alertrules)
+        printf '%s\n' "$out"
+        for test_name in TestAlertRuleValidationParityCorpus TestParseExampleAlertsYAMLAndJSONRoundTrip; do
+          if ! printf '%s\n' "$out" | grep -q -- "--- PASS: ${test_name}"; then
+            echo "ERROR: ${test_name} did not run and pass under GOWORK=off" >&2
+            exit 1
+          fi
+        done
+        if printf '%s\n' "$out" | grep -q -- '--- SKIP:'; then
+          echo "ERROR: CLI alert rule parity tests must not skip under GOWORK=off; bump cli/go.mod sdk/go pin" >&2
+          exit 1
+        fi
       - GOWORK=off go test -count=1 ./...
 
   # --- Scout (scout/) tasks ---

@@ -22,8 +22,7 @@ import (
 )
 
 type parityExpectation struct {
-	WantError        string `json:"want_error"`
-	RequiresRuleType string `json:"requires_rule_type"`
+	WantError string `json:"want_error"`
 }
 
 func TestAlertRuleValidationParityCorpus(t *testing.T) {
@@ -55,12 +54,6 @@ func TestAlertRuleValidationParityCorpus(t *testing.T) {
 
 		t.Run(fileName, func(t *testing.T) {
 			t.Parallel()
-
-			if tc.RequiresRuleType != "" && os.Getenv("GOWORK") == "off" {
-				if _, registered := alertrule.RuleTypeByName(tc.RequiresRuleType); !registered {
-					t.Skipf("rule type %q is not registered in the pinned sdk/go module during GOWORK=off", tc.RequiresRuleType)
-				}
-			}
 
 			data, readErr := os.ReadFile(filepath.Join(corpusDir, fileName))
 			require.NoError(t, readErr)
@@ -107,14 +100,6 @@ func TestParseRuleSetDefaultsMatchSDK(t *testing.T) {
 
 func TestParseExampleAlertsYAMLAndJSONRoundTrip(t *testing.T) {
 	t.Parallel()
-
-	if os.Getenv("GOWORK") == "off" {
-		for _, ruleType := range []string{alertrule.TypePercentChange, alertrule.TypeSeasonalBaseline} {
-			if _, registered := alertrule.RuleTypeByName(ruleType); !registered {
-				t.Skipf("%s rule type is not registered in the pinned sdk/go module during GOWORK=off", ruleType)
-			}
-		}
-	}
 
 	exampleBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "server", "configs", "alerts.example.yaml"))
 	require.NoError(t, err)

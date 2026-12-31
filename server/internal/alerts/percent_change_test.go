@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"maps"
 	"math"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -1187,12 +1186,6 @@ func TestEvaluator_PercentChangeRuleRemovalPrunesAndResolves(t *testing.T) {
 
 func TestEvaluator_PercentChangeSelfMetricsRuleTypeLabel(t *testing.T) {
 	t.Parallel()
-
-	if os.Getenv("GOWORK") == "off" {
-		if _, registered := alertrule.RuleTypeByName(alertrule.TypePercentChange); !registered {
-			t.Skip("percent_change rule type is not registered in the pinned sdk/go module during GOWORK=off")
-		}
-	}
 
 	ctx := context.Background()
 	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)

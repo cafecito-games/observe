@@ -87,92 +87,77 @@
   "18_valid_percent_change.yaml": {
     "want_error": "",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "19_percent_change_missing_baseline.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-missing-baseline]: baseline is required",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "20_percent_change_invalid_baseline.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-invalid-baseline]: invalid baseline \"seasonal\" (must be \"previous\" or \"lag\")",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "21_percent_change_lag_missing.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-lag-missing]: lag is required when baseline is \"lag\"",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "22_percent_change_previous_with_lag.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-previous-with-lag]: lag must not be set when baseline is \"previous\"",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "23_percent_change_previous_with_zero_lag.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-previous-with-zero-lag]: lag must not be set when baseline is \"previous\"",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "24_percent_change_overlapping_lag.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-overlapping-lag]: lag (30m0s) must be at least window (1h0m0s) to avoid overlapping baseline",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "25_percent_change_zero_change_percent.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-zero-change]: change_percent must not be zero",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "26_percent_change_invalid_op.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-invalid-op]: invalid op \"!=\"",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "27_percent_change_both_forms.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-both-forms]: cannot combine metric fields (metric, agg) with log fields (levels, service, server_id, q)",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "28_percent_change_neither_form.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-neither-form]: must specify either metric and agg, or log selectors (levels, service, server_id, q)",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "29_percent_change_metric_without_agg.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-metric-no-agg]: agg is required when metric is set",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "30_percent_change_negative_min_samples.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-neg-min-samples]: min_samples must not be negative",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "31_percent_change_negative_min_baseline_samples.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-neg-min-baseline]: min_baseline_samples must not be negative",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "32_percent_change_negative_floor.yaml": {
     "want_error": "alerts.rules[oakhaven-server/pc-neg-floor]: floor must not be negative",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "percent_change"
+    "check_rules_only": true
   },
   "33_percent_change_unknown_field.yaml": {
     "want_error": "parse alerts ruleset yaml: yaml: unmarshal errors:\n  line 10: field bogus_knob not found in type alertrule.AlertRuleEntry",
@@ -187,104 +172,87 @@
   "35_valid_seasonal_baseline.yaml": {
     "want_error": "",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "36_seasonal_baseline_missing_period.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-missing-period]: period is required",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "37_seasonal_baseline_zero_period.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-zero-period]: period must be positive",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "38_seasonal_baseline_overlapping_period.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-overlapping-period]: period (30m0s) must be at least window (1h0m0s) to avoid overlapping baseline",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "39_seasonal_baseline_missing_periods.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-missing-periods]: periods is required",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "40_seasonal_baseline_zero_periods.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-zero-periods]: periods must be at least 1",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "41_seasonal_baseline_periods_exceeds_cap.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-periods-cap]: periods (13) must not exceed 12",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "42_seasonal_baseline_missing_band.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-missing-band]: must specify exactly one of band_percent or band_absolute",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "43_seasonal_baseline_both_bands.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-both-bands]: cannot specify both band_percent and band_absolute",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "44_seasonal_baseline_nonpositive_band_percent.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-zero-band-pct]: band_percent must be positive",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "45_seasonal_baseline_nonpositive_band_absolute.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-neg-band-abs]: band_absolute must be positive",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "46_seasonal_baseline_min_periods_exceeds_periods.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-min-periods-high]: min_periods (5) must not exceed periods (4)",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "47_seasonal_baseline_min_periods_zero.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-min-periods-zero]: min_periods must be at least 1",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "48_seasonal_baseline_invalid_baseline_agg.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-invalid-agg]: invalid baseline_agg \"mean\" (must be \"median\" or \"avg\")",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "49_seasonal_baseline_missing_metric.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-missing-metric]: metric is required (seasonal_baseline rules are metrics-only and have no log form)",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "50_seasonal_baseline_log_fields_rejected.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-log-fields]: log fields (levels, service, server_id, q) are not supported for seasonal_baseline rules (metrics-only, no log form)",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "51_seasonal_baseline_op_rejected.yaml": {
     "want_error": "alerts.rules[oakhaven-server/sb-with-op]: op is not supported for seasonal_baseline rules",
     "check_direct_validate": true,
-    "check_rules_only": true,
-    "requires_rule_type": "seasonal_baseline"
+    "check_rules_only": true
   },
   "52_seasonal_baseline_unknown_field.yaml": {
     "want_error": "parse alerts ruleset yaml: yaml: unmarshal errors:\n  line 10: field bogus_seasonal_knob not found in type alertrule.AlertRuleEntry",
